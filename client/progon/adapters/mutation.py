@@ -207,6 +207,9 @@ def mte_mutants(document, where, file_of=None, columns=CHARACTERS, broken=None):
             found = model.new_mutant(mutant["id"], file, mutant.get("mutatorName") or "?", mutant["status"],
                                      line, start.get("column"), mutant.get("replacement"),
                                      mutant.get("statusReason"), source_line=text)
+            end = (mutant.get("location") or {}).get("end") or {}
+            if type(end.get("line")) is int and end["line"] >= line:
+                found["location"]["end"] = dict(end)
             found["_place"] = mte_place(mutant, lines, columns, raw)
             mutants.append(found)
     return mutants, unreadable, nameless

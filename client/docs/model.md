@@ -94,6 +94,19 @@ read (`unlisted`, `unreadable`): the next run starts from the state kept before,
 drop). A `Pending` mutant is never kept as measured: the adapter drops it from each entry before it is kept, and the
 next run tests it again.
 
+`meta.resume` is present when an interrupted mutation run or a completed split part saved a checkpoint. Its `key`
+contains the source and selection fingerprint and the resolved image ID. `measured`
+counts the measured outcomes considered when constructing the checkpoint. `scope` identifies the original
+selection when StrykerJS can reuse the checkpoint across a change in partitioning.
+`planning` identifies the source files and original selection before partitioning. `group`, `parts`, and
+`complete` identify the partition and mark parts that already finished.
+`meta.resume_restored` says whether the client gave the runner a checkpoint.
+
+A StrykerJS budget refusal sets the test stage's `cause` to `mutation_budget_exceeded`.
+The partial mutation plan includes the estimated wall-clock `seconds_per_mutant_estimate` for the
+requested concurrency.
+`meta.mutation_test_seconds` records the elapsed test stage, when the runner wrote both timestamps.
+
 `meta.broker` is a digest of the grant diagnostics progon reads with the
 server's `diagnostics` once it has released the grant, when the release has
 recorded the last state of every container it removed (kept as
@@ -338,6 +351,7 @@ A run that died among its mutants keeps what the tool wrote on the way. The muta
 | `reused` | R, the mutants whose result was reused from the incremental state; `null` when the adapter cannot tell |
 | `unlisted` | mutants of the plan whose identity is not known: each one is not measured |
 | `incomplete_reason` | one line on why the data is not complete |
+| `ambiguous_console_results` | when gomutants results were recovered from a cache, the number of console completions that could not be attributed to an edit, mutator or resolved group, including zero. A truncated preview may belong to another edit even when it matches only one entry carried over from a previous run. |
 | `bound_kernel_oom` | how many attempts the adapter's evidence binds to a kernel OOM kill (one kill each; retries of an attempt once; a managed heap running out is not one) |
 | `work_comparable` | `false` when the mutmut runner did not confirm the source file set used for the run's estimate weight; the result is excluded from future estimates |
 | `unbound_signal` | a signal kill was seen that no attempt is bound to |

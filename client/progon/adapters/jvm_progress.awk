@@ -18,8 +18,8 @@
 # failures per test. With a parallel reactor (-T) the lines of two modules interleave and a class may be counted under
 # the other one; two modules of one artifactId (in different groups) are one suite.
 #
-# The files are rewritten whole: with many suites or failures they are written every few events (one more per hundred
-# of them), and always at the end.
+# Counts and changes to the failure list are published every few events (one more per hundred suites or failures)
+# and at the end. The failure list is replaced whole for readers polling the live files.
 
 function suite(s) {
 	if (!(s in seen)) {
@@ -39,27 +39,39 @@ function writecounts(    i, s) {
 	close(cf)
 }
 
+function sh_quoted(s,    out, i) {
+	out = "'"
+	while ((i = index(s, "'")) > 0) {
+		out = out substr(s, 1, i - 1) "'\"'\"'"
+		s = substr(s, i + 1)
+	}
+	return out s "'"
+}
+
 function writefailures(    i, k, shown) {
-	printf "" > ff
+	if (!failures_dirty)
+		return
+	printf "" > ft
 	for (i = 1; i <= nf; i++) {
 		k = forder[i]
 		if (state[k] == "fail" && !(fname[k] in shown)) {
 			shown[fname[k]] = 1  # one test failing in two executions is one line
-			printf "%s\n", fname[k] > ff
+			printf "%s\n", fname[k] > ft
 		}
 	}
-	close(ff)
+	if (close(ft) == 0 && system(publish_failures) == 0)
+		failures_dirty = 0
 }
 
 # Writes the files on every few events: each rewrite costs as much as the suites and failures it holds.
 function publish(changed) {
+	if (changed)
+		failures_dirty = 1
 	events++
 	if (events % (1 + int((ns + nf) / 100)) == 0 || (changed && ns + nf < 100)) {
 		writecounts()
 		writefailures()
-		dirty = 0
-	} else
-		dirty = 1
+	}
 }
 
 # One finished execution of a Gradle test.
@@ -97,6 +109,9 @@ function count(text, label) {
 BEGIN {
 	cf = P "/counts" SUFFIX ".tsv"
 	ff = P "/failures" SUFFIX ".tsv"
+	ft = ff ".tmp"
+	publish_failures = "mv -f " sh_quoted(ft) " " sh_quoted(ff) " 2>/dev/null"
+	failures_dirty = 1
 	ns = 0
 	nf = 0
 	execution = 0
@@ -160,7 +175,7 @@ BEGIN {
 			state[ekey[e, i]] = "gone"
 		current = s
 		currente = e
-		publish(1)
+		publish(ecount[e] > 0)
 		next
 	}
 	if (line ~ / -- Time elapsed: .* <<< (FAILURE|ERROR)!$/ && current != "") {

@@ -115,6 +115,21 @@ class AcquireTest(unittest.TestCase):
                 self.assertEqual(document["error"]["code"], "invalid_arguments")
                 self.assertEqual(document["error"]["details"]["field"], field)
 
+    def test_acquire_names_the_invalid_request_field(self):
+        valid = {"owner": "alice", "request_key": "request-1", "project": "demo", "task": "unit"}
+        cases = [("owner", ""), ("request_key", ""), ("project", ""), ("task", ""), ("request_key", "k" * 257)]
+        for field, value in cases:
+            with self.subTest(field=field, length=len(value)):
+                supplied = dict(valid, **{field: value})
+                text = [f"--{name.replace('_', '-')}={argument}" for name, argument in supplied.items()]
+                code, document, _ = self.site.call("acquire", *text, "--cpu", "2", "--memory-mib", "2048",
+                                                   "--disk-mib", "1024")
+                self.assertEqual((code, document["error"]["code"], document["error"]["details"]["field"]),
+                                 (2, "invalid_arguments", field))
+        status = self.site.ok(self.site.call("status", "--owner", "alice"))
+        self.assertEqual(status["active_grants"], 0)
+        self.assertFalse(self.site.grant(key="k" * 256)["replayed"])
+
 
 class RepositoryTest(unittest.TestCase):
     """`acquire --repository` (protocol §3): kept in the grant's record, shown in `status`, no part of a replay's
@@ -152,8 +167,13 @@ class RepositoryTest(unittest.TestCase):
                 code, document = self.site.acquire(repository=repository)
                 self.assertEqual((code, document["error"]["code"], document["error"]["details"]["field"]),
                                  (2, "invalid_arguments", "repository"))
+                self.assertIsInstance(document["error"]["message"], str)
+                self.assertTrue(document["error"]["message"])
         self.assertEqual(self.site.ok(self.site.call("status", "--owner", "alice"))["active_grants"], 0)
-        self.assertEqual(self.site.stored(self.site.grant(repository="r" * 256))["repository"], "r" * 256)
+        for repository in ("r", "r" * 256):
+            with self.subTest(length=len(repository)):
+                grant = self.site.grant(key=f"repository-{len(repository)}", repository=repository)
+                self.assertEqual(self.site.stored(grant)["repository"], repository)
 
     def test_a_printable_unicode_name_and_one_that_starts_with_a_dash_are_taken(self):
         # an unassigned code point is taken: an older Unicode than the client's must not refuse a new character
@@ -194,6 +214,7 @@ class AcquireReserveTest(unittest.TestCase):
                          (document["grant_id"], 1024 * 1024 * 1024, 0))
         self.assertEqual(reserve["fs"], os.stat(self.site.root).st_dev)
         self.assertEqual(reserve["marker_path"], str(store.open_path(self.site.root, document["grant_id"])))
+        self.assertEqual(reserve["updated_at"], store.iso(START))
 
     def test_a_replay_with_or_without_the_image_build_flag_writes_no_second_reserve(self):
         code, first = self.acquire()
@@ -297,6 +318,27 @@ class EvictableAdmissionTest(unittest.TestCase):
         self.assertEqual(self.status(self.b)["room"]["disk_mib"], 5120)
         code, second = self.acquire(self.b, 3072)
         self.assertEqual(code, 0, second)
+
+    def test_acquire_claims_the_last_byte_from_an_image(self):
+        self.a.spawned = []  # leave the snapshot missing so acquire measures the one-byte shortage under the lock
+        reference = self.key(1, 1)
+        self.docker.images[reference]["Size"] = 1
+        self.free = 6144 * MIB - 1
+        code, document = self.acquire(self.a, 1024)
+        self.assertEqual(code, 0, document)
+        paths = list((self.a.image_store / "claims").glob("*.json"))
+        self.assertEqual(len(paths), 1)
+        claim = json.loads(paths[0].read_text())
+        self.assertEqual((claim["grant_id"], claim["bytes"]), (document["grant_id"], 1))
+
+    def test_acquire_with_enough_free_bytes_leaves_image_inventory_unmeasured(self):
+        self.a.spawned = []  # the detached GC pass may measure inventory later
+        image = self.key(1, 2048)
+        code, document = self.acquire(self.a, 1024)
+        self.assertEqual(code, 0, document)
+        self.assertIsNone(self.inventory())
+        self.assertIn(image, self.docker.images)
+        self.assertEqual(self.claims(), {})
 
     def test_acquire_excludes_a_foreign_store_and_leaves_its_ledger_untouched(self):
         self.key(1, 8192)
@@ -652,6 +694,28 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                 for digest in live:  # the other grant's live pin is whole
                     self.assertEqual(self.object_info(path, digest).st_nlink, 2)
 
+    @contextlib.contextmanager
+    def guard_ledger_clock(self, site):
+        """Stop polling if a broken wait stalls the test clock or passes the client deadline."""
+        elapsed = site.elapsed
+        start = previous = elapsed()
+        unchanged = 0
+
+        def guarded():
+            nonlocal previous, unchanged
+            now = elapsed()
+            # A normal poll advances the clock. Allow repeated reads during setup and a poll's deadline checks.
+            unchanged = unchanged + 1 if now == previous else 0
+            if unchanged > 20:
+                self.fail("acquire kept polling the ledger without advancing the test clock")
+            if now - start > 120:
+                self.fail("acquire waited longer than the client's timeout")
+            previous = now
+            return now
+
+        with mock.patch.object(site, "elapsed", guarded):
+            yield
+
     def under_held_ledger_lock(self, site, call):
         """`call()` while another holds the ledger lock, let go at the first wait: (its result, the waits)."""
         from progon_server import imagestore
@@ -665,7 +729,8 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                 os.close(holder)
         site.on_sleep = release
         try:
-            result = call()
+            with self.guard_ledger_clock(site):
+                result = call()
         finally:
             if not released:
                 os.close(holder)
@@ -685,11 +750,9 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                     nonlocal previous
                     self.assertGreater(now, previous, "acquire stopped advancing time while waiting for the ledger")
                     previous = now
-                    if now - start > 120:
-                        self.fail("acquire waited longer than the client's timeout")
 
                 site.on_sleep = prevent_an_unbounded_wait
-                with imagestore.hold(site.image_store / "ledger.lock", shared=shared):
+                with self.guard_ledger_clock(site), imagestore.hold(site.image_store / "ledger.lock", shared=shared):
                     result = site.acquire(key="retry-ledger", disk="512")
                 self.assertEqual(result[0], 10)
                 self.refusal(result, [])
@@ -722,7 +785,7 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                     return replace(ctx.capacity_sampler(ctx), own_usage={grant["grant_id"]: None for grant in active})
 
                 with_sampler(site, sample)
-                with contextlib.ExitStack() as held:
+                with self.guard_ledger_clock(site), contextlib.ExitStack() as held:
                     held.enter_context(imagestore.hold(site.image_store / "ledger.lock", shared=False))
 
                     def finish_eviction(now):
@@ -777,7 +840,7 @@ class SourceStoreAdmissionTest(unittest.TestCase):
             return ctx.capacity_sampler(ctx)
 
         with_sampler(site, sample)
-        with imagestore.hold(site.image_store / "ledger.lock", shared=False), \
+        with self.guard_ledger_clock(site), imagestore.hold(site.image_store / "ledger.lock", shared=False), \
                 mock.patch.object(grants.random, "uniform", return_value=0.125):
             result = site.acquire(key="busy-until-deadline", disk="512")
 
@@ -791,7 +854,7 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         site = self.make_site(6144)
         self.bind(site)
         start = site.clock()
-        with contextlib.ExitStack() as held:
+        with self.guard_ledger_clock(site), contextlib.ExitStack() as held:
             held.enter_context(imagestore.hold(site.image_store / "ledger.lock", shared=False))
 
             def sample(ctx, _active):
@@ -872,6 +935,76 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         code, document = site.acquire(disk="2")
         self.assertEqual(code, 0, document)
         self.assertEqual(self.records(site, "source-claims"), {document["grant_id"]: (MIB // 2, 0)})
+
+    def test_acquire_claims_the_last_byte_from_the_source_store(self):
+        site = self.make_site(5120 + 2)
+        self.make_store(site)
+        self.unpinned(site, 1)
+        site.sample = host_sample(disk_free_mib=5120 + 1 - 1 / MIB)
+        code, document = site.acquire(disk="1")
+        self.assertEqual(code, 0, document)
+        self.assertEqual(self.records(site, "source-claims"), {document["grant_id"]: (1, 0)})
+
+    def test_acquire_reports_room_with_only_the_sources_it_can_use_on_its_filesystem(self):
+        from progon_server import admission, diskledger
+
+        cases = (
+            ("verified", 2, ["cpu"], 5),
+            ("verified, live write takes the remaining inodes", 4, ["cpu", "inodes"], 5),
+            ("unreadable", 2, ["cpu", "disk_mib", "inodes"], -1),
+            ("without a usable ledger", 2, ["cpu", "disk_mib", "inodes"], 1),
+            ("separate source filesystem", 2, ["cpu", "disk_mib", "inodes"], 1),
+        )
+        listdir = os.listdir
+        for label, write_inodes, resources, room in cases:
+            with self.subTest(ledger=label):
+                site = self.make_site(5120 + 2)
+                self.make_store(site)
+                self.unpinned(site, 6)
+                writer = site.grant(key="writer", disk="1")
+                self.bind(site)
+                fs = os.stat(site.root).st_dev
+                source_fs = fs + 1 if label == "separate source filesystem" else fs
+                site.use_devices({site.root: fs, site.source_store: source_fs})
+                diskledger.source_write_begin(site.image_store, site.root, writer["grant_id"], "live", source_fs,
+                                              2 * MIB, write_inodes, self.LIVE_PID, self.LIVE_TICKS)
+                diskledger.source_write_begin(site.image_store, site.root, writer["grant_id"], "exited", source_fs,
+                                              50 * MIB, 50, self.LIVE_PID, "1")
+                if label == "without a usable ledger":
+                    (site.image_store / "format").write_text("999\n")
+                site.sample = host_sample(cpu_busy=13, disk_free_mib=5120 + 2,
+                                          inodes_free=admission.MIN_FREE_INODES - 3)
+
+                def read_directory(path="."):
+                    if not isinstance(path, int) and Path(path) == site.image_store / diskledger.CLAIMS:
+                        raise PermissionError(errno.EACCES, "injected")
+                    return listdir(path)
+
+                ledger = mock.patch.object(os, "listdir", read_directory) if label == "unreadable" else \
+                    contextlib.nullcontext()
+                with ledger:
+                    result = site.acquire(key="second", disk="4")
+                self.refusal(result, resources)
+                self.assertEqual(result[1]["error"]["details"]["room"]["disk_mib"], room)
+                self.assertEqual(self.records(site, "source-claims"), {})
+
+    def test_a_disk_shortfall_found_under_the_lock_reports_room_and_static_capacity(self):
+        from tests.support import SERVER_TOML
+
+        site = Site(self, toml="cpu_floor = 0.5\n" + SERVER_TOML)
+        site.spawned = []
+        existing = site.grant(key="running", cpu="4", disk="1")
+        site.ok(site.start(existing))
+        site.clock.advance(61)
+        site.sample = host_sample(cpu_total=8, disk_total_mib=16384, disk_free_mib=5120 + 3)
+        self.diverge(site, -1, 0)
+        result = site.acquire(key="second", disk="2")
+        self.refusal(result, ["disk_mib"])
+        error = result[1]["error"]
+        self.assertIsInstance(error["message"], str)
+        self.assertTrue(error["message"])
+        self.assertEqual(error["details"]["room"], {"cpu": 4.0, "memory_mib": 55904, "disk_mib": 1})
+        self.assertEqual(error["details"]["capacity"], {"cpu": 6.0, "memory_mib": 61440, "disk_mib": 11264})
 
     def test_the_measure_under_the_lock_decides_the_code_the_resources_and_the_promise(self):
         from progon_server import admission
@@ -1437,9 +1570,12 @@ class ReplayTest(unittest.TestCase):
         self.site = Site(self)
         self.site.spawned = []  # the gc pass only started, never run
 
+    def replay(self):
+        return self.site.acquire()
+
     def replay_refused(self, grant, code):
         before = self.site.stored(grant)["token_hash"]
-        status, document = self.site.acquire()
+        status, document = self.replay()
         self.assertEqual((status, document["error"]["code"]), (4, code))
         self.assertEqual(self.site.stored(grant)["token_hash"], before)  # the token was not rotated
         self.assertNotIn(grant["grant_id"], self.site.broker.cleaned)  # acquire cleaned nothing itself
@@ -1462,7 +1598,7 @@ class ReplayTest(unittest.TestCase):
     def test_its_cleanup_has_begun(self):
         grant = self.site.grant()
         store.open_path(self.site.root, grant["grant_id"]).unlink()  # a cleanup's first step, not yet recorded
-        status, document = self.site.acquire()
+        status, document = self.replay()
         self.assertEqual((status, document["error"]["code"]), (10, "cleanup_pending"))
         recorded = self.site.stored(grant)
         recorded["closing"] = "released"
@@ -1472,27 +1608,55 @@ class ReplayTest(unittest.TestCase):
     def test_a_live_grant_still_gets_a_new_token(self):
         grant = self.site.grant()
         self.site.clock.advance(800)
-        status, document = self.site.acquire()
+        status, document = self.replay()
         self.assertEqual((status, document["grant_id"], document["replayed"]), (0, grant["grant_id"], True))
         self.assertNotEqual(document["token"], grant["token"])
 
-    def test_waiting_for_the_grant_lock_holds_no_other_acquire(self):
-        import threading
+    def test_acquire_replays_an_existing_grant_across_a_server_upgrade(self):
         grant = self.site.grant()
-        results = {}
+        record = self.site.stored(grant)
+        # Server 0.22.3's persisted fingerprint for the default demo/unit request (2 CPU, 2048/1024 MiB).
+        record["request_fingerprint"] = "8aa884feb3d6ae66c1eb00750a8f9da5d801bc4866a6ff3550c21b140706cd76"
+        store.write_grant(self.site.root, record)
+
+        code, replay = self.replay()
+        self.assertEqual(code, 0, replay)
+        self.assertEqual((replay["grant_id"], replay["replayed"]), (grant["grant_id"], True))
+
+    def test_a_grant_created_during_capacity_sampling_is_replayed(self):
+        granted = []
+        normal_context = self.site.context
+
+        def sample_host(_ctx, _grants):
+            # Another call finishes the same request while the first call is sampling outside the root lock.
+            with mock.patch.object(self.site, "context", normal_context):
+                granted.append(self.site.grant())
+            return self.site.sample
+
+        with_sampler(self.site, sample_host)
+        code, replay = self.replay()
+        self.assertEqual(code, 0, replay)
+        (original,) = granted
+        self.assertEqual((replay["grant_id"], replay["replayed"]), (original["grant_id"], True))
+        self.assertNotEqual(replay["token"], original["token"])
+        old_code, old_answer, _ = self.site.call("diagnostics", *self.site.cred(original))
+        self.assertEqual((old_code, old_answer["error"]["code"]), (3, "invalid_credential"))
+        new_code, _, _ = self.site.call("diagnostics", *self.site.cred(replay))
+        self.assertEqual(new_code, 0)
+
+    def test_waiting_for_the_grant_lock_holds_no_other_acquire(self):
+        grant = self.site.grant()
+        common = ("--owner", "alice", "--project", "demo", "--task", "unit", "--disk-mib", "1024")
         with store.grant_lock(self.site.root, grant["grant_id"]):  # as a cleanup holds it through Docker calls
-            replay = threading.Thread(target=lambda: results.update(replay=self.site.acquire()))
-            replay.start()
+            replay = self.site.call_in_thread("acquire", *common, "--request-key", "request-1", "--cpu", "2",
+                                              "--memory-mib", "2048")
             replay.join(0.5)
             self.assertTrue(replay.is_alive())  # the replay waits for the grant
-            other = threading.Thread(target=lambda: results.update(other=self.site.acquire(key="request-2",
-                                                                                           cpu="1", memory="512")))
-            other.start()
-            other.join(10)
-            self.assertFalse(other.is_alive())  # another request is not held behind it
-            self.assertEqual(results["other"][0], 0)
-        replay.join(10)
-        self.assertEqual(results["replay"][0], 0)
+            other = self.site.call_in_thread("acquire", *common, "--request-key", "request-2", "--cpu", "1",
+                                              "--memory-mib", "512")
+            self.site.ok(other.result(timeout=10))  # another request is not held behind the replay
+        answer = self.site.ok(replay.result(timeout=10))
+        self.assertEqual((answer["grant_id"], answer["replayed"]), (grant["grant_id"], True))
 
 
 class StatusTest(unittest.TestCase):

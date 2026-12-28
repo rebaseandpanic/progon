@@ -451,6 +451,42 @@ class ChoiceTest(MemoryCase):
 
         self.assertEqual((chosen.label, grant.grant_id), ("vm1", "g1"))
 
+    def test_a_completed_probe_competes_with_the_regular_status_replies(self):
+        transport = FakeTransport({("h1", "status"): status(8, 8192),
+                                   ("h2", "status"): status(8, 16384),
+                                   ("h1", "acquire"): ok(grant_id="g1", token="t"),
+                                   ("h2", "acquire"): ok(grant_id="g2", token="t")})
+        regular, probe = self.servers(transport)
+
+        def start_calls(servers, call):
+            ready, probed = Future(), Future()
+            ready.set_result(call(regular, None))
+            probed.set_result(call(probe, server.PROBE_SECONDS))
+            return [(regular, ready)], [(probe, probed)], {}
+
+        with mock.patch.object(server, "call_all", side_effect=start_calls):
+            chosen, grant = acquire([regular, probe], REQUEST)
+
+        self.assertEqual((chosen.label, grant.grant_id), ("vm2", "g2"))
+
+    def test_a_pending_probe_with_estimated_disk_room_can_grant(self):
+        transport = FakeTransport({("h1", "status"): status(1, 8192),
+                                   ("h2", "status"): status(8, 16384, REQUEST["disk_mib"] - 1,
+                                                             room_provisional=["disk_mib"]),
+                                   ("h2", "acquire"): ok(grant_id="g2", token="t")})
+        regular, probe = self.servers(transport)
+        ready = Future()
+        ready.set_result(regular.status(REQUEST["owner"]))
+        pending = mock.Mock(spec=Future)
+        pending.done.return_value = False
+        pending.result.side_effect = lambda: probe.status(REQUEST["owner"], server.PROBE_SECONDS)
+
+        with mock.patch.object(server, "call_all", return_value=(
+                [(regular, ready)], [(probe, pending)], {})):
+            chosen, grant = acquire([regular, probe], REQUEST)
+
+        self.assertEqual((chosen.label, grant.grant_id), ("vm2", "g2"))
+
     def test_a_slow_probe_uses_only_the_remaining_wait_and_preserves_a_provisional_shortage(self):
         class Clock:
             elapsed = 0
@@ -546,6 +582,58 @@ class ChoiceTest(MemoryCase):
                 if remaining < server.PROBE_SECONDS:
                     self.assertEqual(record, earlier)
 
+    def test_a_quota_limited_announcement_timeout_preserves_the_hosts_backoff(self):
+        clock = Clock()
+        self.now.value = clock.now
+        wait_progress = []
+        transport = FakeTransport({("h1", "status"): status(1, 8192),
+                                   ("h2", "status"): status(1, 8192, features=["wait_announce"])})
+        regular, probe = self.servers(transport)
+        announcement = server.WaitAnnouncer(REQUEST["owner"], REQUEST["project"], "unit",
+                                            REQUEST["request_key"], 2, 2048, 4096, clock.now, clock)
+        earlier = None
+
+        def remember_outage(line):
+            nonlocal earlier
+            wait_progress.append(line)
+            self.memory().failed(probe.host, self.now(), "timeout")
+            earlier = self.memory().state(probe.host)
+            self.now.value = earlier["next_probe"]
+
+        observed_timeouts = []
+        run = transport.run
+
+        def delayed_status(host, argv, **kwargs):
+            if "--wait-key-hash" in argv:
+                timeout = kwargs["timeout"]
+                observed_timeouts.append(timeout)
+                clock.sleep(timeout)
+                raise subprocess.TimeoutExpired(argv, timeout)
+            return run(host, argv, **kwargs)
+
+        def start_calls(servers, call):
+            regular_reply, probe_reply = Future(), Future()
+            regular_reply.set_result(call(regular, None))
+            if earlier is None:
+                probe_reply.set_result(call(probe, None))
+                return [(regular, regular_reply), (probe, probe_reply)], [], {}
+            try:
+                probe_reply.set_result(call(probe, server.PROBE_SECONDS))
+            except ServerError as error:
+                probe_reply.set_result(error)
+            return [(regular, regular_reply)], [(probe, probe_reply)], {}
+
+        with (mock.patch.object(server, "call_all", side_effect=start_calls),
+              mock.patch.object(transport, "run", side_effect=delayed_status),
+              self.assertRaises(Refused) as caught):
+            acquire([regular, probe], REQUEST, quota_wait_seconds=server.QUOTA_POLL_SECONDS + 2,
+                    on_wait=remember_outage, clock=clock, announcer=announcement)
+
+        self.assertEqual(observed_timeouts, [2])
+        self.assertEqual(len(wait_progress), 1)
+        self.assertEqual(caught.exception.refusal["vm_reasons"]["vm2"], {"reason": server.CALL_TIMEOUT})
+        self.assertEqual(self.memory().state(probe.host), earlier)
+
     def test_quota_deadline_expires_while_the_probe_future_is_still_pending(self):
         for status_delay in (0, 2):
             with self.subTest(status_delay=status_delay):
@@ -553,10 +641,13 @@ class ChoiceTest(MemoryCase):
                 started = clock.monotonic()
                 wait = server.QUOTA_POLL_SECONDS + 2
                 disk = REQUEST["disk_mib"] - 1
+                wait_progress = []
                 transport = FakeTransport({("h1", "status"): [status(8, 16384, disk),
                                                                status(8, 16384, disk, room_provisional=["disk_mib"])],
-                                           ("h1", "acquire"): ok(grant_id="g", token="t")})
-                regular, probe = self.servers(transport)
+                                           ("h2", "status"): [
+                                               status(8, 8192, disk - 1),
+                                               status(8, 8192, disk - 1, room_provisional=["disk_mib"])]})
+                first, second, probe = self.servers(transport, 3)
 
                 class PendingProbe(Future):
                     def result(self, timeout=None):
@@ -568,24 +659,30 @@ class ChoiceTest(MemoryCase):
                 pending = PendingProbe()
 
                 def start_calls(servers, call):
-                    ready = Future()
-                    ready.set_result(call(regular, None))
+                    asked = []
+                    for regular in (first, second):
+                        ready = Future()
+                        ready.set_result(call(regular, None))
+                        asked.append((regular, ready))
                     if clock.monotonic() == started:
-                        return [(regular, ready)], [], {}
+                        return asked, [], {}
                     clock.sleep(status_delay)  # the other VM's status takes some or all of the remaining budget
-                    return [(regular, ready)], [(probe, pending)], {}
+                    return asked, [(probe, pending)], {}
 
                 with (mock.patch.object(server, "call_all", side_effect=start_calls), self.assertRaises(Refused) as caught):
-                    acquire([regular, probe], REQUEST, quota_wait_seconds=wait, clock=clock)
+                    acquire([first, second, probe], REQUEST, quota_wait_seconds=wait, clock=clock,
+                            on_wait=wait_progress.append)
 
                 self.assertEqual(clock.monotonic(), started + wait)
-                self.assertFalse(pending.done())
+                self.assertEqual(len(wait_progress), 1)
                 self.assertTrue(caught.exception.refusal["quota_wait_expired"])
                 reasons = caught.exception.refusal["vm_reasons"]
                 self.assertEqual(reasons["vm1"]["resources"], ["disk_mib"])
                 self.assertEqual(reasons["vm1"]["room"]["disk_mib"], disk)
-                self.assertEqual(reasons["vm2"]["reason"], server.CALL_TIMEOUT)
-                self.assertEqual(transport.commands(), [("h1", "status"), ("h1", "status")])
+                self.assertEqual(reasons["vm2"]["resources"], ["disk_mib"])
+                self.assertEqual(reasons["vm2"]["room"]["disk_mib"], disk - 1)
+                self.assertEqual(reasons["vm3"]["reason"], server.CALL_TIMEOUT)
+                self.assertEqual(transport.commands(), [("h1", "status"), ("h2", "status")] * 2)
 
 
 if __name__ == "__main__":

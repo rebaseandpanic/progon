@@ -35,7 +35,7 @@ from .errors import ProgonError
 
 DAY = 86400
 KEEP_NEWEST = 5  # ended runs or groups of each project and kind kept whatever their age: estimate.HISTORY, show --new
-RAW = ("results", "server", "run.json", "src", images.STORE, "image")  # what the raw tier removes of a run
+RAW = ("results", "server", "run.json", "src", images.STORE, "image", "mutation-resume")
 COMPARISON_RAW = RAW + ("progress.log", "snapshot-files.json", "live-state.json", files.ASIDE)
 KEPT_ASIDE = "files.kept"  # where an earlier cleanup moved the project's files while it removed results/: put back
 TRASH = "trash"  # <home>/trash: a run or group is moved here whole, then deleted (_retire)
@@ -652,8 +652,8 @@ def _remove_raw_units(raw, comparisons, result, dry_run, out_of_time):
                 result.bytes += held
 
 
-def _remove_whole_units(config, whole, archive, result, dry_run, out_of_time):
-    """Retire the eligible units and return those whose evidence or timings blocked whole removal."""
+def _remove_whole_units(config, whole, archive, result, dry_run, out_of_time, raw_on_failure=False):
+    """Retire eligible units. If preservation fails, clean their raw data now or return them for later cleanup."""
     raw = []
     groups = {}  # acceptance.keep_evidence reads the groups' parts once for these retirements
     for unit in whole:
@@ -664,14 +664,17 @@ def _remove_whole_units(config, whole, archive, result, dry_run, out_of_time):
         except _BudgetExpired:
             break
         except (OSError, ValueError):
-            result.failed += 1
-            raw.append(unit)
-            continue
-        if not _evidence_kept(config, unit, dry_run, groups):
+            preserved = False
+        else:
+            preserved = _evidence_kept(config, unit, dry_run, groups)
+        if not preserved:
             # what accepted mutants' history reads of it could not be kept: it stays, but for its raw files, which
             # that history does not read (and which may make the room the evidence needs)
             result.failed += 1
-            raw.append(unit)
+            if raw_on_failure:
+                _remove_raw_units([unit], set(), result, dry_run, out_of_time)
+            else:
+                raw.append(unit)
             continue
         if out_of_time():
             break
@@ -724,19 +727,24 @@ def run(config, now=None, keep_days=None, keep_results_days=None, dry_run=False,
         _checkpoint(out_of_time)
         found = units(config, out_of_time, retiring)
         whole, raw = due(found, now, keep_days, keep_results_days)
-        if deadline is not None and any(unit.kind == "group" for unit in whole):
+        if deadline is not None:
             # Report scans may exhaust every pass's budget. Do the work that does not need the scan first.
             _remove_raw_units(raw, set(), result, dry_run, out_of_time)
-            if not result.complete:
-                return result
-            independent = [unit for unit in whole if unit.kind == "run"]
-            whole = [unit for unit in whole if unit.kind == "group"]
-            fallback = _remove_whole_units(config, independent, archive, result, dry_run, out_of_time)
-            if not result.complete:
-                return result
-            _remove_raw_units(fallback, set(), result, dry_run, out_of_time)
             _checkpoint(out_of_time)
             raw.clear()
+            with_raw, compact, grouped = [], [], []
+            for unit in whole:
+                _checkpoint(out_of_time)
+                if unit.kind == "group":
+                    grouped.append(unit)
+                elif raw_present(unit.path, out_of_time=out_of_time):
+                    with_raw.append(unit)
+                else:
+                    compact.append(unit)
+            # Retry already compact runs after those that can still reclaim raw data, even if the archive stays down.
+            _remove_whole_units(config, with_raw + compact, archive, result, dry_run, out_of_time, raw_on_failure=True)
+            _checkpoint(out_of_time)
+            whole = grouped
         comparisons = _comparison_groups(config, found, whole, out_of_time)
         _checkpoint(out_of_time)
     except _BudgetExpired:

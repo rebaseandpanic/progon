@@ -1102,7 +1102,7 @@ that passed on a retry is a pass, `flaky`, with its attempts; one that failed on
 attempts (a timeout, `timedOut`, too); its place is the failed assertion's (or the hook's) location. A test marked to
 fail (`test.fail()`) is a pass when it fails (`expected-failed`) and a failure when it passes (`unexpected-pass`). A skip keeps its reason, `fixme` is skipped with
 the reason `fixme`. The config's `webServer` starts inside the run container; when it does not start, no test runs and
-the run fails. The files and `file:line` of the narrowing come before the profile's `args` and every `--project`. The live progress comes from a reporter of progon's: each attempt, pass or fail against what the test expects, by test id (each `repeatEach` copy is a test). A test that failed and was skipped on its retry (`test.skip` on `testInfo.retry`), which Playwright counts flaky, is a failure: no attempt of it passed. A browser that did not start is told also from a fixture of the project's that launches one, by Playwright's own diagnosis (`Executable doesn't exist`, missing dependencies). `--grep` reaches Playwright as one argument (`--grep=-x`). The traces of a test marked to fail that passed are not copied (its attempts passed). The sample's `@playwright/test` and image are a pair kept to the newest release by hand. The attachments of failed attempts (traces, screenshots), wherever the config's `outputDir` puts them,
+the run fails. The files and `file:line` of the narrowing come before the profile's `args` and every `--project`. The live progress comes from a reporter of progon's: each attempt, pass or fail against what the test expects, by test id (each `repeatEach` copy is a test). If the updated failure list cannot be published, live readers keep seeing the previous complete list until the next successful publication. The filter retries on the next test event or at the end of the reporter stream. A test that failed and was skipped on its retry (`test.skip` on `testInfo.retry`), which Playwright counts flaky, is a failure: no attempt of it passed. A browser that did not start is told also from a fixture of the project's that launches one, by Playwright's own diagnosis (`Executable doesn't exist`, missing dependencies). `--grep` reaches Playwright as one argument (`--grep=-x`). The traces of a test marked to fail that passed are not copied (its attempts passed). The sample's `@playwright/test` and image are a pair kept to the newest release by hand. The attachments of failed attempts (traces, screenshots), wherever the config's `outputDir` puts them,
 are copied into the run's results and named by `progon show <run> --failed` (`attachments:`, local paths; a group's
 part's under that part's run), never in the summary; a flaky test's failed attempt's are in the results too, and
 `progon show <run> <test>` names them.
@@ -1214,7 +1214,8 @@ Live progress: Gradle per test, by Gradle's own name of it (one line per finishe
 test is its outcome: a retry that passed takes it out of the failures); Maven per test class, the class with its module
 (Surefire prints a line when a class is done; a nested class counts in its outer one; each execution counts apart, the
 rerun of a class's failed tests moving the ones it passed to passed) and per failed test. With many suites or failures
-the files are written every few events. With a parallel Maven reactor (`-T`) the lines of two modules interleave and a
+the files are written every few events. A reader of the live failure list sees a complete update, including an
+empty list when all failures have passed on retry. With a parallel Maven reactor (`-T`) the lines of two modules interleave and a
 class may be counted under the other; two modules of one artifactId in different groups are one suite. Neither build
 tells the number of tests ahead.
 
@@ -1361,8 +1362,9 @@ Notes per tool:
 - gomutants: progress from `-v`; its report keys files by base name, progon takes the
   path from the mutant id. A mutant's place is the one gomutants reports (its console, cache and own report, the line
   `--lines` and `--since` select by): from v0.8.0 its Stryker report starts a removed select clause at its `case` or
-  `default` and RANGE_BREAK one column on, and progon keeps that span only for the fingerprint. A `--full --baseline` run keeps its incremental cache (below); every other run writes
-  a cache of its own, `results/gomutants/gomutants-run-cache.json`, never reused, whatever gomutants' version. progon
+  `default` and RANGE_BREAK one column on, and progon keeps that span only for the fingerprint. Baseline runs and
+  interrupted retries use the incremental cache below. With incremental support disabled, the adapter writes a
+  run-local `results/gomutants/gomutants-run-cache.json` for recovering partial results. progon
   reads a cache by its format, not by the version that wrote it: the fields it reads (`entries`, each entry's `rel_file`, `line`,
   `col`, `type`, `original`, `replacement` and a `status` it knows, `go_module` and `coverage_profile` text where the
   cache has them) with their JSON types; a
@@ -1372,15 +1374,18 @@ Notes per tool:
   measured a mutant (with none measured, the run is the tool's failure, as any other), else as a note. Live progress counts only the mutants
   tested in this run, not the outcomes taken from the cache.
 - gomutants, a run that dies: the results come from the Stryker report, else gomutants' own report (`-o`; both are
-  written on SIGTERM, the unmeasured mutants `Pending`), else the run's cache (with `--full --baseline` the kept
-  cache it updated: an entry the console shows tested is this run's; the given entries left are the reused ones, R,
-  only when gomutants' `Cache: N mutant outcomes reused` names exactly that many, else no data, with why. Edits
-  that share a console preview can be counted as retested together when their distinct console completions
-  account for the whole group and agree with the cached outcomes; progon
-  reads either only in a format it reads, above) (after a SIGKILL: gomutants writes it
-  every 10 s, so the last batch may be missing: a mutant of a `[N/M] STATUS file:line:col` console line with no
-  cache entry is `Pending`, `result lost`; the plan's other mutants are counted as not measured, unlisted; M is the
-  `N found` of the console), else the live counter (K of M, no mutant). gomutants stopped by an error of its own
+  written on SIGTERM, the unmeasured mutants `Pending`), else a readable cache, else the live counter (K of M, no
+  mutant). gomutants checkpoints every 10 s, so the last batch may be missing. A `[N/M] STATUS file:line:col`
+  completion with no checkpointed outcome is `Pending`, `result lost`. This includes an exact retest whose console
+  outcome contradicts the unchanged entry in a `--full --baseline` cache.
+  For a baseline, unchanged entries left after matching the console are reuse candidates. Their count must agree
+  with gomutants' `Cache: N mutant outcomes reused` (R), or the result has no per-mutant data and explains why.
+  Edits sharing a console preview can be counted as retested together when distinct console completions account for
+  the whole group and agree with the cached outcomes. An exact edit shared by distinct mutators also requires
+  evidence for the whole group, since the console omits the mutator. A truncated preview can still name a different
+  edit even when it matches only one unchanged entry. Unattributable old outcomes remain unlisted, including other
+  reuse candidates when their reuse cannot be distinguished from those of a shared edit. The plan's other mutants
+  are unlisted and count as not measured. M is the console's `N found`. gomutants stopped by an error of its own
   before its first mutant (no `N found`, no `[N/M]` line, no live counter) has nothing to lose on the way: the run is an
   infrastructure failure with the tail of its console, whatever its version (a kept cache a `--baseline` run was
   given is the earlier run's then, not read as this run's).
@@ -1879,9 +1884,20 @@ mutant is listed with `--errors`. Raise `memory_mib`, or narrow the run (`--spli
 
 ### Incremental state
 
-Only a full run that asks for it uses a tool's kept results: `--full --baseline`, or `--full` with
-`options.baseline = true`. Every other run, the diff by default, `--since` and targets, runs the tool without
-state: nothing is restored and nothing is kept. `--baseline` with targets, `--since`, without `--full`, for a tool
+After a timeout or cancel, repeating the same mutation selection can reuse outcomes from the interrupted run.
+This works for gomutants' cache, StrykerJS's partial incremental report and Cosmic Ray's session. The source
+snapshot, selection, test settings and resolved runner image must match. An implicit retry of a gomutants or
+Cosmic Ray run keeps its previous partition when an interrupted part saved a checkpoint. Use `--split auto`
+to plan the parts again. A StrykerJS group can reuse matching outcomes when the same selection is repartitioned.
+An exact retry can carry verified Survived outcomes. A missing or unreadable checkpoint leaves the affected
+mutants to be measured again. StrykerJS also remeasures mutants whose results only reached the event stream
+before the run stopped. If a group timed out, was cancelled or failed a mutation budget check, its completed
+parts can also supply checkpoints to retries with matching selections.
+`--fresh` ignores the checkpoint, and `incremental = false` disables the feature. Checkpoints follow the
+retention of raw run results. mutmut and Stryker.NET have no interrupted-run resume support in progon.
+
+To carry results across source changes, use `--full --baseline`, or `--full` with `options.baseline = true`.
+`--baseline` with targets, `--since`, without `--full`, for a tool
 that keeps no results (mutmut), or in a kind with `incremental = false` is a usage error (exit 64).
 
 Every run starts in a fresh container, so a tool's own incremental file would be
@@ -1896,10 +1912,10 @@ and kind, so that run re-tests only what changed:
 | `stryker-js` | `stryker-incremental.json` | `--incremental --incrementalFile <file>` | results of mutants whose code and covering tests did not change (`N of M mutant result(s) are reused`) |
 | `stryker-net` | `stryker-net-baseline.json` | `--with-baseline` (disk provider, `<output>/baseline/progon/stryker-report.json`) | the status of a mutant with the same source text and mutator as one of the kept report, **also when a test that covers it changed** (below) |
 
-**Only Killed and Timeout results are reused.** Before the kept file goes into the snapshot, the client removes
-every other result from the run's copy (Survived, NoCoverage, errors, and gomutants' `LIVED`, `NOT VIABLE`,
-`EQUIVALENT`), so those mutants are always tested again: strengthening a test is the usual answer to a survivor, and
-a tool may keep a survivor's verdict when only the tests changed (seen with StrykerJS; Stryker.NET does it by
+**Baseline reuse takes Killed and Timeout results.** Before the baseline file goes into the snapshot, the client
+removes other results from the run's copy (Survived, NoCoverage, errors, and gomutants' `LIVED`, `NOT VIABLE`,
+`EQUIVALENT`), so the baseline measures those mutants again. Strengthening a test is the usual answer to a survivor,
+and a tool may keep a survivor's verdict when only the tests changed (seen with StrykerJS; Stryker.NET does it by
 design). The line before the run says how many were dropped (`incremental state: reusing ...; N kept result(s)
 other than Killed and Timeout dropped, they are tested again`). A kept file that is not valid JSON is not sent:
 the tool starts without it. The honest limit: a reused Killed result is the tool's own match. Stryker.NET matches
@@ -1907,8 +1923,9 @@ by source text and mutator only, so a test that was weakened or removed leaves a
 kills. gomutants matches the mutated file, the rest of its package and the files of its covering tests; a change
 in another package that the code calls is outside those hashes, so a Killed outcome is reused across it. StrykerJS
 re-tests a mutant whose code or covering tests changed, when its test runner reports which tests cover a mutant
-(the Vitest and Jest runners do, the command runner does not: see StrykerJS's incremental limitations). A `--full` run without `--baseline` measures everything
-again.
+(the Vitest and Jest runners do, the command runner does not: see StrykerJS's incremental limitations).
+A `--full` run without `--baseline` can still reuse a compatible interrupted-run checkpoint. Use `--fresh`
+when every mutant must be measured again.
 
 - The file goes into the snapshot (`.progon-run/state/`), the runner copies it to
   `/work/results/progon/state/` before the test stage, and the tool reads and
@@ -1929,17 +1946,15 @@ again.
   arrived with the results: one the export left out (a link, a device, a
   `.netrc`, a file the VM side could not read) or a listing that failed keeps the
   earlier tree, per directory, and the summary says
-  `WARNING: incremental state <name>/: not kept, ...`. Nothing is kept, no file and
-  no directory, after a run whose results were not fetched and unpacked to the
-  end, or that timed out or was cancelled (a file cut off in the archive would
-  replace the kept one).
+  `WARNING: incremental state <name>/: not kept, ...`. Updating the baseline requires full collection of a run
+  that finished without a timeout or cancellation.
 - The kept state is uploaded with the sources and counts toward `snapshot.max_mib`:
   a run whose sources and kept state exceed it stops as soon as the copy goes over
   (stage `snapshot`, exit 2); raise the limit, or run with `--fresh`. Every kept file,
   also inside a directory, is checked like the sources: the configured netrc file
   (`run.netrc_file`) under any name stops the run (exit 64). It is kept again only after a run whose test stage finished
-  with a report; a run without one (the tool failed, the run was cancelled or
-  timed out) leaves the earlier state.
+  with a report. A cancelled or timed-out run leaves the earlier baseline state and can
+  retain its own checkpoint for an exact retry as described above.
 - `--full --baseline --fresh` runs without the kept state; what that run writes is kept for the
   next one. `incremental = false` in the profile turns the mechanism off for the kind.
 - A run that reuses state says so before it starts
@@ -1980,11 +1995,11 @@ digests only (no setting or environment value is written into it). The session a
 The first run after upgrading from a client that kept the two files separately measures the mutants again, since
 those files may have come from different runs. Any change at all, also of a
 module other than the mutated one (it may be what kills a mutant), a test or data, reuses nothing: the reuse is for
-repeating a full run over the same tree (after a timeout or cancel). Survivors
-and all other outcomes are always tested again. The stream says what was reused (`progon: N killed mutant
-result(s) of the kept state reused`) or what changed, and the summary how many. A run whose baseline fails, or
-cannot start the test command, leaves the kept state as it was. Cosmic Ray's own `cosmic-ray baseline` (the tests
-without a mutation) runs in every run, with or without `--baseline`.
+repeating a full run over the same tree. Baseline reuse measures survivors and all other outcomes again.
+An exact retry after a timeout or cancel can also carry measured Survived outcomes. The baseline stream says
+what was reused (`progon: N killed mutant result(s) of the kept state reused`) or what changed, and the summary
+reports how many. Saving baseline state requires a successful baseline and a mutation test command that starts.
+Cosmic Ray's own `cosmic-ray baseline` (the tests without a mutation) runs in every run, with or without `--baseline`.
 
 mutmut keeps no state between runs. Its state (the `mutants/` directory with a
 `.meta` file per source file and `mutmut-stats.json`) is not safe to reuse:
@@ -2018,14 +2033,15 @@ The same selection always gives the same parts. Fewer units than N is a usage er
 | `mutmut` | the mutant name patterns, each weighed by the source lines of the functions and methods whose mutants it takes in the files mutmut mutates (its source paths, `source_paths`, else `paths_to_mutate`, else its guess, less what `only_mutate` and `do_not_mutate` keep out, read from the snapshot's `[tool.mutmut]` or `[mutmut]` as mutmut reads them; none known when they cannot be told), for any mutant number it matches (a pattern of one mutant, its function's; `x_f__mutmut_[2-9]`, those of `x_f`); not known (counted as 1, the run kept out of the estimate's history) for a pattern that takes no function read, may reach a file the client's Python cannot parse, neither has `__mutmut_` nor ends in `*`, ends in `*` with a `?`, a `[` or, after its first `*`, a digit (`x_*2*`: whether it takes a function may depend on the mutant's number), and a run (or a part) weighs each function its patterns take once, as mutmut selects each mutant once; each pattern keeps its whole weight for the split | the name patterns of the changed functions | refused: what is mutated follows from mutmut's configuration |
 | `cosmic-ray` | the modules of the named paths, each once (a directory is its modules), weighted by non-blank lines | the changed `.py` files of the modules, weighted by changed lines; every part keeps `cr-filter-git` | the `.py` files of the config's `module-path` (`**/*.py`, names starting with `.` left out) less `excluded-modules`, weighted by their non-blank lines; empty files are no unit |
 
-`--split auto` takes N from an estimate: the slowest seconds-per-unit of the last 5 finished runs
+`--split auto` takes N from an estimate: the slowest seconds-per-unit of the last 5 usable runs
 of the same project, kind and basis of weight (`since`, `lines`, the basis of named targets — `function-lines` for
 mutmut, `package-lines` for gomutants, `file-lines` for Stryker.NET and StrykerJS, `explicit` for Cosmic Ray — or
 `default`; they are not comparable: an earlier run of named targets recorded as `explicit` with 1 per target is not
 used for mutmut, gomutants, Stryker.NET or StrykerJS; named gomutants packages with `--since` use `since-package-lines`,
-and named mutmut patterns with configured source paths or file filters use `filtered-function-lines`) that had no
-failed stage, measured at least one mutant and has complete
-mutation data and no kill no mutant explains (a mutant whose tests died, or an unbound kill, leaves its run short of the work it weighs), times the weight of the units.
+and named mutmut patterns with configured source paths or file filters use `filtered-function-lines`).
+The rate is multiplied by the selection's weight. A timeout, cancel or partial report with measured progress
+and a known plan contributes the elapsed time divided by the fraction of weight actually measured.
+Infrastructure failures and outcomes that cannot be attributed to tests do not contribute.
 The weight of one run counts each function its mutmut patterns take once, each package its gomutants targets take once,
 and each covered line of a Stryker.NET or StrykerJS file once, including overlaps between ranges and whole-file targets.
 StrykerJS applies patterns in order. A later include can select a file again after a `!` exclusion, and each
@@ -2033,16 +2049,30 @@ split part preserves that order. A Stryker.NET glob with a character span weighs
 product file.
 `--split auto` counts the parts by each
 pattern's own weight, the work the parts run apart, and says the estimate of the parts it plans. A mutmut pattern of some of a function's mutant numbers
-(`x_f__mutmut_3`, `x_f__mutmut_[2-9]`) weighs the whole function but keeps its run out of the history. A run that
-did not reach its end (TIMEOUT, CANCELLED, INFRASTRUCTURE FAILURE: each has a failed stage) is never one of them:
-its seconds are the ceiling or the moment it died. Each
-part is aimed at 60% of `timeout_seconds`; at most 4 parts, never more than units. One part left means one
+(`x_f__mutmut_3`, `x_f__mutmut_[2-9]`) weighs the whole function but keeps its run out of the history.
+Each part is aimed at 60% of `timeout_seconds`. Most selections use at most four parts. With located StrykerJS
+mutants on unchanged files, progon counts mutants within each selected range and may use more parts.
+It can divide a single file into contiguous line ranges while keeping a recorded mutant's entire span in
+one range. A region whose mutant spans overlap across every possible cut stays together.
+One part left means one
 plain run. Without such a run, at most 2 parts, said so.
 Each run keeps the weight of its units in its `plan.json` (`work`) for the next estimate; a run with a unit whose weight was not known (`comparable: false`) is not used for it. A run (or
 a part) estimated beyond `timeout_seconds` is warned about before it starts, with the limit
 `limits.max_timeout_seconds`; nothing is invented when there is no earlier run.
+An estimate beyond the representable range still takes the maximum useful split and warns about the timeout.
 For named mutmut patterns, the runner must confirm the same source file set that the estimate weighed.
 A different or missing set excludes the run from future estimates.
+
+With the built-in StrykerJS command, a supported tool version and a configuration the client can inspect,
+progon also checks the test plan immediately after the initial test run. If the planned tests exceed
+the remaining run time at the observed duration and concurrency, it stops before testing mutants and reports
+the projected time and number of parts, or asks for more time if a single mutant already exceeds the budget.
+The projection assumes the selected tests run for their full observed durations. The saved plan lets
+`--split auto` size parts from the observed mutant count and rate. Pass the suggested number explicitly
+when setup and the initial tests take a large share of the timeout.
+The early check applies to the command runner, runs without test bail, and plans with one test per mutant
+when no mutation checker can discard work. Use `--no-split` to run a selection as given with a warning
+from available history.
 
 Without `--split`, a run that has such an estimate beyond `timeout_seconds` and at least two units is divided
 as `--split auto` would divide it, and says so in one line before it starts: `split into N parts: the estimate

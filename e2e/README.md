@@ -282,7 +282,9 @@ them; a run there that finds no store (`no_feature`) names the root to enable. T
 `unique` file the store lacks: over the line, `archive`/`miss`; that `upload` fills the store), `#warm` (the same tree:
 only `.progon-run/run.sh`, whose text names the run, is sent), `#edit` (a changed, a new and a copied file, a removal, a
 rename, an execute bit and a link: only the two new contents and `run.sh` are sent), `#off` (`PROGON_NO_SOURCE_STORE=1`:
-`archive`/`client_off`); `#plain` runs on the usual root, which does not enable the store (`archive`/`no_feature`).
+`archive`/`client_off` on the edited tree). `#plain` uses that switch on the original tree on the source root.
+It follows `#cold` on the same VM because an archive upload can populate the store even when the client forces the
+archive path.
 The project `source-store-many` sends a tree of many small contents through `source-put` on the same root: its
 workspace makes 600 files of 256 bytes from a new nonce each set (`unique_files`), below the line, so `#cold` sends them
 all, each its own file, and must end `source_store` with a tree of exactly those files. `#warm` then sends only

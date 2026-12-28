@@ -224,12 +224,15 @@ class CosmicRayAdapter(MutationAdapter):
     def state_files(self, profile):
         return [STATE_TREE + "/"]
 
+    def resume_files(self, profile):
+        return self.state_files(profile)
+
     def snapshot_extras(self, profile, selection, src):
         """`cosmic-ray-settings.json`: the run's settings, part of the fingerprint the kept session is reused against
         (see the module docstring). Notes in `selection`: `workdir_prefix`, which makes the module paths of the report
         repository-relative."""
         selection["workdir_prefix"] = targets_module.workdir_prefix(profile)
-        if not selection.get("baseline"):
+        if not (selection.get("baseline") or selection.get("resume")):
             return {}
         fixtures = [{k: v for k, v in sorted(vars(f).items())} for f in profile.fixture]
         settings = {"image": profile.image, "install": profile.options["install"], "prepare": profile.prepare,
@@ -287,8 +290,10 @@ class CosmicRayAdapter(MutationAdapter):
             steps.append('git config core.quotePath false || return 1')
             steps.append('cr-filter-git --config %s "%s" || return 1' % (config, session))
         if bundle:
-            steps.append('%s carry "$W/kept-state/%s" "%s" "$W/kept-state/%s" "$W/%s" "%s/%s" || return 1'
-                         % (helper, SESSION, session, FILES, FILES, report, REUSED))
+            retry = "%s/%s/resume/%s" % (ctx.repo_dir.rstrip("/"), TOOLING, STATE_TREE)
+            steps.append('progon_cr_resume=; if [ -d %s ]; then progon_cr_resume=exact; fi' % quote([retry]))
+            steps.append('%s carry "$W/kept-state/%s" "%s" "$W/kept-state/%s" "$W/%s" "%s/%s" '
+                         '"$progon_cr_resume" || return 1' % (helper, SESSION, session, FILES, FILES, report, REUSED))
             steps.append('cp "$W/%s" "%s/%s" || return 1' % (FILES, bundle, FILES))
         steps += [
             'printf \'test: mutants\\n\' > "$P/phase.txt"',
@@ -340,6 +345,30 @@ class CosmicRayAdapter(MutationAdapter):
         except sqlite3.Error:
             return STATE_FAILED
         return STATE_OK
+
+    def filter_resume(self, name, path, mutants):
+        import sqlite3
+        if not (path / SESSION).is_file() or cosmic_ray_run.read_fingerprints(path / FILES) is None:
+            return STATE_FAILED
+        if (path / (SESSION + "-journal")).exists() or (path / (SESSION + "-wal")).exists():
+            return STATE_FAILED
+        measured = {(m["id"], "SURVIVED" if m["status"] == "Survived" else "KILLED", m["status"] == "Timeout")
+                    for m in mutants if m["status"] in ("Survived", "Killed", "Timeout")}
+        try:
+            connection = sqlite3.connect(path / SESSION)
+            try:
+                with connection:
+                    rows = connection.execute("SELECT job_id, worker_outcome, test_outcome, output FROM work_results")
+                    drop = [(job,) for job, worker, test, output in rows
+                            if str(worker).upper() != "NORMAL"
+                            or (job, str(test).upper(), output == "timeout") not in measured]
+                    connection.executemany("DELETE FROM work_results WHERE job_id = ?", drop)
+                    kept = connection.execute("SELECT 1 FROM work_results LIMIT 1").fetchone()
+            finally:
+                connection.close()
+        except sqlite3.Error:
+            return STATE_FAILED
+        return STATE_OK if kept else STATE_FAILED
 
     def fingerprint(self, mutation, snapshot):
         """A mutant with the hunk of its diff (`_place`) gets `place.fingerprint` of the lines it changes, with the
@@ -457,7 +486,7 @@ class CosmicRayAdapter(MutationAdapter):
                 reused = int(reused_path.read_text().strip())
             except ValueError:
                 reused = None
-        elif not (selection or {}).get("baseline"):
+        elif not ((selection or {}).get("baseline") or (selection or {}).get("resume_restored")):
             reused = 0  # only a --full --baseline run reuses results
         why = "; ".join(problems) or (None if source == "final" else
                                       "the run ended before cosmic-ray's dump: read from its session")
@@ -475,8 +504,11 @@ class CosmicRayAdapter(MutationAdapter):
             notes.append("cosmic-ray: --since %s: %d mutant(s) meet the changed lines; %d outside them left out "
                          "(cr-filter-git)" % (selection["since"]["ref"], len(mutants), filtered))
         if reused:  # the count read and not changed while read (R), never the file again
-            notes.append("cosmic-ray: %d killed result(s) reused from the kept session; survivors were tested "
-                         "again" % reused)
+            if (selection or {}).get("resume_restored"):
+                notes.append("cosmic-ray: %d measured result(s) reused from the interrupted run" % reused)
+            else:
+                notes.append("cosmic-ray: %d killed result(s) reused from the kept session; survivors were tested "
+                             "again" % reused)
         if notes:
             result["notes"] = notes
         return tests, [], result

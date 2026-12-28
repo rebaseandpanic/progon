@@ -9,8 +9,9 @@ or newer in the project. `--since REF` maps to
 A full run with `--baseline` keeps the incremental cache (`--cache <file>`) between runs as state:
 gomutants skips mutants whose source package and covering tests are byte-identical to the cached run.
 Before a run the client drops every cached outcome other than KILLED and TIMED OUT (`prune_state`), so
-survivors are tested again. Any other run writes a cache of its own to `results/gomutants/gomutants-run-cache.json`
-(never reused). progon reads a cache by its format, whatever gomutants' version (cache_format_problem): a cache of
+survivors are tested again. An exact retry can reuse outcomes from its own prior checkpoint. With incremental
+support disabled, the run writes only `results/gomutants/gomutants-run-cache.json`. progon reads a cache by its
+format, whatever gomutants' version (cache_format_problem): a cache of
 another format is not read, the reason with the version that wrote it; the runner's decision is `progon-channel.txt`.
 A `--cache` of the profile's `args` is the project's own: progon adds none.
 
@@ -53,7 +54,7 @@ from pathlib import Path
 
 from .. import since as since_module
 from .. import targets as targets_module
-from .. import model
+from .. import model, state
 from ..errors import NothingToMutate, UsageError
 from .base import (CHANNEL_FILE, DISABLED, ENABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, changed_inputs,
                    channel_decision, quote,
@@ -211,6 +212,27 @@ class GomutantsAdapter(MutationAdapter):
     def state_files(self, profile):
         return [CACHE]
 
+    def resume_files(self, profile):
+        return [] if _own_cache(profile.options["args"]) else self.state_files(profile)
+
+    def filter_resume(self, name, path, mutants):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if cache_format_problem(data):
+                return STATE_FAILED
+            paths = _module_paths(data)
+            measured = {(m["file"], m["location"]["start"]["line"], m["location"]["start"]["column"],
+                         m["mutatorName"], m.get("replacement"), m["status"]) for m in mutants if m.get("location")}
+            data["entries"] = [entry for entry in data["entries"] if
+                               (_full_path(entry["rel_file"], paths), entry["line"], entry["col"], entry["type"],
+                                entry.get("replacement"), STATUSES.get(entry["status"])) in measured]
+            if not data["entries"]:
+                return STATE_FAILED
+            path.write_text(json.dumps(data), encoding="utf-8")
+        except (OSError, ValueError, KeyError, TypeError):
+            return STATE_FAILED
+        return STATE_OK
+
     def prune_state(self, name, path):
         return prune_json(path, _prune_cache) if name == CACHE else 0
 
@@ -343,7 +365,7 @@ class GomutantsAdapter(MutationAdapter):
         tests = initial_failures(stream) or baseline_failures(stream, report_dir, version)
         notes = [lines_note(selection)] if selection.get("lines") else []
         decision, reason = channel_decision(report_dir)
-        baseline = bool((selection or {}).get("baseline"))
+        baseline = bool((selection or {}).get("baseline") or (selection or {}).get("resume"))
         cache_file = "../" + STATE_RESULTS + "/" + CACHE if baseline else RUN_CACHE
         if decision != DISABLED:
             # the decision to read the cache stands by its format, whatever gomutants' version (a run without the
@@ -390,10 +412,11 @@ class GomutantsAdapter(MutationAdapter):
             try:
                 if baseline:
                     # The kept cache is read against the one sent with the snapshot, even without a channel marker.
-                    restored = report_dir.parent.parent / "src" / SNAPSHOT_STATE / CACHE
+                    restored = state.given(report_dir.parent.parent / "src" / Path(SNAPSHOT_STATE).parent, CACHE)
                     count = REUSED_RE.search(stream)
                     result = read_cache(report_dir / cache_file, stream, restored_entries(restored),
-                                        int(count.group(1)) if count else None)
+                                        int(count.group(1)) if count else None,
+                                        exact_resume=bool((selection or {}).get("resume_restored")))
                 else:
                     result = read_cache(report_dir / cache_file, stream)
                 used.append(cache_file)
@@ -407,7 +430,8 @@ class GomutantsAdapter(MutationAdapter):
         if result is not None:
             reused = REUSED_RE.search(stream)
             # R: what gomutants says it took from the cache; a run's own cache is new, so none is taken from it
-            result["reused"] = int(reused.group(1)) if reused else (0 if decision == ENABLED and not baseline
+            restored_state = (selection or {}).get("baseline") or (selection or {}).get("resume_restored")
+            result["reused"] = int(reused.group(1)) if reused else (0 if decision == ENABLED and not restored_state
                                                                     else None)
             result["unbound_signal"] = bind_kills(result["mutants"], stream)
             if any(m["status"] == "Pending" for m in result["mutants"]):
@@ -607,15 +631,16 @@ def restored_entries(path):
     return entries if isinstance(entries, list) else UNREADABLE
 
 
-def read_cache(path, stream, restored=None, reused=None):
+def read_cache(path, stream, restored=None, reused=None, *, exact_resume=False):
     """What a run that died left in its cache: a mutant per entry; a mutant of a `[N/M]` console line with no entry
     (gomutants writes the cache in batches) is Pending, result lost, identified by that line; the plan's other mutants
     are unlisted. None when there is no cache; ValueError when it is not one.
 
-    `restored`: the entries the run was given (a --baseline run), UNREADABLE when not known. An entry the console
-    shows tested is this run's, also when it equals a given one; the given entries left are the results gomutants
-    reused only when their number is the console's `reused` count, exactly: they are listed then (R). Otherwise which
-    of them belong to this run's plan is not known, and neither are the counts: no data, why."""
+    `restored`: the entries supplied by a baseline or exact retry, UNREADABLE when unknown. The console can identify
+    an exact retest even when its entry equals a given one, but a conflicting outcome has not been checkpointed.
+    Truncated previews and identical edits by different mutators can leave individual outcomes unattributable.
+    Given entries not matched by the console are reused only when their number matches `reused` and the outcomes
+    can be attributed."""
     path = Path(path)
     if not path.is_file():
         return None
@@ -628,32 +653,50 @@ def read_cache(path, stream, restored=None, reused=None):
             "the cache the run was given cannot be read: which results of the kept cache are this run's is not known"))
     given = {json.dumps(e, sort_keys=True) for e in restored or ()}
     matches = [match for line in stream.splitlines() if (match := PROGRESS_RE.match(line))]
-    tested, complete_groups = _console_entries(entries, matches)
-    candidates = [e for i, e in enumerate(entries) if i not in tested and json.dumps(e, sort_keys=True) in given]
-    if candidates:
-        if reused != len(candidates):
-            return model.new_mutation("gomutants", [], model.NONE, "per-mutant", incomplete_reason=(
-                "the kept cache holds %d result(s) the run was given and gomutants says it reused %s: which are this "
-                "run's is not known" % (len(candidates), "an unknown number" if reused is None else reused)))
+    unchanged = {i for i, entry in enumerate(entries) if json.dumps(entry, sort_keys=True) in given} if given else set()
+    # On a retry of the same selection, if the tool reused every given entry and those entries are all intact,
+    # a console completion belongs to fresh work, even if its edit looks the same as a reused one.
+    reused_indexes = unchanged if exact_resume and reused == len(given) == len(unchanged) else set()
+    tested, complete_groups, uncertain_edits, lost = _console_entries(entries, matches, unchanged, reused_indexes)
+    candidates = unchanged - tested
+    if len(candidates) != (reused or 0):
+        return model.new_mutation("gomutants", [], model.NONE, "per-mutant", incomplete_reason=(
+            "the kept cache holds %d result(s) the run was given and gomutants says it reused %s: which are this "
+            "run's is not known" % (len(candidates), "an unknown number" if reused is None else reused)))
+    uncertain = {i for indexes in complete_groups.values() for i in indexes if i in unchanged}
+    for indexes in uncertain_edits.values():
+        uncertain.update(indexes)
+    if uncertain:
+        # A given entry matched only by an ambiguous console edit may instead have been reused. The count cannot
+        # identify which given entries were reused in that case.
+        uncertain.update(candidates)
     paths = _module_paths(cache)
     mutants, unreadable, unmatched = [], 0, []
-    for entry in entries:
+    for index, entry in enumerate(entries):
+        if index in uncertain:
+            continue
         status = STATUSES.get((entry or {}).get("status"))
         rel, line, column = (entry or {}).get("rel_file"), (entry or {}).get("line"), (entry or {}).get("col")
         if status is None or not rel or not isinstance(line, int) or not isinstance(column, int):
             unreadable += 1
             continue
         name = _full_path(rel, paths)
-        mutants.append(model.new_mutant("%s:%d:%d:%s:%s" % (name, line, column, entry.get("type"),
-                                                            entry.get("replacement")),
-                                        name, entry.get("type") or "?", status, line, column, entry.get("replacement")))
-        unmatched.append((rel, line, column, entry.get("original"), entry.get("replacement")))
+        mutant = model.new_mutant("%s:%d:%d:%s:%s" % (name, line, column, entry.get("type"), entry.get("replacement")),
+                                  name, entry.get("type") or "?", status, line, column, entry.get("replacement"))
+        if index in lost:
+            _mark_uncheckpointed(mutant, lost[index])
+        mutants.append(mutant)
+        if index not in reused_indexes:
+            unmatched.append((rel, line, column, entry.get("original"), entry.get("replacement")))
     seen = {}
     ambiguous = 0
     for match in matches:
         rel, line, column = _console_place(match)
         change = console_change(match)
         infra = match.group(3) == INFRA_ERROR
+        if not infra and ((rel, line, column), change) in uncertain_edits:
+            ambiguous += 1
+            continue
         if not infra and ((rel, line, column), change) in complete_groups:
             continue
         # the cache entry of this console line: same place, same edit (several mutants share a place); an INFRA ERROR
@@ -675,20 +718,28 @@ def read_cache(path, stream, restored=None, reused=None):
         name = _full_path(rel, paths)
         replacement = change.split(ARROW, 1)[1] if ARROW in change else None
         mutant = model.new_mutant("%s:%d:%d:%s#%d" % (name, line, column, change, seen[key]), name, "?",
-                                  "RuntimeError" if infra else "Pending", line, column, replacement,
-                                  pending_reason=None if infra else "result lost")
+                                  "RuntimeError" if infra else "Pending", line, column, replacement)
         if infra:
             mutant["consoleChange"] = change
         else:
-            mutant["statusReason"] = "gomutants reported %s, which its cache had not written yet" % match.group(3)
+            _mark_uncheckpointed(mutant, match.group(3))
         mutants.append(mutant)
     plan = plan_size(stream)
     unlisted = max(0, plan - len(mutants)) if plan is not None else 0
     why = "the run ended before gomutants' reports: read from its cache"
     if ambiguous:
         why += "; %d console result(s) could not be told from another edit of their place" % ambiguous
-    return model.new_mutation("gomutants", mutants, model.PARTIAL, "per-mutant", plan_size=plan, unlisted=unlisted,
-                              unreadable=unreadable, incomplete_reason=why)
+    if uncertain:
+        why += "; %d kept outcome(s) could not be attributed from the console" % len(uncertain)
+    result = model.new_mutation("gomutants", mutants, model.PARTIAL, "per-mutant", plan_size=plan, unlisted=unlisted,
+                                unreadable=unreadable, incomplete_reason=why)
+    result["ambiguous_console_results"] = ambiguous
+    return result
+
+
+def _mark_uncheckpointed(mutant, outcome):
+    mutant.update(status="Pending", pendingReason="result lost",
+                  statusReason="gomutants reported %s, which its cache had not written yet" % outcome)
 
 
 INFRA_ERROR = "INFRA ERROR"
@@ -705,11 +756,11 @@ def _console_place(match):
     return match.group(4), int(match.group(5)), int(match.group(6))
 
 
-def _console_entries(entries, matches):
-    """Cache indexes tested this run, and whole groups of ambiguous console previews accounted for together."""
+def _console_entries(entries, matches, unchanged, reused_indexes):
+    """Matched cache indexes, resolved console groups, ambiguous old edits and contradicted old outcomes."""
     at_place = defaultdict(list)
     for index, entry in enumerate(entries):
-        if isinstance(entry, dict):
+        if index not in reused_indexes and isinstance(entry, dict):
             rel, line, col = entry.get("rel_file"), entry.get("line"), entry.get("col")
             if isinstance(rel, str) and isinstance(line, int) and isinstance(col, int):
                 at_place[(rel, line, col)].append(index)
@@ -724,30 +775,45 @@ def _console_entries(entries, matches):
     competing_previews = Counter(i for indexes in fits.values() for i in indexes)
     ordinals = Counter(int(match.group(1)) for match in matches)
 
-    taken, complete = set(), set()
+    taken, complete = set(), {}
     for key, group in observations.items():
         indexes = fits[key]
         if len(indexes) < 2 or len(indexes) != len(group):
             continue
-        # A partial group cannot identify any of its distinct edits. A group can identify all of them when each
-        # result is a separate completion, each cache entry can only belong to this preview, and outcomes agree.
+        # A partial group cannot account for all matching previews. To match them as a group, each result must be a
+        # separate completion, each cache entry must only match this preview, and the outcomes must agree.
         if any(competing_previews[i] != 1 for i in indexes):
             continue
         if any(not (0 < int(m.group(1)) <= int(m.group(2))) or ordinals[int(m.group(1))] != 1 for m in group):
             continue
         if Counter(m.group(3) for m in group) != Counter(entries[i].get("status") for i in indexes):
             continue
-        complete.add(key)
+        complete[key] = indexes
         taken.update(indexes)
 
+    uncertain, lost = {}, {}
     for match in matches:
         key = _console_place(match), console_change(match)
         if match.group(3) == INFRA_ERROR or key in complete:
             continue
         indexes = [i for i in fits[key] if i not in taken]
-        if indexes and len({(entries[i]["original"], entries[i]["replacement"]) for i in indexes}) == 1:
-            taken.add(indexes[0])
-    return taken, complete
+        edits = {(entries[i].get("original"), entries[i].get("replacement")) for i in indexes}
+        if len(edits) != 1:
+            continue
+        index = indexes[0]
+        taken.add(index)
+        original, replacement = next(iter(edits))
+        possible = fits[key]
+        if (len(possible) > 1 or not isinstance(original, str) or "\n" in original
+                or not isinstance(replacement, str)):
+            old = unchanged.intersection(possible)
+            if old:
+                # The ordinal can account for a completion, but its edit cannot identify any one of these old
+                # outcomes. Include earlier slots too: another line can describe the same set of mutators.
+                uncertain[key] = old
+        elif index in unchanged and entries[index].get("status") != match.group(3):
+            lost[index] = match.group(3)
+    return taken, complete, uncertain, lost
 
 
 def _change_fits(change, original, replacement):

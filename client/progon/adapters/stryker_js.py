@@ -15,8 +15,8 @@ A full run with `--baseline` keeps the incremental file between runs as state: w
 covering tests changed. StrykerJS keeps a survivor's verdict when only the tests
 changed, so the client drops every kept result other than Killed and Timeout before the run
 (`prune_state`) and those mutants are tested again. `force` passes `--force`,
-which runs every mutant and rewrites the file. Any other run gets `--incrementalFile` of a new file in the
-scratch directory, so a project config with `incremental: true` reuses nothing either.
+which runs every mutant and rewrites the file. An exact retry can use the interrupted run's incremental
+report. A run with incremental support disabled uses an isolated scratch file.
 
 Results on the way: with the default command, no `--reporters` of the profile's own, a JSON config (or none) whose
 `eventReporter.baseDir` stays inside workdir, and @stryker-mutator/core of a version progon reads, the runner adds
@@ -36,11 +36,13 @@ go to every part in their original positions relative to the includes.
 
 import fnmatch
 import json
+import math
 import posixpath
 import re
+from collections import Counter
 from pathlib import Path
 
-from .. import model
+from .. import model, state
 from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
 from .base import (CHANNEL_FILE, DISABLED, ENABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, changed_inputs, channel_decision,
@@ -67,6 +69,10 @@ CONFIG_NAMES = tuple("%s.%s" % (stem, ext) for stem in ("stryker.conf", ".stryke
                                                          ".stryker.config") for ext in ("json", "js", "mjs", "cjs"))
 DEFAULT_EVENTS = "reports/mutation/events"  # eventReporter.baseDir's default, relative to the working directory
 EVENT_RE = re.compile(r"^(\d+)-(\w+)\.json$")
+SOURCE_MISMATCH = "split-source-mismatch.txt"
+BUDGET_REPORT = "mutation-budget.json"
+BUDGET_PLUGIN = "stryker_js_budget.mjs"
+BUDGET_ARGS_MARK = "@PROGON_SJS_BUDGET_ARGS@"
 
 
 def _bool_option(value, fail, key):
@@ -124,7 +130,74 @@ def _target_weights(targets, profile, files):
     return units[::-1]
 
 
+def _literal_ranges(patterns, local):
+    """Canonical ranges for literal, workdir-relative targets. Leave ordered glob selections to Stryker."""
+    ranges = {}
+    for pattern in patterns:
+        path, suffix = targets_module.split_span(pattern)
+        if path not in local or pattern.startswith("!") or any(c in path for c in "*?[]{}!,"):
+            return None
+        span = targets_module.LINE_RANGE_RE.fullmatch(suffix)
+        count = len(targets_module.text_lines(local[path].read_bytes()))
+        first, last = map(int, span.groups()) if span else (1, count)
+        if not 1 <= first <= last <= count:
+            if count or span:
+                return None
+        else:
+            ranges.setdefault(path, []).append((first, last))
+    normalized = {path: sorted(set(spans)) for path, spans in ranges.items()}
+    if any(first <= previous for spans in normalized.values()
+           for (_, previous), (first, _) in zip(spans, spans[1:])):
+        return None  # combining overlapping targets could add mutants the tool excluded
+    return normalized
+
+
+def _observed_lines(history, local, checksums, requested):
+    """Use one plan per requested span, so a mutant crossing a historical join cannot be missed."""
+    from ..estimate import HISTORY
+    weights, crossing, rates = {}, {}, []
+    missing = {(path, first, last) for path, spans in requested.items() for first, last in spans}
+    for patterns, counts, previous, rate in history:
+        selected = _literal_ranges(patterns, local)
+        matching = {path: spans for path, spans in (selected or {}).items()
+                    if path in checksums and checksums[path] == previous.get(path)}
+        if matching and rate is not None and len(rates) < HISTORY:
+            rates.append(rate)
+        covered = {(path, first, last) for path, first, last in missing
+                   if any(a <= first <= last <= b for a, b in matching.get(path, ()))}
+        for path, first, last in covered:
+            lines = weights.setdefault(path, {})
+            measured = Counter()
+            for (file, start, end), count in counts.items():
+                if file == path and first <= start <= end <= last:
+                    measured[start] += count
+                    crossing.setdefault(path, set()).update(range(start + 1, end + 1))
+            lines.update((line, measured[line]) for line in range(first, last + 1))
+        missing -= covered
+        if not missing and len(rates) >= HISTORY:
+            break
+    return (weights, crossing, rates) if not missing else ({}, {}, [])
+
+
+def _line_parts(ranges, weights, capacity, crossing):
+    """Cut contiguous spans near capacity while keeping every selected line in exactly one range."""
+    units = []
+    for path, spans in ranges.items():
+        for first, last in spans:
+            start, total = first, 0
+            for line in range(first, last + 1):
+                amount = weights[path][line] if weights else 1
+                if total and amount and total + amount > capacity and line not in crossing.get(path, ()):
+                    units.append(("%s:%d-%d" % (path, start, line - 1), total))
+                    start, total = line, 0
+                total += amount
+            units.append(("%s:%d-%d" % (path, start, last), total))
+    return units
+
+
 class StrykerJsAdapter(MutationAdapter):
+    resume_across_parts = True
+
     def early_oom_phase(self, phase, activity, quiet):
         if "DryRunExecutor Starting initial test run" in (activity or ""):
             return "initial test run"
@@ -181,7 +254,51 @@ class StrykerJsAdapter(MutationAdapter):
     def shared_target(self, target):
         return target.startswith("!")
 
+    def refine_split(self, profile, selection, files, runs_dir, wanted, rate, runs):
+        """Return smaller units for a concrete file or range whose weight would make a part too large."""
+        import math
+        from .. import estimate
+        from .stryker_net import posix_cksum
+
+        local = {name: Path(path) for name, path in targets_module.under_workdir(files, profile).items()}
+        try:
+            ranges = _literal_ranges(selection["targets"], local)
+            if not ranges:
+                return None
+            checksums = {name: "%d %d" % posix_cksum(local[name].read_bytes()) for name in ranges}
+            history = estimate.line_history(runs_dir, profile, self.name)
+            observed, crossing, rates = _observed_lines(history, local, checksums, ranges)
+        except OSError:
+            return None
+        selected = [(name, first, last) for name, spans in ranges.items() for first, last in spans]
+        lines = sum(last - first + 1 for _, first, last in selected)
+        if not observed:
+            return None
+        count = sum(observed[name][line] for name, first, last in selected for line in range(first, last + 1))
+        if not count:
+            return None
+        rate, runs = max(rates, default=None), len(rates)
+        if wanted is None and rate is None:
+            return None
+        if isinstance(wanted, int):
+            parts = wanted
+        elif rate is None:
+            parts = estimate.AUTO_PARTS_WITHOUT_ESTIMATE
+        else:
+            need = count * rate / (profile.timeout_seconds * estimate.AUTO_FILL)
+            parts = max(1, math.ceil(min(lines, need)))
+        # A part can contain several smaller ranges. More units than parts let the partition balance dense
+        # intervals against other files with a few mutants each.
+        capacity = max(1, count // parts)
+        units = _line_parts(ranges, observed, capacity, crossing)
+        if not units:
+            return None
+        selection["split_sources_expected"] = checksums
+        return units, rate, runs, "mutants"
+
     def part_selection(self, selection, targets):
+        if any(t not in selection["targets"] for t in targets):
+            return dict(selection, targets=targets)  # refine_split already resolved literal ranges in order
         return dict(selection, targets=[t for t in selection["targets"] if t in targets or self.shared_target(t)])
 
     def environment(self, profile, ctx):
@@ -198,6 +315,7 @@ class StrykerJsAdapter(MutationAdapter):
         names = [profile.options["config"]] if profile.options["config"] else list(CONFIG_NAMES)
         found = {name: Path(src) / prefix / name for name in names if (Path(src) / prefix / name).is_file()}
         refused, directory = None, DEFAULT_EVENTS
+        plugins = ["@stryker-mutator/*"]
         if any(a == "--reporters" or a.startswith("--reporters=") for a in given):
             refused = "the profile's command line sets --reporters"
         elif profile.options["command"] != DEFAULT_COMMAND:
@@ -211,6 +329,7 @@ class StrykerJsAdapter(MutationAdapter):
             else:
                 try:
                     config = json.loads(path.read_text(encoding="utf-8"))
+                    plugins = config.get("plugins", plugins)
                     base = (config.get("eventReporter") or {}).get("baseDir", DEFAULT_EVENTS)
                     if not isinstance(base, str) or not base:
                         raise ValueError("eventReporter.baseDir is not a path")
@@ -230,6 +349,21 @@ class StrykerJsAdapter(MutationAdapter):
         expected = {name: ("%d %d" % posix_cksum(path.read_bytes())) if path.is_file() else "absent"
                     for name, path in ((n, Path(src) / prefix / n) for n in names)}
         selection["events"] = {"refused": refused, "dir": None if refused else directory, "configs": expected}
+        if (not refused and not selection.get("budget_disabled")
+                and not any(a.split("=", 1)[0] == "--plugins" for a in given)
+                and isinstance(plugins, list) and all(isinstance(p, str) and p and "," not in p for p in plugins)):
+            selection["budget_plugins"] = plugins
+        files = {path: Path(src) / prefix / path for target in selection.get("targets") or []
+                 if (path := targets_module.split_span(target)[0]) and not path.startswith(("/", "..", "!"))
+                 and (Path(src) / prefix / path).is_file()}
+        if files and _literal_ranges(selection["targets"], files):
+            selection["split_sources"] = {name: "%d %d" % posix_cksum(p.read_bytes()) for name, p in files.items()}
+        planned = selection.pop("split_sources_expected", {})
+        current = selection.get("split_sources") or {}
+        if planned and any(planned.get(path) != current.get(path) for path in files):
+            raise UsageError("stryker-js: a source changed after split planning, run again")
+        if planned:
+            selection["split_sources_required"] = True
         return {}
 
     def export_paths(self, profile, selection, ctx):
@@ -240,6 +374,9 @@ class StrykerJsAdapter(MutationAdapter):
 
     def state_files(self, profile):
         return [INCREMENTAL]
+
+    def resume_files(self, profile):
+        return [] if profile.options["force"] else self.state_files(profile)
 
     def fingerprint(self, mutation, snapshot):
         """The shared hook of mutation-testing-elements reports: the area is the whole file. A mutant read from the
@@ -283,6 +420,75 @@ class StrykerJsAdapter(MutationAdapter):
             return STATE_FAILED
         return STATE_OK
 
+    def filter_resume(self, name, path, mutants):
+        if self.drop_unmeasured_state(name, path, mutants) != STATE_OK:
+            return STATE_FAILED
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return STATE_OK if any(file["mutants"] for file in data["files"].values()) else STATE_FAILED
+
+    def combine_resume(self, directories, target, selection, max_bytes):
+        """Seed a repartitioned run with checkpoint records fully within its own selection."""
+        selected = [(target.startswith("!"), *targets_module.split_span(target.lstrip("!")))
+                    for target in selection["targets"]]
+        document, files, conflicting, mixed_sources = None, {}, set(), set()
+        for directory in directories:
+            try:
+                data = json.loads((directory / INCREMENTAL).read_text(encoding="utf-8"))
+                if not isinstance(data["files"], dict):
+                    continue
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            if document is None:
+                document = dict(data, files={})
+            if (document.get("schemaVersion") != data.get("schemaVersion")
+                    or document.get("testFiles") != data.get("testFiles")):
+                continue
+            for path, file in data["files"].items():
+                if not isinstance(file, dict) or not isinstance(file.get("mutants"), list):
+                    continue
+                name = path.removeprefix(REPO_PREFIX)
+                previous, entries = files.setdefault(name, (file, {}))
+                if previous.get("source") != file.get("source"):
+                    mixed_sources.add(name)
+                    continue
+                for mutant in file["mutants"]:
+                    if not isinstance(mutant, dict) or _shape_problem(mutant):
+                        continue
+                    location = mutant.get("location") or {}
+                    start, end = location.get("start") or {}, location.get("end") or {}
+                    first, last = start.get("line"), end.get("line")
+                    if not (type(first) is int and type(last) is int and 0 < first <= last):
+                        continue
+                    if type(start.get("column")) is not int or type(end.get("column")) is not int:
+                        continue
+                    allowed = not selected
+                    for exclude, pattern, suffix in selected:
+                        span = targets_module.LINE_RANGE_RE.fullmatch(suffix)
+                        if (targets_module.glob_match(pattern, name) and
+                                (not span or int(span[1]) <= first <= last <= int(span[2]))):
+                            allowed = not exclude
+                    if not allowed:
+                        continue
+                    key = (first, start.get("column"), last, end.get("column"),
+                           mutant.get("mutatorName"), mutant.get("replacement"))
+                    if key in entries and entries[key]["status"] != mutant["status"]:
+                        conflicting.add((name, key))
+                    entries.setdefault(key, mutant)
+        if document is None:
+            return []
+        for name, (entry, mutants) in files.items():
+            picked = [value for key, value in mutants.items() if (name, key) not in conflicting]
+            if picked and name not in mixed_sources:
+                document["files"][name] = dict(entry, mutants=picked)
+        if not document["files"]:
+            return []
+        content = json.dumps(document).encode()
+        if max_bytes is not None and len(content) > max_bytes:
+            return []
+        target.mkdir(parents=True, exist_ok=True)
+        (target / INCREMENTAL).write_bytes(content)
+        return [INCREMENTAL]
+
     def prune_state(self, name, path):
         return prune_json(path, prune_mte_report) if name == INCREMENTAL else 0
 
@@ -292,6 +498,9 @@ class StrykerJsAdapter(MutationAdapter):
         if profile.options["config"]:
             argv.append(profile.options["config"])
         argv += ["--concurrency", workers(profile), "--reporters", REPORTERS_MARK]
+        plugins = selection.get("budget_plugins")
+        if plugins is not None:
+            argv.append(BUDGET_ARGS_MARK)
         isolated = None
         if ctx.state_dir:
             argv += ["--incremental", "--incrementalFile", ctx.state_dir + "/" + INCREMENTAL]
@@ -307,11 +516,39 @@ class StrykerJsAdapter(MutationAdapter):
             argv += ["--mutate", ",".join(selection["targets"])]
         argv += profile.options["args"]
         lines = ['mkdir -p "%s"' % ctx.report_dir] + events_lines(selection, ctx)
+        for path, expected in (selection.get("split_sources") or {}).items():
+            lines.append("if [ \"$(cksum < %s | awk '{ print $1, $2 }')\" != %s ]; then printf '%%s\\n' %s >> %s; fi"
+                         % (quote([path]), quote([expected]), quote([path]),
+                            quote([ctx.report_dir + "/" + SOURCE_MISMATCH])))
+        if selection.get("split_sources_required"):
+            lines.append("if [ -s %s ]; then printf '1\\n' > %s; exit 0; fi"
+                         % (quote([ctx.report_dir + "/" + SOURCE_MISMATCH]), quote([ctx.exit_file])))
+        dynamic_reporters = '"%s$progon_sjs_events"' % REPORTERS
+        if plugins is not None:
+            from ..estimate import AUTO_FILL
+            plugin = ctx.scratch_dir + "/" + BUDGET_PLUGIN
+            dynamic_reporters = '"%s$progon_sjs_events$progon_sjs_budget"' % REPORTERS
+            lines += [
+                "progon_sjs_budget=",
+                "set --",
+                'if [ -n "$progon_sjs_events" ]; then',
+                "  cat > %s <<'PROGON_STRYKER_BUDGET_EOF'" % quote([plugin]),
+                resource_text(BUDGET_PLUGIN).rstrip("\n"),
+                "PROGON_STRYKER_BUDGET_EOF",
+                "  export PROGON_STRYKER_TIMEOUT=%d" % profile.timeout_seconds,
+                '  export PROGON_STRYKER_RUN_STARTED="${progon_run_started:-}"',
+                "  export PROGON_STRYKER_TARGET_FILL=%s" % AUTO_FILL,
+                "  export PROGON_STRYKER_BUDGET=%s" % quote([ctx.report_dir + "/" + BUDGET_REPORT]),
+                "  set -- --plugins %s" % quote([",".join([*plugins, plugin])]),
+                "  progon_sjs_budget=,progon-budget",
+                "fi",
+            ]
         if isolated:
             lines.append("rm -f %s" % quote([isolated]))
         return "\n".join(lines + [
             tool_pipeline(argv, ctx, ctx.report_dir + "/" + STREAM).replace(
-                REPORTERS_MARK, '"%s$progon_sjs_events"' % REPORTERS, 1),
+                REPORTERS_MARK, dynamic_reporters, 1).replace(
+                    BUDGET_ARGS_MARK, '"$@"', 1),
             "if [ -f %s ]; then cp %s \"%s/%s\"; fi" % (quote([profile.options["report"]]),
                                                          quote([profile.options["report"]]), ctx.report_dir, REPORT),
         ])
@@ -324,8 +561,19 @@ class StrykerJsAdapter(MutationAdapter):
 
     def collect(self, report_dir, options, selection, export=None):
         report_dir = Path(report_dir)
+        mismatch = (report_dir / SOURCE_MISMATCH).is_file()
+        if mismatch and (selection or {}).get("split_sources_required"):
+            stage = model.new_stage("test", "fail", "prepare changed a source whose mutant spans were used to split",
+                                    report_dir / SOURCE_MISMATCH)
+            stage["cause"] = "mutation_split_source_changed"
+            return [], [stage], None
         stream = read_stream(report_dir / STREAM)
         tests = initial_failures(stream)
+        budget = read_budget(report_dir, selection, export)
+        if budget is not None:
+            if mismatch:
+                budget[1]["work_comparable"] = False
+            return tests, *budget
         problems = []
         try:
             read = read_report_or_none(report_dir / REPORT, columns=UTF16)  # JavaScript's string offsets
@@ -338,6 +586,8 @@ class StrykerJsAdapter(MutationAdapter):
             # a record of no id is a mutant of the plan not listed (unlisted: not measured), one of an id but not
             # readable its result lost
             result = {"tool": "stryker-js", "mutants": mutants}
+            if mismatch:
+                result["work_comparable"] = False
             if unreadable:
                 result.update(unreadable=unreadable, unlisted=nameless, completeness=model.PARTIAL,
                               incomplete_reason=unreadable_reason(unreadable))
@@ -348,7 +598,7 @@ class StrykerJsAdapter(MutationAdapter):
             if changed:
                 result.update(completeness=model.PARTIAL, incomplete_reason="; ".join(filter(None, [
                     result.get("incomplete_reason"), "changed while it was read: %s" % ", ".join(changed)])))
-            return tests, [], with_reuse(bind_signals(result), selection, options)
+            return tests, [], with_reuse(bind_signals(result), selection, options, stream)
         # this run's incremental records (a --baseline run) complete the events' results; never the plan: the file
         # holds what StrykerJS had written, not every mutant of the run
         incremental = read_incremental(report_dir, selection, export)
@@ -372,7 +622,9 @@ class StrykerJsAdapter(MutationAdapter):
             result["incomplete_reason"] = "; ".join(tool_error(stream) + problems
                                                     + [result.get("incomplete_reason") or ""]).strip("; ")
         if result is not None:
-            with_reuse(result, selection, options)
+            if mismatch:
+                result["work_comparable"] = False
+            with_reuse(result, selection, options, stream)
         return tests, [], result
 
 
@@ -421,14 +673,19 @@ def events_lines(selection, ctx):
 CRASH_SIGNAL_RE = re.compile(r"Child process \[pid \d+\] exited unexpectedly with exit code null \((SIG[A-Z0-9]+)\)")
 
 
-def with_reuse(result, selection, options=None):
+def with_reuse(result, selection, options=None, stream=""):
     """R: 0 for a run that restores no state (its incremental file is a new one) or tests every mutant again (`force`
     without targets: StrykerJS's --force reruns every mutant in scope, and with --mutate its report still takes the
     others from the incremental file); with --baseline otherwise StrykerJS does not say which results its incremental
     file gave, so R is unknown, and one note says so where R is shown (not for the counter alone or no data, whose line
     has no R)."""
     every = (options or {}).get("force") and not (selection or {}).get("targets")
-    if (selection or {}).get("baseline") and not every:
+    if (selection or {}).get("resume_restored") and not every:
+        matched = re.search(r"\b(\d+) of \d+ mutant result\(s\) are reused\b", stream)
+        if matched:
+            result["reused"] = int(matched.group(1))
+            return result
+    if ((selection or {}).get("baseline") or (selection or {}).get("resume_restored")) and not every:
         result["reused"] = None
         if result.get("completeness") not in (model.COUNTER, model.NONE):
             notes = result.setdefault("notes", [])
@@ -471,16 +728,50 @@ def _version(report_dir):
         return None
 
 
+def read_budget(report_dir, selection, export):
+    """The budget reporter's pre-test refusal and the mutant plan that led to it."""
+    path = report_dir / BUDGET_REPORT
+    if "budget_plugins" not in (selection or {}):
+        return None
+    if _version(report_dir) not in SUPPORTED_VERSIONS or changed_inputs(export, report_dir, [BUDGET_REPORT]):
+        return None
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        seconds, projected, rate = (value[key] for key in ("seconds", "projected", "rate"))
+        count, parts = value["count"], value["parts"]
+        remaining = value.get("remaining")
+        if not (type(count) is int and count > 0 and type(parts) is int and parts >= 0
+                and (remaining is None or math.isfinite(remaining) and remaining >= 0)
+                and all(math.isfinite(n) and n > 0 for n in (seconds, projected, rate))):
+            return None
+        strip = REPO_PREFIX + selection.get("workdir_prefix", "")
+        mutants = [_event_mutant(item, strip, 1, item["status"],
+                                 "not reached" if item["status"] == "Pending" else None)
+                   for item in value["mutants"]]
+    except (OSError, ValueError, KeyError, TypeError, ArithmeticError, AttributeError):
+        return None
+    reason = "will not finish (%d mutants x %.2f s = %.0f s with current workers" % (count, seconds, projected)
+    if remaining is not None:
+        reason += ", %.0f s left" % remaining
+    reason += "), " + ("split into %d" % parts if parts >= 2 else "increase timeout_seconds")
+    stage = model.new_stage("test", "fail", reason)
+    stage["cause"] = "mutation_budget_exceeded"
+    result = model.new_mutation("stryker-js", mutants, model.PARTIAL, "per-mutant",
+                                plan_size=sum(m["status"] != "Ignored" for m in mutants), incomplete_reason=reason)
+    result["seconds_per_mutant_estimate"] = rate
+    return [stage], result
+
+
 def read_incremental(report_dir, selection, export):
     """A --baseline run that died: the records of the incremental file StrykerJS wrote, when it is not the one the run
     was given (sent with the snapshot): (mutants, [why they may not be whole], records that cannot be read, the
     mutants of those records). Not the run's plan: StrykerJS writes what it has; a record that cannot be read is its
     mutant Pending, result lost (Ignored when its status reads so), and no result: it never disputes an event's. None
     otherwise."""
-    if not (selection or {}).get("baseline"):
+    if not ((selection or {}).get("baseline") or (selection or {}).get("resume")):
         return None
     written = report_dir.parent / "progon" / "state" / INCREMENTAL
-    given = report_dir.parent.parent / "src" / ".progon-run" / "state" / INCREMENTAL
+    given = state.given(report_dir.parent.parent / "src" / ".progon-run", INCREMENTAL)
     try:
         data = written.read_bytes()
     except OSError:
@@ -495,6 +786,8 @@ def read_incremental(report_dir, selection, export):
         return None
     # a record that cannot be read gives no result: its mutant stays Pending, result lost, unless an event has it
     changed = changed_inputs(export, report_dir, ["../progon/state/" + INCREMENTAL])
+    if changed and (selection or {}).get("resume"):
+        return None  # a checkpoint read while it changed cannot prove outcomes
     problems = ["changed while it was read: %s" % changed[0]] if changed else []
     if unreadable:
         problems.append(unreadable_reason(unreadable, "the incremental file"))
@@ -723,6 +1016,9 @@ def _event_mutant(mutant, strip, shift, status, pending_reason=None):
     item = model.new_mutant(mutant.get("id"), name, mutant.get("mutatorName") or "?", status, line + shift,
                             None if column is None else column + shift, mutant.get("replacement"),
                             mutant.get("statusReason"), pending_reason=pending_reason)
+    end = (mutant.get("location") or {}).get("end") or {}
+    if type(end.get("line")) is int and end["line"] >= line:
+        item["location"]["end"] = {"line": end["line"] + shift}
     return item
 
 

@@ -244,7 +244,7 @@ def fingerprint(root, settings_path, env_path, out):
         json.dump(digests, handle, sort_keys=True)
 
 
-def carry(kept_path, session_path, kept_files_path, files_path, note_path):
+def carry(kept_path, session_path, kept_files_path, files_path, note_path, mode=""):
     kept_files, files = read_fingerprints(kept_files_path), read_fingerprints(files_path)
     if not os.path.isfile(kept_path) or kept_files is None or files is None:
         print("progon: no complete kept state, every mutant is tested")
@@ -266,8 +266,9 @@ def carry(kept_path, session_path, kept_files_path, files_path, note_path):
     except sqlite3.Error as exc:
         print("progon: the kept session cannot be read (%s), every mutant is tested" % exc)
         return
-    killed = {key: result for _, key, result in old
-              if str(result[0]).upper() == "NORMAL" and str(result[2]).upper() == "KILLED"}
+    statuses = ("KILLED", "SURVIVED") if mode == "exact" else ("KILLED",)
+    measured = {key: result for _, key, result in old
+                if str(result[0]).upper() == "NORMAL" and str(result[2]).upper() in statuses}
     survivors = sum(1 for _, _, result in old
                     if str(result[0]).upper() == "NORMAL" and str(result[2]).upper() == "SURVIVED")
     session = _connect(session_path)
@@ -275,14 +276,17 @@ def carry(kept_path, session_path, kept_files_path, files_path, note_path):
     reused = 0
     with session:
         for job_id, key, _ in new:
-            if key in killed:
-                worker, output, test, diff = killed[key]
+            if key in measured:
+                worker, output, test, diff = measured[key]
                 session.execute("insert into work_results (worker_outcome, output, test_outcome, diff, job_id) "
                                 "values (?, ?, ?, ?, ?)", (worker, output, test, diff, job_id))
                 reused += 1
     session.close()
-    print("progon: %d killed mutant result(s) of the kept state reused (no file or setting changed); "
-          "%d survivor(s) of the kept state are tested again" % (reused, survivors))
+    if mode == "exact":
+        print("progon: %d measured mutant result(s) of the interrupted run reused" % reused)
+    else:
+        print("progon: %d killed mutant result(s) of the kept state reused (no file or setting changed); "
+              "%d survivor(s) of the kept state are tested again" % (reused, survivors))
     with open(note_path, "w", encoding="utf-8") as handle:
         handle.write("%d\n" % reused)
 
@@ -358,7 +362,7 @@ def main(argv):
     elif command == "fingerprint":
         fingerprint(*argv[1:5])
     elif command == "carry":
-        carry(*argv[1:6])
+        carry(*argv[1:7])
     elif command == "progress":
         progress(*argv[1:4])
     else:

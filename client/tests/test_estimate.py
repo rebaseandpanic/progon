@@ -1,5 +1,6 @@
 """The time estimate from earlier runs, and `--split auto`."""
 
+import re
 import shutil
 import sys
 import tempfile
@@ -9,6 +10,8 @@ from unittest import mock
 
 from progon import cli, estimate, model, store
 from progon.adapters.gomutants import GomutantsAdapter
+from progon.adapters.stryker_js import StrykerJsAdapter
+from progon.adapters.stryker_net import posix_cksum
 from progon.errors import UsageError
 from progon.summary import unmeasured_reason, summary_lines
 
@@ -107,6 +110,27 @@ class SpeedTest(unittest.TestCase):
         record(self.runs, "infra", 1, 8000, stage_status="fail")                 # an OOM, a dead VM
         self.assertEqual(estimate.speed(self.runs, "p", "m", "since"), (2.0, 1))
 
+    def test_interrupted_progress_is_normalized_to_the_fraction_of_work_done(self):
+        record(self.runs, "partial", 100, 120, stage_status="fail", stage_marks=("timeout",))
+        path = self.runs / "partial" / "report.json"
+        report = model.read_report(path)
+        report["mutation"] = model.new_mutation("t", [
+            model.new_mutant("1", "f", "m", "Killed", 1),
+            model.new_mutant("2", "f", "m", "Survived", 1),
+            model.new_mutant("3", "f", "m", "Pending", 2),
+            model.new_mutant("4", "f", "m", "Pending", 2),
+        ], model.PARTIAL, "per-mutant", plan_size=4, reused=1)
+        model.write_report(path, report)
+        self.assertEqual(estimate.speed(self.runs, "p", "m", "since"), (4.8, 1))
+
+    def test_a_cancelled_run_with_only_a_progress_counter_can_supply_an_estimate(self):
+        record(self.runs, "partial", 200, 400, stage_status="fail", stage_marks=("cancelled",))
+        path = self.runs / "partial" / "report.json"
+        report = model.read_report(path)
+        report["mutation"] = model.new_mutation("t", [], model.COUNTER, "counter", plan_size=80, done=20)
+        model.write_report(path, report)
+        self.assertEqual(estimate.speed(self.runs, "p", "m", "since"), (8.0, 1))
+
 
 class AutoPartsTest(unittest.TestCase):
     UNITS = [("u%d" % i, 100) for i in range(6)]  # weight 600
@@ -131,6 +155,23 @@ class AutoPartsTest(unittest.TestCase):
     def test_never_more_parts_than_units(self):
         self.assertEqual(estimate.parts_for([("a", 1000), ("b", 1000)], 100.0, 7200)[0], 2)
 
+    def test_an_out_of_range_duration_still_uses_the_most_parts(self):
+        count, text = estimate.parts_for(self.UNITS, sys.float_info.max, 7200)
+        self.assertEqual(count, 4)
+        self.assertIn("do not fit", text)
+
+    def test_auto_plan_reports_total_and_largest_part_only_for_a_split(self):
+        cases = (
+            ([("a", 30), ("b", 30)], 1000, 1, ["1m"]),
+            ([("a", 300), ("b", 300)], 500, 2, ["10m", "5m"]),
+            ([("a", 600), ("b", 60)], 300, 2, ["11m", "10m"]),
+        )
+        for units, timeout, expected_parts, expected_durations in cases:
+            with self.subTest(units=units, timeout=timeout):
+                count, text = estimate.parts_for(units, 1.0, timeout)
+                self.assertEqual(count, expected_parts)
+                self.assertEqual(re.findall(r"\b(?:\d+h )?\d+m\b", text), expected_durations)
+
 
 class WarningTest(unittest.TestCase):
     def test_only_a_run_estimated_beyond_the_timeout_is_warned_about(self):
@@ -140,6 +181,12 @@ class WarningTest(unittest.TestCase):
         self.assertIn("part 2 is estimated at 2h 47m", lines[0])
         self.assertIn("timeout_seconds=7200", lines[0])
         self.assertEqual(estimate.warnings(works, None, 0, Profile(), ["a", "b"]), [])
+
+    def test_an_out_of_range_duration_still_warns_about_the_timeout(self):
+        work = {"weight": 2, "basis": "since"}
+        lines = estimate.warnings([work], sys.float_info.max, 1, Profile(), ["the run"])
+        self.assertEqual(len(lines), 1)
+        self.assertIn("timeout_seconds=7200", lines[0])
 
 
 class UnmeasuredReasonTest(unittest.TestCase):
@@ -187,6 +234,66 @@ class PlanTest(unittest.TestCase):
         options, narrowing = cli._parse_run_args(list(args))
         selection = GomutantsAdapter().parse_narrowing(narrowing, self.profile)
         return cli._plan(self.config, self.profile, GomutantsAdapter(), selection, options, narrowing, None)
+
+    def test_stryker_splits_one_file_by_mutants_without_cutting_a_mutants_span(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 12)
+        name = "large.ts"
+        path = self.runs / "previous"
+        path.mkdir()
+        self.profile.timeout_seconds = 120
+        self.profile.options = {}
+        selection = {"targets": [name], "split_sources": {name: "%d %d" % posix_cksum(source.read_bytes())}}
+        store.write_json(path / "plan.json", {"project": "p", "kind": "m", "adapter": "stryker-js",
+                                              "options": {}, "selection": selection})
+        report = model.new_report({"seconds": 200})
+        stage = model.new_stage("test", "fail", "timeout")
+        stage["timeout"] = True
+        report["stages"].append(stage)
+        mutants = []
+        for i, (start, end) in enumerate(((1, 1), (2, 2), (3, 5), (4, 4), (6, 6), (8, 8), (11, 11), (12, 12))):
+            mutant = model.new_mutant(str(i), name, "m", "Killed" if i < 4 else "Pending", start)
+            mutant["location"]["end"] = {"line": end}
+            mutants.append(mutant)
+        report["mutation"] = model.new_mutation("stryker-js", mutants, model.PARTIAL, "per-mutant",
+                                                plan_size=8, reused=0)
+        model.write_report(path / "report.json", report)
+
+        # A previous group can have more parts than the rate window. Narrow parts cannot prove
+        # the safety of a cut across an entire file, even when their timings are usable.
+        for i in range(6):
+            part = self.runs / ("recent-p%d" % i)
+            part.mkdir()
+            narrowed_selection = dict(selection, targets=[name + ":1-1"])
+            store.write_json(part / "plan.json", {"project": "p", "kind": "m", "adapter": "stryker-js",
+                                                  "options": {}, "selection": narrowed_selection})
+            previous = model.new_report({"seconds": 50})
+            previous["mutation"] = model.new_mutation("stryker-js", [mutants[0]], model.COMPLETE, "final", plan_size=1)
+            model.write_report(part / "report.json", previous)
+
+        # An interrupted report with only one measured mutant and no plan is not a census.
+        partial = self.runs / "recent-z"
+        partial.mkdir()
+        store.write_json(partial / "plan.json", {"project": "p", "kind": "m", "adapter": "stryker-js",
+                                                 "options": {}, "selection": selection})
+        report["mutation"] = model.new_mutation("stryker-js", [mutants[0]], model.PARTIAL, "per-mutant")
+        model.write_report(partial / "report.json", report)
+
+        with mock.patch("progon.snapshot.snapshot_files", return_value={name: source}):
+            adapter = StrykerJsAdapter()
+            plan = cli._plan(self.config, self.profile, adapter, {"targets": [name]}, {"split": "auto"}, [name], None)
+            narrowed = name + ":8-10"
+            small = cli._plan(self.config, self.profile, adapter, {"targets": [narrowed]},
+                              {"split": "auto"}, [narrowed], None)
+        self.assertEqual(len(plan.selections), 6)
+        self.assertEqual(sorted(work["weight"] for work in plan.works), [1, 1, 1, 1, 2, 2])
+        selected = [target for part in plan.selections for target in part["targets"]]
+        self.assertIn(name + ":3-5", selected)
+        self.assertEqual(sorted(selected), [name + ":" + span for span in
+                         ("1-1", "11-11", "12-12", "2-2", "3-5", "6-7", "8-10")])
+        self.assertFalse(small.grouped)
+        self.assertEqual(small.works[0]["weight"], 1)
+        self.assertFalse(any("will not finish" in line for line in small.lines))
 
     def test_split_takes_a_number_or_auto(self):
         self.assertEqual(cli._parse_run_args(["--split", "auto"]), ({"split": "auto"}, []))

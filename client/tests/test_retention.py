@@ -261,15 +261,139 @@ class TiersTest(RetentionCase):
         untimed = self.cache.run("untimed", 29, kind="mutation")
         archive.mkdir()
 
-        dry = self.clean(dry_run=True)
-        self.assertEqual((dry.runs, dry.raw, dry.failed), (1, 2, 2))
-        self.assertTrue(all((old / "results").is_dir() for old in timed))
-        self.assertTrue(untimed.is_dir())
+        for deadline in (None, 1):
+            with self.subTest(bounded=deadline is not None):
+                dry = self.clean(dry_run=True, deadline=deadline, clock=lambda: 0)
+                self.assertEqual((dry.runs, dry.raw, dry.failed), (1, 2, 2))
+                self.assertTrue(all((old / "results").is_dir() for old in timed))
+                self.assertTrue(untimed.is_dir())
         applied = self.clean()
         self.assertEqual((applied.runs, applied.raw, applied.failed), (1, 2, 2))
         self.assertTrue(all(old.is_dir() for old in timed))
         self.assertFalse(untimed.exists())
         self.assertTrue(archive.is_dir())
+
+    def test_bounded_passes_reclaim_raw_results_from_blocked_retirements(self):
+        for n in range(5):
+            self.cache.run("new-%d" % n, 1, kind="mutation", raw=False)
+        first = self.timed_run("first", 31, "lines", 10, raw=True)
+        second = self.timed_run("second", 30, "lines", 10, raw=True)
+        part = self.cache.run("old-p1", 29, kind="mutation", group="old")
+        self.cache.group("old", [part.name])
+        (self.config.home / "estimates.json").mkdir()
+        reports = {path / "report.json": (path / "report.json").read_bytes() for path in (first, second)}
+        read_report = model.read_report
+        elapsed = 0
+
+        def costly_report(path):
+            nonlocal elapsed
+            if Path(path) in reports:
+                elapsed += 1
+            return read_report(path)
+
+        with mock.patch.object(model, "read_report", side_effect=costly_report):
+            for reclaimed, remaining in ((first, second), (second, None)):
+                with self.subTest(run=reclaimed.name):
+                    elapsed = 0
+                    result = self.clean(deadline=2, clock=lambda: elapsed)
+                    self.assertFalse(result.complete)
+                    self.assertEqual((result.runs, result.raw), (0, 1))
+                    self.assertEqual(self.names(reclaimed), sorted(COMPACT))
+                    if remaining is not None:
+                        self.assertTrue((remaining / "results").is_dir())
+        for report, before in reports.items():
+            self.assertEqual(report.read_bytes(), before)
+
+    def test_expired_raw_results_are_reclaimed_when_only_compact_retirements_are_due(self):
+        for n in range(5):
+            self.cache.run("new-%d" % n, 1, kind="mutation", raw=False)
+        compact = self.timed_run("compact", 31, "lines", 10)
+        raw_due = self.cache.run("raw-due", 3)
+        (self.config.home / "estimates.json").mkdir()
+        read_report = model.read_report
+        elapsed = 0
+
+        def costly_report(path):
+            nonlocal elapsed
+            if Path(path) == compact / "report.json":
+                elapsed = 2
+            return read_report(path)
+
+        with mock.patch.object(model, "read_report", side_effect=costly_report):
+            result = self.clean(deadline=1, clock=lambda: elapsed)
+
+        self.assertFalse(result.complete)
+        self.assertEqual((result.runs, result.raw), (0, 1))
+        self.assertEqual(self.names(compact), sorted(COMPACT))
+        self.assertEqual(self.names(raw_due), sorted(COMPACT))
+
+    def test_expired_raw_results_keep_progressing_while_a_standalone_preservation_read_times_out(self):
+        from progon import estimate
+
+        for n in range(5):
+            self.cache.run("new-%d" % n, 1, kind="mutation", raw=False)
+        old = self.timed_run("standalone", 31, "lines", 10, raw=True)
+        first = self.cache.run("raw-due", 3)
+        second = self.cache.run("raw-due-next-day", 2)
+        report = old / "report.json"
+        before = report.read_bytes()
+        read_report = model.read_report
+        elapsed = 0
+
+        def costly_report(path):
+            nonlocal elapsed
+            if Path(path) == report:
+                elapsed = 2
+            return read_report(path)
+
+        with mock.patch.object(model, "read_report", side_effect=costly_report):
+            for now, due in ((NOW, first), (NOW + DAY, second)):
+                with self.subTest(run=due.name):
+                    elapsed = 0
+                    result = retention.run(self.config, now=now, deadline=1, clock=lambda: elapsed)
+                    self.assertFalse(result.complete)
+                    self.assertEqual((result.runs, result.raw), (0, 1))
+                    self.assertEqual(self.names(due), sorted(COMPACT))
+                    self.assertEqual(report.read_bytes(), before)
+                    self.assertTrue((old / "results" / "go" / "stream.log").is_file())
+                    if due == first:
+                        self.assertTrue((second / "results" / "go" / "stream.log").is_file())
+
+        resumed = self.clean(deadline=1, clock=lambda: 0)
+        self.assertTrue(resumed.complete)
+        self.assertEqual(resumed.runs, 1)
+        self.assertFalse(old.exists())
+        self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "lines"), (10, 1))
+
+    def test_scanning_a_standalone_results_directory_honors_the_pass_deadline(self):
+        for n in range(5):
+            self.cache.run("new-%d" % n, 1, raw=False)
+        old = self.cache.run("old", 30)
+        results = old / "results"
+        (results / "another-log").write_text("another log\n")
+        scan = os.scandir
+        read = []
+
+        @contextlib.contextmanager
+        def scan_directory(path):
+            with scan(path) as entries:
+                if path != results:
+                    yield entries
+                    return
+
+                def scan_results():
+                    for entry in entries:
+                        read.append(entry.name)
+                        yield entry
+
+                yield scan_results()
+
+        with mock.patch.object(os, "scandir", side_effect=scan_directory):
+            result = self.clean(deadline=1, clock=lambda: int(bool(read)))
+        self.assertFalse(result.complete)
+        self.assertEqual(len(read), 1)
+        self.assertTrue((results / "go" / "stream.log").is_file())
+        self.assertTrue((old / "report.json").is_file())
 
     def test_a_slow_timing_report_cannot_cause_a_write_after_the_cleanup_deadline(self):
         archive = self.config.home / "estimates.json"
@@ -320,6 +444,36 @@ class TiersTest(RetentionCase):
         self.assertTrue(old.is_dir())
         self.assertEqual(self.clean().runs, 1)
         self.assertEqual(estimate.speed(self.config.runs_dir, "demo", "mutation", "lines"), (10, 1))
+
+    def test_dry_run_uses_the_credentials_available_for_archive_writes(self):
+        for supports_effective, real_may_write, effective_may_write, retired in (
+                (True, False, True, 1),
+                (True, True, False, 0),
+                (False, True, False, 1),
+                (False, False, True, 0),
+        ):
+            with self.subTest(supports_effective=supports_effective, real_may_write=real_may_write):
+                self.setUp()
+                for n in range(5):
+                    self.cache.run("new-%d" % n, 1, kind="mutation", raw=False)
+                old = self.timed_run("old", 30, "lines", 10)
+                archive = self.config.home / "estimates.json"
+                real_access = os.access
+
+                def access(path, mode, *, effective_ids=False):
+                    if Path(path) != archive.parent or not mode & os.W_OK:
+                        return real_access(path, mode)
+                    if effective_ids and not supports_effective:
+                        raise NotImplementedError("effective-ID access is unavailable")
+                    return effective_may_write if effective_ids else real_may_write
+
+                with (mock.patch.object(os, "access", access),
+                      mock.patch.object(os, "supports_effective_ids", {access} if supports_effective else set())):
+                    dry = self.clean(dry_run=True)
+
+                self.assertEqual((dry.runs, dry.failed), (retired, 1 - retired))
+                self.assertTrue(old.is_dir())
+                self.assertFalse(archive.exists())
 
     def test_comparison_group_and_split_estimates_survive_newer_unsplit_runs(self):
         from progon import estimate, group
@@ -789,6 +943,29 @@ class LiveRunsTest(RetentionCase):
 
 
 class GroupsTest(RetentionCase):
+    def test_a_blocked_group_raw_cleanup_does_not_spend_the_budget_before_group_retirement(self):
+        from progon import acceptance
+
+        for n in range(5):
+            self.cache.run("new-%d" % n, 1, kind="mutation", raw=False)
+        blocked = self.cache.run("blocked-p1", 31, kind="mutation", group="blocked")
+        ready = self.cache.run("ready-p1", 30, kind="mutation", group="ready")
+        blocked_group = self.cache.group("blocked", [blocked.name])
+        ready_group = self.cache.group("ready", [ready.name])
+        (blocked / "report.json").write_text("{")
+        evidence = acceptance.evidence_path(self.config.home, "demo", "mutation")
+        evidence.parent.mkdir(parents=True)
+        evidence.write_text("{")
+        raw_log = blocked / "results" / "go" / "stream.log"
+
+        result = self.clean(deadline=1, clock=lambda: 0 if raw_log.exists() else 1)
+        self.assertFalse(result.complete)
+        self.assertEqual(result.groups, 1)
+        self.assertFalse(ready_group.exists())
+        self.assertTrue(blocked_group.is_dir())
+        self.assertTrue((blocked / "report.json").is_file())
+        self.assertEqual(evidence.read_text(), "{")
+
     def test_a_groups_shared_archives_are_cleaned_and_its_age_stays_the_same(self):
         groups, archives = [], []
         for gid in ("g1", "g2"):
@@ -1079,7 +1256,8 @@ class AutomaticTest(RetentionCase):
         self.assertTrue(any((self.config.home / retention.TRASH).iterdir()))
         rest = retention.automatic(self.config, now=NOW + 60)
         self.assertTrue(rest.complete)
-        self.assertEqual(rest.raw, 5)
+        self.assertEqual(cut.raw + rest.raw, 5)
+        self.assertEqual(self.names(self.config.home / retention.TRASH), [])
 
     def test_inventory_stops_reading_plans_after_its_budget(self):
         read = retention._json_object

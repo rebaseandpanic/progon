@@ -29,7 +29,7 @@ RuntimeError = { max = 0 }
 # measured is not fixed (the VM's pace): at least one; M is StrykerJS's own plan, its onMutationTestingPlanReady event.
 [[row]]
 kind = "mutationslow"
-args = ["src/numbers.js", "--timeout", "240"]
+args = ["src/numbers.js", "--timeout", "240", "--no-split"]
 # the run timeout stops the test stage, which fails with its reason (as every run timeout does); the
 # selection is the profile's (`--timeout` takes a value, which names no target)
 selection = "src/numbers.js"
@@ -43,3 +43,18 @@ cause = "timeout"
 completeness = "partial"
 measured = { min = 1 }
 plan_native = true
+
+[[row]]
+kind = "mutationbudget"
+# Keep one glob unit so a previous plan cannot split the file before this row checks the in-tool refusal.
+args = ["src/number?.js"]
+selection = "src/number?.js"
+failed_stages = ["test"]
+stage_reason_patterns = ["will not finish", "s left"]
+verdict = "INFRASTRUCTURE FAILURE"
+exit = 2
+versions = ["node", "@stryker-mutator/core 10.1.1"]
+completeness = "partial"
+measured = 0
+plan_native = true
+pending_reasons = { "not reached" = { min = 1 } }

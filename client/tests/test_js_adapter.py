@@ -792,18 +792,30 @@ class JsProgressTest(unittest.TestCase):
                                           "  \u2713 a test's own output\n", "playwright")
         self.assertEqual((counts, failures), ([], []))
 
-    def live(self):
+    def live(self, failed_command=None):
         """A running filter, fed line by line (one runner's console, as in a run): feed(line) returns once the filter
         has passed the line through, so the line before it is published."""
-        directory = Path(tempfile.mkdtemp())
+        directory = Path(tempfile.mkdtemp(prefix="progon JS's "))
         self.addCleanup(shutil.rmtree, directory)
         program = directory / "progress.awk"
         program.write_text(JsAdapter().progress_awk())
+        env = os.environ.copy()
+        if failed_command:
+            real = shutil.which(failed_command)
+            if real is None:
+                self.skipTest(f"requires {failed_command}")
+            stub = directory / failed_command
+            extra = '  "$PROGON_TEST_REAL_IO" >/dev/null\n  printf partial\n' if failed_command == "cat" else ""
+            stub.write_text('#!/bin/sh\nif [ -f "$PROGON_TEST_IO_FAILURE" ]; then\n'
+                            + extra + '  exit 1\nfi\nexec "$PROGON_TEST_REAL_IO" "$@"\n')
+            stub.chmod(0o755)
+            env.update(PATH=str(directory) + os.pathsep + env.get("PATH", os.defpath),
+                       PROGON_TEST_REAL_IO=real, PROGON_TEST_IO_FAILURE=str(directory / "io-failure"))
         # as the runner runs it: mawk reads its input line by line only with -W interactive
         version = subprocess.run(["awk", "-W", "version"], capture_output=True, text=True).stdout
         flags = ["-W", "interactive"] if "mawk" in version else []
         runner = subprocess.Popen(["awk"] + flags + ["-v", "P=%s" % directory, "-v", "SUFFIX=", "-f", str(program)],
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
         self.addCleanup(runner.wait)
         self.addCleanup(runner.stdin.close)
 
@@ -811,24 +823,57 @@ class JsProgressTest(unittest.TestCase):
             runner.stdin.write(line + "\n")
             runner.stdin.flush()
             self.assertEqual(runner.stdout.readline(), line + "\n")
-        return directory, feed
+        def finish():
+            runner.stdin.close()
+            self.assertEqual(runner.wait(timeout=10), 0)
+        return directory, feed, finish
 
     def test_node_files_are_written_before_the_end_of_the_console(self):
-        directory, feed = self.live()
+        directory, feed, _ = self.live()
         feed("PROGON-NODE fail test/a.test.js\tx")
         feed("noise")
         self.assertEqual((directory / "failures.tsv").read_text(), "test/a.test.js\tx\n")
         self.assertEqual((directory / "counts.tsv").read_text(), "test/a.test.js\t0\t1\t0\t-\n")
 
     def test_playwright_files_are_written_before_the_end_of_the_console(self):
-        directory, feed = self.live()
+        directory, feed, _ = self.live()
+        failures = directory / "failures.tsv"
         feed("PROGON-PW fail\tid-1\ttests/a.spec.js [c]\ty")
+        feed("PROGON-PW fail\tid-2\ttests/a.spec.js [c]\tz")
         feed("noise")
-        self.assertEqual((directory / "failures.tsv").read_text(), "tests/a.spec.js [c]\ty\n")
-        feed("PROGON-PW pass\tid-1\ttests/a.spec.js [c]\ty")
-        feed("noise")
-        self.assertEqual((directory / "counts.tsv").read_text(), "tests/a.spec.js [c]\t1\t0\t0\t-\n")
-        self.assertEqual((directory / "failures.tsv").read_text(), "")
+        with failures.open() as both:
+            feed("PROGON-PW pass\tid-1\ttests/a.spec.js [c]\ty")
+            feed("noise")
+            with failures.open() as one:
+                feed("PROGON-PW pass\tid-2\ttests/a.spec.js [c]\tz")
+                feed("noise")
+                self.assertEqual(one.read(), "tests/a.spec.js [c]\tz\n")
+            self.assertEqual(both.read(), "tests/a.spec.js [c]\ty\ntests/a.spec.js [c]\tz\n")
+        self.assertEqual((directory / "counts.tsv").read_text(), "tests/a.spec.js [c]\t2\t0\t0\t-\n")
+        self.assertEqual(failures.read_text(), "")
+
+    def test_playwright_retries_complete_failure_list_publication_after_io_failure(self):
+        for failed_command, at_eof in (("mv", True), ("mv", False), ("cat", False)):
+            with self.subTest(failed_command=failed_command, at_eof=at_eof):
+                directory, feed, finish = self.live(failed_command)
+                failures = directory / "failures.tsv"
+                fault = directory / "io-failure"
+                failure = "tests/a.spec.js [c]\tflaky\n"
+                feed("PROGON-PW fail\tid-1\t" + failure.rstrip("\n"))
+                feed("noise")
+                with failures.open() as previous:
+                    fault.touch()
+                    feed("PROGON-PW pass\tid-1\t" + failure.rstrip("\n"))
+                    feed("noise")
+                    self.assertEqual(failures.read_text(), failure)
+                    fault.unlink()
+                    if at_eof:
+                        finish()
+                    else:
+                        feed("PROGON-PW pass\tid-2\ttests/a.spec.js [c]\tother")
+                        feed("noise")
+                    self.assertEqual(failures.read_text(), "")
+                    self.assertEqual(previous.read(), failure)
 
 
 if __name__ == "__main__":

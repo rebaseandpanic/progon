@@ -32,3 +32,13 @@ test_timeout_seconds = 60
 [kind.mutationslow.options]
 install = "npm install --no-audit --no-fund && npm install --no-audit --no-fund --no-save @stryker-mutator/core@10.1.1 @stryker-mutator/vitest-runner@10.1.1 vitest@5.1.2"
 workers = 1
+
+[kind.mutationbudget]
+# The measured mutation work fits this total; it cannot fit after setup and the initial tests.
+timeout_seconds = 225
+test_timeout_seconds = 60
+env = { E2E_BUDGET_DELAY_MS = "8000" }
+[kind.mutationbudget.options]
+install = "npm install --no-audit --no-fund && npm install --no-audit --no-fund --no-save @stryker-mutator/core@10.1.1 @stryker-mutator/vitest-runner@10.1.1 vitest@5.1.2"
+workers = 1
+args = ["--disableBail"]

@@ -24,6 +24,15 @@ function writecounts(    i, s) {
 	close(cf)
 }
 
+function sh_quoted(s,    out, i) {
+	out = "'"
+	while ((i = index(s, "'")) > 0) {
+		out = out substr(s, 1, i - 1) "'\"'\"'"
+		s = substr(s, i + 1)
+	}
+	return out s "'"
+}
+
 function suite(s) {
 	if (!(s in seen)) {
 		seen[s] = 1
@@ -48,8 +57,26 @@ function record(s, mark, name) {
 	writecounts()
 }
 
+# Keep the previous complete list until both the write and the replacement succeed. A pipe keeps filesystem
+# write errors out of awk, and the acknowledgement works with awk implementations that do not return the
+# subprocess exit status from close().
+function writefailures(    i, command, published) {
+	if (!failures_dirty)
+		return
+	command = stage_failures " && printf '%s\\n' " ++revision " > " sh_quoted(ack) \
+		"; else cat >/dev/null; fi; } 2>/dev/null"
+	printf "" | command
+	for (i = 1; i <= nf; i++)
+		if (state[forder[i]] == "fail")
+			printf "%s\n", fname[forder[i]] | command
+	close(command)
+	if ((getline published < ack) > 0 && published == revision)
+		failures_dirty = 0
+	close(ack)
+}
+
 # The outcome of a test that may run again (Playwright's retries, by test id): the last one counts.
-function outcome(s, id, name, kind,    k, was, i) {
+function outcome(s, id, name, kind,    k, was) {
 	suite(s)
 	k = id
 	was = ""
@@ -72,18 +99,21 @@ function outcome(s, id, name, kind,    k, was, i) {
 		}
 	}
 	writecounts()
-	if (kind == "fail" || was == "fail") {
-		printf "" > ff
-		for (i = 1; i <= nf; i++)
-			if (state[forder[i]] == "fail")
-				printf "%s\n", fname[forder[i]] > ff
-		close(ff)
-	}
+	if (kind == "fail" || was == "fail")
+		failures_dirty = 1
+	writefailures()
 }
 
 BEGIN {
 	cf = P "/counts" SUFFIX ".tsv"
 	ff = P "/failures" SUFFIX ".tsv"
+	ft = ff ".tmp"
+	ack = ff ".published"
+	if ((getline published < ack) > 0)
+		revision = published + 0
+	close(ack)
+	# Drain the pipe on a failed write so awk can still consume the rest of the runner's output.
+	stage_failures = "{ if cat > " sh_quoted(ft) "; then mv -f " sh_quoted(ft) " " sh_quoted(ff)
 	ns = 0
 	jestfile = "tests"
 	runner = ENVIRON["PROGON_JS_RUNNER"]  # the runner whose lines are read; any, when unset
@@ -162,4 +192,8 @@ BEGIN {
 	sub(/ [0-9.]+ ?m?s$/, "", name)
 	sub(/ \([0-9.]+ ?m?s\)$/, "", name)
 	record(s, mark, name)
+}
+
+END {
+	writefailures()
 }

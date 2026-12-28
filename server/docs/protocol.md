@@ -1737,7 +1737,10 @@ the grant's bridge instead of the VM's. With `relay`, the broker listens on the 
 each of the grant's bridge networks at every TCP port that a running container of the grant
 publishes on 127.0.0.1, and forwards connections from the grant's containers on that
 bridge to it, so Testcontainers-style `<bridge gateway>:<mapped port>` addresses work within
-the grant. UDP is not relayed. The relay listens at 64 (gateway, port) pairs at most. It relays up to 1024
+the grant. UDP is not relayed. The relay listens at 64 (gateway, port) pairs at most. Each listener requests a kernel
+accept backlog of at most 256 entries and at most the grant's relay connection limit. The sum of requested backlogs
+can therefore exceed the limit for connections already accepted, up to 16,384 entries per grant. The host can cap each
+backlog further with `net.core.somaxconn`. The relay relays up to 1024
 connections of the grant at once; a connection accepted over them waits, unread, for a slot (first come, first served)
 at most 30 s, in a queue of 1024 places. Both numbers shrink when the broker's limit of open files leaves less room
 (the broker raises its soft limit toward 8192 within the hard one at its start; it keeps 512 descriptors for itself, a

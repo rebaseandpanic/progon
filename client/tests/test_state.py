@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import model, script, state, store
+from progon import cli, model, resume, script, state, store
 from progon.adapters.base import STATE_FAILED, STATE_OK, Adapter
 from progon.adapters.cosmic_ray import STATE_TREE, CosmicRayAdapter
 from progon.adapters.gomutants import GomutantsAdapter
@@ -114,6 +114,133 @@ class PrepareTest(unittest.TestCase):
         run_dir, placed = self.prepare("mutation", baseline=False)
         self.assertFalse(placed.exists())
         self.assertEqual(store.read_json(run_dir / "plan.json")["state"]["files"], [])
+
+    def test_interrupted_diff_restores_only_supported_results_for_the_same_execution(self):
+        source, _ = self.prepare("mutation", baseline=False)
+        plan = store.read_json(source / "plan.json")
+        filename = "gomutants-cache.json"
+        adapter = GomutantsAdapter()
+        results = source / "results"
+        native = results / state.RESULTS_DIR / filename
+        native.parent.mkdir(parents=True)
+        document = json.loads((FIXTURES / "state" / filename).read_text())
+        native.write_text(json.dumps(document))
+        manifest = results / state.MANIFEST_DIR / (filename + ".txt")
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text("file\n")
+        from progon.adapters.gomutants import read_cache
+        mutants = read_cache(native, "")["mutants"]
+        survivor = next(m for m in mutants if m["status"] == "Survived")
+        report = model.new_report({})
+        stage = model.new_stage("test", "fail", "timeout")
+        stage["timeout"] = True
+        report["stages"].append(stage)
+        report["mutation"] = model.new_mutation("gomutants", [survivor], model.PARTIAL, "per-mutant")
+        image = "sha256:" + "a" * 64
+        resume.keep(report, source, plan, adapter, {"results_whole": True, "resume_image": image})
+        model.write_report(source / "report.json", report)
+
+        same, _ = self.prepare("mutation", baseline=False, timeout=3600)
+        target = same / "retry"
+        retry = store.read_json(same / "plan.json")
+        self.assertEqual(resume.restore(same, retry, image, target), [filename])
+        self.assertEqual([m["id"] for m in read_cache(target / filename, "")["mutants"]], [survivor["id"]])
+        self.assertEqual(resume.restore(same, retry, "sha256:" + "b" * 64, same / "other-image"), [])
+        fresh, _ = self.prepare("mutation", baseline=False, fresh=True)
+        self.assertEqual(resume.restore(fresh, store.read_json(fresh / "plan.json"), image, fresh / "retry"), [])
+        (self.directory / "repo" / "go.mod").write_text("module example.com/changed\n")
+        changed, _ = self.prepare("mutation", baseline=False)
+        self.assertEqual(resume.restore(changed, store.read_json(changed / "plan.json"), image, changed / "retry"), [])
+
+    def test_exact_checkpoint_distinguishes_each_selection_input(self):
+        profile = load_profile(self.profile_file, "mutation")
+        run, _ = self.prepare("mutation", baseline=False)
+        src = run / "src"
+        selection = {"mode": "diff", "targets": ["./a"], "lines": {"a/a.go": [[2, 4]]},
+                     "since": {"ref": "main", "base": "previous"}}
+        exact, scope, _ = resume.source_keys(src, profile, selection, (), selection)
+        for field, value in (("mode", "full"), ("targets", ["./b"]), ("lines", {"a/a.go": [[2, 3]]}),
+                             ("since", {"ref": "main", "base": "different"})):
+            with self.subTest(field=field):
+                changed = dict(selection, **{field: value})
+                changed_key, same_scope, _ = resume.source_keys(src, profile, changed, (), selection)
+                self.assertNotEqual(changed_key, exact)
+                self.assertEqual(same_scope, scope)
+
+    def test_completed_part_is_restored_only_if_its_group_was_interrupted(self):
+        from progon.adapters.gomutants import read_cache
+
+        complete, _ = self.prepare("mutation", baseline=False)
+        next_run, _ = self.prepare("mutation", baseline=False)
+        plan = store.read_json(next_run / "plan.json")
+        filename = "gomutants-cache.json"
+        image = "sha256:" + "a" * 64
+        completed_plan = store.read_json(complete / "plan.json")
+        completed_plan["group"] = {"id": "group", "part": 1, "parts": 2}
+        native = complete / "results" / state.RESULTS_DIR / filename
+        native.parent.mkdir(parents=True)
+        native.write_bytes(CACHE)
+        manifest = complete / "results" / state.MANIFEST_DIR / (filename + ".txt")
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text("file\n")
+        report = model.new_report({})
+        report["mutation"] = model.new_mutation("gomutants", read_cache(native, "")["mutants"],
+                                               model.COMPLETE, "per-mutant")
+        resume.keep(report, complete, completed_plan, GomutantsAdapter(),
+                    {"results_whole": True, "resume_image": image})
+        self.assertTrue(report["meta"]["resume"]["complete"])
+        self.assertEqual(report["meta"]["resume"]["parts"], 2)
+        model.write_report(complete / "report.json", report)
+        self.assertEqual(resume.restore(next_run, plan, image, next_run / "retry-finished"), [])
+
+        interrupted = self.config.runs_dir / "group-p2"
+        interrupted.mkdir()
+        for field, value in (("timeout", True), ("cancelled", True), ("cause", "mutation_budget_exceeded")):
+            with self.subTest(field=field):
+                stage = model.new_stage("test", "fail", "interrupted")
+                stage[field] = value
+                sibling = model.new_report({})
+                sibling["stages"].append(stage)
+                model.write_report(interrupted / "report.json", sibling)
+                target = next_run / ("retry-" + field)
+                self.assertEqual(resume.restore(next_run, plan, image, target), [filename])
+                self.assertEqual((target / filename).read_bytes(), CACHE)
+
+    def test_exact_gomutants_retry_preserves_its_checkpoint_before_implicit_splitting(self):
+        project = self.directory / "repo"
+        for package in ("a", "b", "c"):
+            directory = project / package
+            directory.mkdir()
+            (directory / "calc.go").write_text("package " + package + "\n")
+        previous, _ = self.prepare("mutation", baseline=False, work={"basis": "default", "weight": 2})
+        original = store.read_json(previous / "plan.json")
+        checkpoint = previous / "results" / resume.DIRECTORY
+        checkpoint.mkdir(parents=True)
+        (checkpoint / "gomutants-cache.json").write_bytes(CACHE)
+        report = model.new_report({"project": "demo", "kind": "mutation", "seconds": 900})
+        report["meta"]["resume"] = {"planning": original["resume"]["planning"]}
+        stage = model.new_stage("test", "fail", "timeout")
+        stage["timeout"] = True
+        report["stages"].append(stage)
+        report["mutation"] = model.new_mutation("gomutants", [
+            model.new_mutant("a", "a/calc.go", "m", "Killed", 1),
+        ], model.PARTIAL, "per-mutant", plan_size=4, unlisted=3)
+        model.write_report(previous / "report.json", report)
+        profile = load_profile(self.profile_file, "mutation")
+        adapter = GomutantsAdapter()
+
+        def plan(options):
+            selection = adapter.parse_narrowing([], profile)
+            return cli._plan(self.config, profile, adapter, selection, options, [], None)
+
+        self.assertFalse(plan({}).grouped)
+        self.assertEqual(len(plan({"split": "auto"}).selections), 3)
+        self.assertTrue(plan({"fresh": True}).grouped)
+        report["meta"]["resume"]["parts"] = 2
+        model.write_report(previous / "report.json", report)
+        self.assertEqual(len(plan({}).selections), 2)
+        (project / "a" / "calc.go").write_text("package a // changed\n")
+        self.assertTrue(plan({}).grouped)
 
     def runs(self):
         return set(self.config.runs_dir.iterdir()) if self.config.runs_dir.exists() else set()

@@ -231,6 +231,7 @@ runner = "playwright"
 
 Narrowing: `progon app unit -- test/calc.test.js --test-name-pattern 'adds'`, `progon app e2e -- tests/app.spec.ts:12
 --grep 'title' --project chromium`; the traces and screenshots of failed tests: `progon show <run> --failed`.
+Playwright live progress retries a failed failure-list update on the next test event or at the end of the stream.
 
 JVM (Gradle or Maven, found from the project's files; JUnit 5/6, Kotest, Spock):
 
@@ -337,10 +338,10 @@ again (`results/gomutants/baseline-rerun.log`) for an earlier gomutants, which s
 config setting is disabled in progon runs, and its ratchet flags are rejected in `args`. Use `progon accept`
 for known survivors. Each `--split` part gets its own fixtures. gomutants, mutmut and Cosmic Ray are
 installed at their latest release; `options.version = "3.10.0"` pins one; the summary's `tool:` line names the version
-used. gomutants keeps each run's results in a cache progon reads when the run dies
-(`results/gomutants/gomutants-run-cache.json`, never reused), whatever its version: progon reads the cache by its
+used. gomutants keeps each run's results in a cache progon reads when the run dies. progon reads the cache by its
 format, and one of another format is not read, with one line; a `--cache` of your own in `args` runs without it, with
-one line. A run that measured a mutant quotes
+one line. An interrupted baseline leaves outcomes unlisted when the current edit or mutator cannot be established.
+A run that measured a mutant quotes
 the console's `no space left on device` error line. A StrykerJS run that dies keeps the mutants tested so far when its
 config is JSON (or there is none), the command is the default one and @stryker-mutator/core is 10.1.1 (progon reads
 its event-recorder's events); otherwise one line says why not. StrykerJS with Vitest: `vitest: { pool:
@@ -536,7 +537,11 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
   mutate)`, exit 1, no VM; `--full --baseline` (or `options.baseline = true` with `--full`) reuses the tool's
   kept results of earlier full runs: Killed and Timeout for gomutants, StrykerJS and Stryker.NET, Killed for
   Cosmic Ray, whose timeouts are stored as killed and come back as Timeout (its stream says how many); survivors are
-  always tested again; no other run keeps state. In the diff a moved file counts only its edited lines; with `--split`
+  tested again in a baseline. To continue after a timeout or cancel, repeat the same selection on the same source
+  with gomutants, StrykerJS or Cosmic Ray. `--fresh` ignores the checkpoint.
+  StrykerJS can divide a file by the recorded mutant spans. A supported StrykerJS run whose planned tests
+  exceed the time limit stops after its dry run and reports a suggested number of parts.
+  In the diff a moved file counts only its edited lines; with `--split`
   and no named targets the parts come from the diff, StrykerJS always takes the diff's ranges; Stryker.NET gets the
   changed lines as character spans (within the profile's targets and the config's `mutate`), and a file `prepare`
   rewrites stops such a run; for gomutants and Cosmic Ray what `prepare` rewrites is on both sides of the diff, not

@@ -9,15 +9,19 @@ Each sample tests its `sign`/`Sign` function without the zero case and its
 clamp boundaries without equal values, so the boundary mutants there survive.
 """
 
+import codecs
 import contextlib
 import hashlib
 import io
 import json
+import locale
 import os
+import re
 import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import textwrap
 import time
@@ -462,7 +466,9 @@ class GomutantsSourcesTest(GomutantsPartialCase):
         `reused_line`, gomutants' own count of what it reused."""
         report = self.copy(GOMUTANTS_SIGTERM, without=["mutation.json", "gomutants.json", "gomutants-run-cache.json"])
         cache = json.loads((GOMUTANTS_SIGTERM / "gomutants-run-cache.json").read_text())
-        restored = dict(cache, entries=cache["entries"][:5])
+        entries = cache["entries"]
+        # A retest with an unchanged outcome needs a full console edit to establish its identity.
+        restored = dict(cache, entries=[entries[i] for i in (0, 1, 3, 4, 5)] if retested else entries[:5])
         (report.parent / "progon" / "state").mkdir(parents=True)
         (report.parent / "progon" / "state" / "gomutants-cache.json").write_text(json.dumps(cache))
         snapshot = report.parent.parent / "src" / ".progon-run" / "state"
@@ -597,7 +603,7 @@ def gm_line(number, total, status, place, change=""):
 class GomutantsConsoleAndCacheTest(unittest.TestCase):
     """How collect ties gomutants' console lines to the entries of a cache, when the run died before its reports."""
 
-    def collect(self, entries, console, given=None):
+    def collect(self, entries, console, given=None, exact_resume=False):
         """A run that left `entries` in its cache and `console` on its console: its own cache, or with `given` (the
         entries it was given) a --baseline run's kept cache."""
         directory = Path(tempfile.mkdtemp())
@@ -613,7 +619,8 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         (directory / "results" / "progon" / "state" / "gomutants-cache.json").write_text(json.dumps({"entries": entries}))
         (directory / "src" / ".progon-run" / "state").mkdir(parents=True)
         (directory / "src" / ".progon-run" / "state" / "gomutants-cache.json").write_text(json.dumps({"entries": given}))
-        return GomutantsAdapter().collect(report, {}, {"targets": [], "baseline": True})[2]
+        return GomutantsAdapter().collect(report, {}, {"targets": [], "baseline": True,
+                                                       "resume_restored": exact_resume})[2]
 
     @staticmethod
     def lost(mutation):
@@ -636,10 +643,51 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         first = 'case s == "left → right":'
         entry = gm_entry(5, 7, first + "\n  next()", "")
         console = [gm_line(1, 1, "KILLED", "calc.go:5:7", first)]
-        for given in (None, [entry]):
+        for given in (None, [dict(entry, duration_ms=2)]):
             with self.subTest(given=given is not None):
                 mutation = self.collect([entry], console, given=given)
                 self.assertEqual([m["status"] for m in mutation["mutants"]], ["Killed"])
+
+    def test_an_exact_retest_contradicting_the_given_outcome_is_pending(self):
+        old = gm_entry(5, 7, "<", "<=")
+        reused = gm_entry(6, 1, ">", ">=")
+        console = ["Discovering mutants... 2 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 1, "LIVED", "calc.go:5:7", "<" + GM_ARROW + "<=")]
+
+        mutation = self.collect([old, reused], console, given=[old, reused])
+
+        self.assertEqual([(m["replacement"], m["status"], m.get("pendingReason")) for m in mutation["mutants"]],
+                         [("<=", "Pending", "result lost"), (">=", "Killed", None)])
+        self.assertIn("LIVED", mutation["mutants"][0]["statusReason"])
+        self.assertEqual((mutation["reused"], mutation["unlisted"]), (1, 0))
+
+    def test_baseline_matching_distinguishes_originals_with_the_same_replacement(self):
+        given = [gm_entry(5, 7, "<", "<=", type_="A"), gm_entry(5, 7, ">", "<=", type_="B")]
+        console = ["Discovering mutants... 2 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 1, "LIVED", "calc.go:5:7", ">" + GM_ARROW + "<=")]
+
+        mutation = self.collect(given, console, given=given)
+
+        self.assertEqual({m["mutatorName"]: (m["status"], m.get("pendingReason")) for m in mutation["mutants"]},
+                         {"A": ("Killed", None), "B": ("Pending", "result lost")})
+        self.assertEqual((mutation["reused"], mutation["unlisted"], mutation["ambiguous_console_results"]), (1, 0, 0))
+
+    def test_single_cached_multiline_previews_do_not_identify_fresh_edits(self):
+        first = gm_entry(5, 7, "select {\n  first()", "a")
+        second = gm_entry(6, 1, "select {\n  second()", "b")
+        exact = gm_entry(8, 1, ">", ">=")
+        console = ["Discovering mutants... 4 found", "Cache: 0 mutant outcomes reused",
+                   gm_line(1, 4, "KILLED", "calc.go:5:7", "select {"),
+                   gm_line(2, 4, "LIVED", "calc.go:7:1", "<" + GM_ARROW + "<="),
+                   gm_line(3, 4, "KILLED", "calc.go:6:1", "select {"),
+                   gm_line(4, 4, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">=")]
+
+        cache = [first, second, exact]
+        mutation = self.collect(cache, console, given=cache)
+
+        self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]],
+                         [(">=", "Killed"), ("<=", "Pending")])
+        self.assertEqual((mutation["ambiguous_console_results"], mutation["unlisted"]), (2, 2))
 
     def test_an_ambiguous_first_line_cannot_identify_a_given_entry_as_retested(self):
         first = 'case s == "left → right":'
@@ -649,7 +697,60 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         mutation = self.collect(entries, ["Cache: 1 mutant outcomes reused", *console], given=entries)
         self.assertEqual(mutation["mutants"], [])
 
-    def test_a_complete_console_group_recovers_identical_cached_results(self):
+    def test_an_exact_retry_distinguishes_a_new_completion_from_a_reused_preview(self):
+        kept = gm_entry(5, 7, "select {\n  first()", "a")
+        console = ["Discovering mutants... 2 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 1, "KILLED", "calc.go:5:7", "select {")]
+        mutation = self.collect([kept], console, given=[kept], exact_resume=True)
+        self.assertEqual([(m["status"], m.get("replacement")) for m in mutation["mutants"]],
+                         [("Killed", "a"), ("Pending", None)])
+        self.assertEqual(mutation["reused"], 1)
+
+    def test_exact_retry_attributes_an_identical_edit_to_the_fresh_mutator(self):
+        kept = gm_entry(5, 7, "<", "<=", status="LIVED", type_="A")
+        fresh = gm_entry(5, 7, "<", "<=", type_="B")
+        console = ["Discovering mutants... 2 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 1, "KILLED", "calc.go:5:7", "<" + GM_ARROW + "<=")]
+
+        mutation = self.collect([kept, fresh], console, given=[kept], exact_resume=True)
+
+        self.assertEqual({m["mutatorName"]: m["status"] for m in mutation["mutants"]},
+                         {"A": "Survived", "B": "Killed"})
+        self.assertEqual(mutation["reused"], 1)
+        self.assertEqual(mutation["ambiguous_console_results"], 0)
+
+    def test_a_single_uncertain_preview_does_not_assign_a_reported_reuse_to_an_edit(self):
+        preview = gm_entry(5, 7, "select {\n  first()", "a")
+        other = gm_entry(6, 1, "<", "<=")
+        checkpointed = gm_entry(8, 1, ">", ">=")
+        given = [preview, other]
+        # Either the preview was retested and the other edit reused, or the preview was reused and a new
+        # edit sharing its first line was tested. Only the fresh checkpoint establishes an identity.
+        console = ["Discovering mutants... 3 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 2, "KILLED", "calc.go:5:7", "select {"),
+                   gm_line(2, 2, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">=")]
+
+        mutation = self.collect(given + [checkpointed], console, given=given)
+
+        self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]], [(">=", "Killed")])
+        self.assertEqual((mutation["reused"], mutation["unlisted"], mutation["ambiguous_console_results"]), (1, 2, 1))
+
+    def test_partial_cache_provenance_remains_in_the_reason_alongside_ambiguity(self):
+        old = gm_entry(5, 7, "select {\n  first()", "a")
+        fresh = gm_entry(8, 1, ">", ">=")
+        known = gm_line(1, 2, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">=")
+        preview = gm_line(2, 2, "KILLED", "calc.go:5:7", "select {")
+
+        recovered = self.collect([fresh], [known], given=[old])
+        ambiguous = self.collect([fresh, old], [known, preview], given=[old])
+
+        self.assertEqual((recovered["completeness"], ambiguous["completeness"]), ("partial", "partial"))
+        self.assertEqual((recovered["ambiguous_console_results"], ambiguous["ambiguous_console_results"]), (0, 1))
+        provenance = recovered["incomplete_reason"]
+        self.assertTrue(provenance)
+        self.assertIn(provenance, ambiguous["incomplete_reason"])
+
+    def test_a_complete_console_group_recovers_checkpointed_results(self):
         entries = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
                    gm_entry(5, 7, "select {\n  second()", "b", "TIMED OUT", "B")]
         other = gm_entry(6, 1, "<", "<=")
@@ -667,11 +768,14 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
                 second = gm_line(number, 4, status, "calc.go:5:7", "select {")
                 console = ["Discovering mutants... 5 found", "Cache: 1 mutant outcomes reused", killed, second, exact]
                 cache = entries + [other, tested]
-                mutation = self.collect(cache, console, given=cache)
+                # When the group was checkpointed, its records differ from the kept ones.
+                given = [dict(entry, duration_ms=2) for entry in entries] + [other, tested] if expected else cache
+                mutation = self.collect(cache, console, given=given)
                 self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]], expected)
                 if expected:
                     self.assertEqual((mutation["completeness"], mutation["reused"]), ("partial", 1))
                     self.assertEqual(mutation["unlisted"], 1)
+                    self.assertEqual(mutation["ambiguous_console_results"], 0)
 
     def test_an_unresolved_preview_does_not_hide_a_later_fully_retested_group(self):
         first = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
@@ -680,6 +784,7 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
                   gm_entry(6, 1, "select {\n  fourth()", "d", "TIMED OUT", "D")]
         complete = [gm_line(4, 5, "KILLED", "calc.go:6:1", "select {"),
                     gm_line(5, 5, "TIMED OUT", "calc.go:6:1", "select {")]
+        given = [dict(entry, duration_ms=2) for entry in second]
         for reason, ambiguous in (
                 ("incomplete preview", [gm_line(1, 5, "KILLED", "calc.go:5:7", "select {")]),
                 ("repeated ordinal", [gm_line(1, 5, "KILLED", "calc.go:5:7", "select {"),
@@ -691,9 +796,67 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
                                         gm_line(3, 5, "KILLED", "calc.go:5:7", "  select {")]),
         ):
             with self.subTest(reason=reason):
-                mutation = self.collect(first + second, ambiguous + complete, given=second)
+                mutation = self.collect(first + second, ambiguous + complete, given=given)
                 self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]],
                                  [("a", "Killed"), ("b", "Timeout"), ("c", "Killed"), ("d", "Timeout")])
+                self.assertEqual(mutation["ambiguous_console_results"], len(ambiguous))
+
+    def test_a_complete_preview_cannot_explain_away_reported_reuse(self):
+        entries = [gm_entry(5, 7, "select {\n  first()", "a", type_="A"),
+                   gm_entry(5, 7, "select {\n  second()", "b", type_="B")]
+        # A was reused. The two fresh lines are for B and a new edit that never reached the checkpoint.
+        console = ["Discovering mutants... 3 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 2, "KILLED", "calc.go:5:7", "select {"),
+                   gm_line(2, 2, "KILLED", "calc.go:5:7", "select {")]
+        mutation = self.collect(entries, console, given=entries)
+        self.assertEqual((mutation["completeness"], mutation["reused"], mutation["mutants"]), ("none", 1, []))
+
+    def test_an_unflushed_group_cannot_assign_mixed_outcomes_to_old_edits(self):
+        given = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
+                 gm_entry(5, 7, "select {\n  second()", "b", "TIMED OUT", "B")]
+        fresh = gm_entry(8, 1, ">", ">=")
+        # A timed out and B was killed, but their new results never reached the checkpoint.
+        console = ["Discovering mutants... 3 found", "Cache: 0 mutant outcomes reused",
+                   gm_line(1, 3, "TIMED OUT", "calc.go:5:7", "select {"),
+                   gm_line(2, 3, "KILLED", "calc.go:5:7", "select {"),
+                   gm_line(3, 3, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">=")]
+        mutation = self.collect(given + [fresh], console, given=given)
+        self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]], [(">=", "Killed")])
+        self.assertEqual((mutation["completeness"], mutation["unlisted"]), ("partial", 2))
+
+    def test_partial_console_results_do_not_assign_outcomes_to_mutators_of_an_identical_edit(self):
+        fresh = gm_entry(8, 1, ">", ">=")
+        for original, replacement, change, reused, outcomes in (
+                ("<", "<=", "<" + GM_ARROW + "<=", 1, ["LIVED"]),
+                ("select {\n  first()", "a", "select {", 0, ["TIMED OUT", "LIVED"]),
+        ):
+            with self.subTest(original=original):
+                given = [gm_entry(5, 7, original, replacement, "KILLED", "A"),
+                         gm_entry(5, 7, original, replacement, "TIMED OUT", "B")]
+                console = ["Discovering mutants... 3 found", f"Cache: {reused} mutant outcomes reused"]
+                console.extend(gm_line(number, 3 - reused, status, "calc.go:5:7", change)
+                               for number, status in enumerate(outcomes, 1))
+                console.append(gm_line(len(outcomes) + 1, 3 - reused, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">="))
+
+                mutation = self.collect(given + [fresh], console, given=given)
+
+                self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]], [(">=", "Killed")])
+                self.assertEqual((mutation["reused"], mutation["unlisted"]), (reused, 2))
+                self.assertEqual(mutation["ambiguous_console_results"], len(outcomes))
+
+    def test_an_unflushed_group_can_also_leave_the_reused_edit_unknown(self):
+        given = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
+                 gm_entry(5, 7, "select {\n  second()", "b", "TIMED OUT", "B"),
+                 gm_entry(6, 1, "<", "<=")]
+        fresh = gm_entry(8, 1, ">", ">=")
+        # The reuse could belong to A or to the entry at 6:1. One fresh line could be a new edit sharing the preview.
+        console = ["Discovering mutants... 4 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 3, "TIMED OUT", "calc.go:5:7", "select {"),
+                   gm_line(2, 3, "KILLED", "calc.go:5:7", "select {"),
+                   gm_line(3, 3, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">=")]
+        mutation = self.collect(given + [fresh], console, given=given)
+        self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]], [(">=", "Killed")])
+        self.assertEqual((mutation["completeness"], mutation["reused"], mutation["unlisted"]), ("partial", 1, 3))
 
     def test_an_infra_failure_with_the_same_preview_is_not_a_cached_completion(self):
         entries = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
@@ -702,10 +865,13 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
                    gm_line(2, 3, "TIMED OUT", "calc.go:5:7", "select {"),
                    gm_line(3, 3, "INFRA ERROR", "calc.go:5:7", "select {")]
 
-        mutation = self.collect(entries, console, given=entries)
+        # A is indistinguishable from the given entry. B's updated checkpoint is from this run. The two regular
+        # observations account for the preview group; counting the infrastructure line would break that match.
+        mutation = self.collect(entries, console, given=[entries[0], dict(entries[1], duration_ms=2)])
 
-        self.assertEqual([(m.get("replacement"), m["status"]) for m in mutation["mutants"]],
-                         [("a", "Killed"), ("b", "Timeout"), (None, "Pending")])
+        self.assertEqual([(m.get("replacement"), m["status"], m.get("pendingReason")) for m in mutation["mutants"]],
+                         [("b", "Timeout", None), (None, "Pending", "signal")])
+        self.assertEqual((mutation["unlisted"], mutation["ambiguous_console_results"]), (1, 0))
 
     def test_an_infra_error_line_binds_the_mutant_of_its_own_edit(self):
         # two kills at one place, each its own edit: each binds the mutant its line made, none is left unbound
@@ -833,18 +999,59 @@ class GomutantsOwnReportRecordsTest(unittest.TestCase):
 class GomutantsCacheRecordsTest(unittest.TestCase):
     """A run's cache read with its console, entry by entry and line by line."""
 
-    def read(self, cache, stream, restored=None, reused=None):
-        from progon.adapters.gomutants import read_cache
+    def cache_file(self, cache):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
-        (directory / "cache.json").write_text(json.dumps(cache))
-        return read_cache(directory / "cache.json", stream, restored, reused)
+        path = directory / "cache.json"
+        path.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+        return path
+
+    def read(self, cache, stream, restored=None, reused=None):
+        from progon.adapters.gomutants import read_cache
+        return read_cache(self.cache_file(cache), stream, restored, reused)
 
     def test_a_document_without_entries_is_no_cache(self):
+        from progon.adapters.gomutants import read_cache
         for cache in ([1], {"entries": {}}):
             with self.subTest(cache=cache):
-                with self.assertRaises(ValueError):
-                    self.read(cache, "")
+                path = self.cache_file(cache)
+                with self.assertRaises(ValueError) as raised:
+                    read_cache(path, "")
+                diagnostic = str(raised.exception)
+                self.assertIn(str(path), diagnostic)
+                self.assertNotEqual(diagnostic, str(path))
+
+    def test_a_utf8_cache_reads_non_ascii_edits_in_a_c_locale(self):
+        from progon.adapters.gomutants import read_cache
+        path = self.cache_file({"entries": [gm_entry(5, 7, '"café"', '"thé"')]})
+        if not sys.flags.utf8_mode:
+            self.addCleanup(locale.setlocale, locale.LC_CTYPE, locale.setlocale(locale.LC_CTYPE))
+            locale.setlocale(locale.LC_CTYPE, "C")
+            with path.open() as handle:
+                self.assertEqual(codecs.lookup(handle.encoding).name, "ascii")
+            mutation = read_cache(path, "")
+            self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]], [('"thé"', "Killed")])
+            return
+
+        # UTF-8 mode is set at interpreter startup. Only that mode needs a child to exercise a non-UTF-8 default.
+        command = (
+            "import codecs, json, locale, sys; "
+            "from progon.adapters.gomutants import read_cache; "
+            "assert codecs.lookup(locale.getpreferredencoding(False)).name == 'ascii'; "
+            "result = read_cache(sys.argv[1], ''); "
+            "print(json.dumps([(m['replacement'], m['status']) for m in result['mutants']]))"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", command, str(path)], cwd=Path(__file__).resolve().parents[1],
+            env=dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0"),
+            capture_output=True, timeout=600,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+        self.assertEqual(json.loads(result.stdout), [['"thé"', "Killed"]])
+
+    def test_an_entry_without_a_named_mutator_still_recovers_a_result(self):
+        mutation = self.read({"entries": [gm_entry(5, 7, "<", "<=", type_="")]}, "")
+        self.assertEqual([(m["mutatorName"], m["status"]) for m in mutation["mutants"]], [("?", "Killed")])
 
     def test_a_given_cache_not_known_or_results_the_console_does_not_account_for_are_no_data(self):
         from progon.adapters.gomutants import UNREADABLE
@@ -854,7 +1061,18 @@ class GomutantsCacheRecordsTest(unittest.TestCase):
                 mutation = self.read({"entries": [entry]}, "", restored, reused)
                 self.assertEqual((mutation["tool"], mutation["completeness"], mutation["source"], mutation["mutants"]),
                                  ("gomutants", "none", "per-mutant", []))
+                counts = re.findall(r"\b\d+\b", mutation["incomplete_reason"])
+                expected = [] if restored == UNREADABLE else (["1"] if reused is None else ["1", "2"])
+                self.assertEqual(counts, expected)
         self.assertEqual(len(self.read({"entries": [entry]}, "", [entry], 1)["mutants"]), 1)
+
+    def test_a_lost_result_diagnostic_keeps_the_console_outcome(self):
+        stream = gm_line(1, 1, "LIVED", "calc.go:5:7", "<" + GM_ARROW + "<=")
+        mutation = self.read({"entries": []}, stream)
+
+        mutant, = mutation["mutants"]
+        self.assertEqual((mutant["status"], mutant["pendingReason"]), ("Pending", "result lost"))
+        self.assertIn("LIVED", mutant["statusReason"])
 
     def test_entries_and_console_lines_become_mutants(self):
         a, k = GM_ARROW, "calc.go"

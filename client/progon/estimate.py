@@ -3,12 +3,11 @@
 Nothing here contacts a VM. Every mutation run records the work it was given in its plan
 (`work`: the weight of its units and the basis the weight was counted on); with the seconds the run
 took, that is a speed. The estimate for a new selection is the slowest speed of the last few
-finished runs of the same project, kind and basis, times the weight of the selection. Without such
-a run there is no estimate, and progon says so instead of inventing one.
+comparable runs of the same project, kind and basis, times the weight of the selection.
 
-A finished run is one that reached its end: no failed stage. A run stopped by its timeout, cancelled, or
-ended by the infrastructure (an OOM, a lost VM) took the ceiling or the moment it died, not the time its
-work takes, and says nothing of the speed, whatever it measured before.
+A timeout or cancel with a known plan gives a sample of the fraction measured before it stopped.
+The elapsed time is divided by that fraction of the selection's weight. Infrastructure failures
+and partial reports without a trustworthy fraction give no sample.
 
 The weight is what the adapter's `split_units` gives: source lines of a package or the changed lines
 (Go, `--since`), the selected lines (Go, `file.go:first-last`), changed lines of a file, the lines of the functions a
@@ -32,11 +31,12 @@ import math
 import os
 import stat
 import sys
+from collections import Counter
 from pathlib import Path
 
 from . import model, store, targets
 
-HISTORY = 5            # finished runs the speed is taken from: the slowest of them
+HISTORY = 5            # usable runs the speed is taken from: the slowest of them
 AUTO_FILL = 0.6        # `--split auto` aims each part at this share of timeout_seconds; the rest is margin
 AUTO_MAX_PARTS = 4     # the most parts `--split auto` starts
 AUTO_PARTS_WITHOUT_ESTIMATE = 2  # parts when there is nothing to estimate from
@@ -88,6 +88,28 @@ def work_of(units, basis, unknown=(), covers=None):
     return work
 
 
+def _weight_measured(report, plan, work):
+    mutation = report.get("mutation") or {}
+    if mutation.get("unbound_oom") or mutation.get("unbound_signal") or mutation.get("work_comparable") is False:
+        return None
+    failed = [stage for stage in report["stages"] if stage["status"] == "fail"]
+    if any(stage["name"] != "test" or not (stage.get("timeout") or stage.get("cancelled")) for stage in failed):
+        return None
+    counts = model.measured_counts(mutation)
+    exercised = (counts["killed"] or 0) + (counts["survived"] or 0) + (counts["timeout"] or 0)
+    reused = counts["reused"]
+    if reused is None and ((plan.get("selection") or {}).get("baseline") or report["meta"].get("resume_restored")):
+        return None  # the time cannot be attributed to fresh tests
+    if not failed and counts["completeness"] == model.COMPLETE and exercised and not reused:
+        return work["weight"]
+    total = mutation.get("plan_size")  # must come from the tool for a partial sample
+    measured = counts["done"] if counts["completeness"] == model.COUNTER else exercised
+    fresh = (measured or 0) - (reused or 0)
+    if total and 0 < fresh <= measured <= total:
+        return work["weight"] * (fresh / total)
+    return None
+
+
 def _sample(path, key=None):
     """A comparable run's project, kind, basis, date and rate, or None."""
     plan_path, report_path = path / "plan.json", path / "report.json"
@@ -100,18 +122,11 @@ def _sample(path, key=None):
             return None
         report = model.read_report(report_path)
         ended = plan_path.stat().st_mtime
-        seconds = report["meta"].get("seconds")
-        mutation = report.get("mutation") or {}
-        mutants = mutation.get("mutants") or []
-        # a run whose data is not complete (a mutant whose tests died, Pending), or with a kill no mutant explains
-        # (the mutant it hit is not known: its work may be missing), did not do the work it weighs
-        if not seconds or any(s["status"] == "fail" for s in report["stages"]) \
-                or not any(m["status"] in ("Killed", "Survived", "Timeout") for m in mutants) \
-                or model.completeness(mutation) != model.COMPLETE \
-                or mutation.get("unbound_oom") or mutation.get("unbound_signal") \
-                or mutation.get("work_comparable") is False:
+        seconds = report["meta"].get("mutation_test_seconds") or report["meta"].get("seconds")
+        measured_weight = _weight_measured(report, plan, work)
+        if not seconds or not measured_weight:
             return None
-        rate = seconds / work["weight"]
+        rate = seconds / measured_weight
         if rate > 0 and math.isfinite(rate):
             return {"run": path.name, "key": list(scope), "at": ended, "rate": rate}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, ArithmeticError):
@@ -179,7 +194,7 @@ class Archive:
 
 
 def speed(runs_dir, project, kind, basis):
-    """(seconds per unit of weight, runs used) from the last finished runs, or (None, 0)."""
+    """(seconds per unit of weight, runs used) from the last usable runs, or (None, 0)."""
     runs_dir = Path(runs_dir)
     key = (project, kind, basis)
     rows = {}
@@ -198,25 +213,63 @@ def speed(runs_dir, project, kind, basis):
     return (max(row["rate"] for row in recent), len(recent)) if recent else (None, 0)
 
 
+def line_history(runs_dir, profile, tool):
+    """Usable location plans, newest first. The caller stops once it has enough coverage and timings."""
+    root = Path(runs_dir)
+    if not root.is_dir():
+        return
+    for path in sorted(root.iterdir(), reverse=True):
+        try:
+            plan = store.read_json(path / "plan.json")
+            if (plan.get("project"), plan.get("kind"), plan.get("adapter")) != (profile.project, profile.kind, tool):
+                continue
+            if plan.get("options") is not None and plan["options"] != profile.options:
+                continue
+            report = model.read_report(path / "report.json")
+            mutation = report.get("mutation") or {}
+            mutants = [m for m in model.outcomes(mutation.get("mutants") or []) if m["status"] != "Ignored"]
+            if (not mutants or (model.completeness(mutation) != model.COMPLETE
+                                and mutation.get("plan_size") != len(mutants))
+                    or mutation.get("unreadable") or mutation.get("unlisted")
+                    or mutation.get("work_comparable") is False):
+                continue
+            selection = plan.get("selection") or {}
+            targets = selection.get("targets") or []
+            checksums = selection.get("split_sources")
+            if not targets or not checksums:
+                continue
+            counts = Counter((m["file"], m["location"]["start"]["line"], m["location"]["end"]["line"]) for m in mutants)
+            if any(path == "?" or not first or last < first for path, first, last in counts):
+                continue
+            weighted = _weight_measured(report, plan, {"weight": len(mutants)})
+            seconds = report["meta"].get("mutation_test_seconds") or report["meta"].get("seconds")
+            rate = seconds / weighted if weighted and seconds else mutation.get("seconds_per_mutant_estimate")
+            yield targets, counts, checksums, rate if rate is not None and math.isfinite(rate) and rate > 0 else None
+        except (OSError, ValueError, KeyError, TypeError, ArithmeticError, RecursionError):
+            continue
+
+
 def duration(seconds):
+    if not math.isfinite(seconds):
+        return "more than the representable range"
     minutes = max(1, int(round(seconds / 60)))
     return "%dh %02dm" % divmod(minutes, 60) if minutes >= 60 else "%dm" % minutes
 
 
-def parts_for(units, rate, timeout_seconds, covers=None):
+def parts_for(units, rate, timeout_seconds, covers=None, *, max_parts=AUTO_MAX_PARTS):
     """(number of parts, explanation) for `--split auto`. The count is from the units' own weights, the work the parts
     run apart (what two units share runs in each part that has one of them); the figures said are those of the parts
     it plans (group.partition), each weighing what it runs (weight_of), and the warning says when the largest of them
     is estimated over the timeout."""
     from .group import partition
     total = sum(weight for _, weight in units)
-    most = min(len(units), AUTO_MAX_PARTS)
+    most = min(len(units), max_parts)
     if rate is None:
         count = min(len(units), AUTO_PARTS_WITHOUT_ESTIMATE)
-        return count, ("no earlier finished run of this kind with the same selection to estimate from; %d part(s)"
+        return count, ("no earlier finished run or usable partial progress of this kind to estimate from; %d part(s)"
                        % count)
-    need = math.ceil(rate * total / (timeout_seconds * AUTO_FILL))
-    count = max(1, min(most, need))
+    need = rate * total / (timeout_seconds * AUTO_FILL)
+    count = max(1, math.ceil(min(most, need)))
     weights = dict(units)
     groups = partition(units, count) if count > 1 else [[unit for unit, _ in units]]
     parts = [rate * weight_of([(unit, weights[unit]) for unit in part], covers) for part in groups]

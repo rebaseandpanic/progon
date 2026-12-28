@@ -107,6 +107,112 @@
       "run": "client-mutation-20261225-103712-0098-p4"
     },
     {
+      "date": "2026-12-28T11:40:23Z",
+      "digest": "sha256:5e633320f68cf9ea21eecee38c90dc262e11b65f5688ac7228d2bf881ae83dc1",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:ac5e317a19fe3653c2e0b0a855989dadfe71b5d819798abf25c8778507f0a86f",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "GomutantsAdapter",
+                  "MutationAdapter"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "            data = json.loads(path.read_text(encoding=\"utf-8\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 2,
+            "whole_lines": true
+          },
+          "replacement": "            data = json.loads(path.read_text(encoding=\"UTF-8\"))",
+          "scope": "progon.adapters.gomutants.xǁGomutantsAdapterǁfilter_resume",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r5e633320f68cf9ea21eecee38c90dc262e11b65f5688ac7228d2bf881ae83dc1",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 220,
+        "mutator": "mutmut",
+        "replacement": "            data = json.loads(path.read_text(encoding=\"UTF-8\"))",
+        "source": "            data = json.loads(path.read_text(encoding=\"utf-8\"))"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec for checkpoint reads and writes.",
+      "run": "client-mutation-20261228-093728-9fb1-p11"
+    },
+    {
+      "date": "2026-12-28T11:40:23Z",
+      "digest": "sha256:afcfcb1b66cc609c5d68d9f70b35319f0d0c8c3af29a3ec8443ef13b8c8a17d0",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:ac5e317a19fe3653c2e0b0a855989dadfe71b5d819798abf25c8778507f0a86f",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "GomutantsAdapter",
+                  "MutationAdapter"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "            path.write_text(json.dumps(data), encoding=\"utf-8\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 13,
+            "whole_lines": true
+          },
+          "replacement": "            path.write_text(json.dumps(data), encoding=\"UTF-8\")",
+          "scope": "progon.adapters.gomutants.xǁGomutantsAdapterǁfilter_resume",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rafcfcb1b66cc609c5d68d9f70b35319f0d0c8c3af29a3ec8443ef13b8c8a17d0",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 231,
+        "mutator": "mutmut",
+        "replacement": "            path.write_text(json.dumps(data), encoding=\"UTF-8\")",
+        "source": "            path.write_text(json.dumps(data), encoding=\"utf-8\")"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec for checkpoint reads and writes.",
+      "run": "client-mutation-20261228-093728-9fb1-p11"
+    },
+    {
       "date": "2026-12-26T15:14:56Z",
       "digest": "sha256:67adbedcd91f62e0cb47cb35d36f978fe329c50931a511647a4b2e4eb66a10e7",
       "fingerprint": {
@@ -151,6 +257,754 @@
       "run": "client-mutation-20261226-130959-7d1b"
     },
     {
+      "date": "2026-12-27T12:38:46Z",
+      "digest": "sha256:918ea241076ea28badd2f4be0334d1b0b34f747d98e04a297225e099ca4ced24",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df086665fe7ef843a5ce0bd3284c22de42a9e6d0982d7acaee2a558174636d9a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    cache = json.loads(path.read_text(encoding=\"utf-8\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 12,
+            "whole_lines": true
+          },
+          "replacement": "    cache = json.loads(path.read_text(encoding=\"UTF-8\"))",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r918ea241076ea28badd2f4be0334d1b0b34f747d98e04a297225e099ca4ced24",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 622,
+        "mutator": "mutmut",
+        "replacement": "    cache = json.loads(path.read_text(encoding=\"UTF-8\"))",
+        "source": "    cache = json.loads(path.read_text(encoding=\"utf-8\"))"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec, so the file is decoded identically in every locale.",
+      "run": "client-mutation-20261227-115643-8847"
+    },
+    {
+      "date": "2026-12-28T10:11:16Z",
+      "digest": "sha256:b126728f21bbfade64f70390c65bfd30e1142603a297f2ef97a88025311d337d",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:9806c7cd1aabd74f89de76984129be8760c651691a1732471e5827d16efe7867",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    cache = json.loads(path.read_text(encoding=\"utf-8\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 13,
+            "whole_lines": true
+          },
+          "replacement": "    cache = json.loads(path.read_text(encoding=\"UTF-8\"))",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb126728f21bbfade64f70390c65bfd30e1142603a297f2ef97a88025311d337d",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 623,
+        "mutator": "mutmut",
+        "replacement": "    cache = json.loads(path.read_text(encoding=\"UTF-8\"))",
+        "source": "    cache = json.loads(path.read_text(encoding=\"utf-8\"))"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec, so cache decoding and outcomes are identical.",
+      "run": "client-mutation-20261228-093420-65c2-p1"
+    },
+    {
+      "date": "2026-12-28T10:11:19Z",
+      "digest": "sha256:539422800824ccd9b49033d8af616fc0bc6d7fa611e3f0c6776433d724c43521",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:9806c7cd1aabd74f89de76984129be8760c651691a1732471e5827d16efe7867",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: not a gomutants cache (no entries)\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 16,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(\"XX%s: not a gomutants cache (no entries)XX\" % path)",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r539422800824ccd9b49033d8af616fc0bc6d7fa611e3f0c6776433d724c43521",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 626,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(\"XX%s: not a gomutants cache (no entries)XX\" % path)",
+        "source": "        raise ValueError(\"%s: not a gomutants cache (no entries)\" % path)"
+      },
+      "reason": "The mutation adds XX around the displayed diagnostic. Error types, paths, counts and cache provenance are preserved. Distinguishing it would require testing display wording.",
+      "run": "client-mutation-20261228-093420-65c2-p1"
+    },
+    {
+      "date": "2026-12-28T10:11:21Z",
+      "digest": "sha256:ab3745796163480a9425dde33dfbe9a49b150719c0e435843e3f6e32abaddede",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:9806c7cd1aabd74f89de76984129be8760c651691a1732471e5827d16efe7867",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            \"the cache the run was given cannot be read: which results of the kept cache are this run's is not known\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 19,
+            "whole_lines": true
+          },
+          "replacement": "            \"THE CACHE THE RUN WAS GIVEN CANNOT BE READ: WHICH RESULTS OF THE KEPT CACHE ARE THIS RUN'S IS NOT KNOWN\"))",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rab3745796163480a9425dde33dfbe9a49b150719c0e435843e3f6e32abaddede",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 629,
+        "mutator": "mutmut",
+        "replacement": "            \"THE CACHE THE RUN WAS GIVEN CANNOT BE READ: WHICH RESULTS OF THE KEPT CACHE ARE THIS RUN'S IS NOT KNOWN\"))",
+        "source": "            \"the cache the run was given cannot be read: which results of the kept cache are this run's is not known\"))"
+      },
+      "reason": "The mutation changes the capitalization of diagnostic prose. Error types, cache provenance and recovery facts are identical.",
+      "run": "client-mutation-20261228-093420-65c2-p1"
+    },
+    {
+      "date": "2026-12-28T10:11:19Z",
+      "digest": "sha256:b4aefd10c95eccf82c45c2f0c672915872910ff50a88f1d0a4cb1d92b7d32f2f",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:9806c7cd1aabd74f89de76984129be8760c651691a1732471e5827d16efe7867",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            \"the cache the run was given cannot be read: which results of the kept cache are this run's is not known\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 19,
+            "whole_lines": true
+          },
+          "replacement": "            \"XXthe cache the run was given cannot be read: which results of the kept cache are this run's is not knownXX\"))",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb4aefd10c95eccf82c45c2f0c672915872910ff50a88f1d0a4cb1d92b7d32f2f",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 629,
+        "mutator": "mutmut",
+        "replacement": "            \"XXthe cache the run was given cannot be read: which results of the kept cache are this run's is not knownXX\"))",
+        "source": "            \"the cache the run was given cannot be read: which results of the kept cache are this run's is not known\"))"
+      },
+      "reason": "The mutation adds XX around the displayed diagnostic. Error types, paths, counts and cache provenance are preserved. Distinguishing it would require testing display wording.",
+      "run": "client-mutation-20261228-093420-65c2-p1"
+    },
+    {
+      "date": "2026-12-28T10:11:19Z",
+      "digest": "sha256:5aa2768b432dcdbc6a779610ed31aaedc217761b3d8b6832d9ed6c735617997e",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:9806c7cd1aabd74f89de76984129be8760c651691a1732471e5827d16efe7867",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            \"the kept cache holds %d result(s) the run was given and gomutants says it reused %s: which are this \"",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 27,
+            "whole_lines": true
+          },
+          "replacement": "            \"XXthe kept cache holds %d result(s) the run was given and gomutants says it reused %s: which are this XX\"",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r5aa2768b432dcdbc6a779610ed31aaedc217761b3d8b6832d9ed6c735617997e",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 637,
+        "mutator": "mutmut",
+        "replacement": "            \"XXthe kept cache holds %d result(s) the run was given and gomutants says it reused %s: which are this XX\"",
+        "source": "            \"the kept cache holds %d result(s) the run was given and gomutants says it reused %s: which are this \""
+      },
+      "reason": "The mutation adds XX around the displayed diagnostic. Error types, paths, counts and cache provenance are preserved. Distinguishing it would require testing display wording.",
+      "run": "client-mutation-20261228-093420-65c2-p1"
+    },
+    {
+      "date": "2026-12-28T10:11:19Z",
+      "digest": "sha256:69e8c05b1c0c66bad1b470d909385a39b07a918b94e3f4f8018ce37cad8b19dd",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:9806c7cd1aabd74f89de76984129be8760c651691a1732471e5827d16efe7867",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if reused is None else reused)))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 28,
+            "whole_lines": true
+          },
+          "replacement": "            \"XXrun's is not knownXX\" % (len(candidates), \"an unknown number\" if reused is None else reused)))",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r69e8c05b1c0c66bad1b470d909385a39b07a918b94e3f4f8018ce37cad8b19dd",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 638,
+        "mutator": "mutmut",
+        "replacement": "            \"XXrun's is not knownXX\" % (len(candidates), \"an unknown number\" if reused is None else reused)))",
+        "source": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if reused is None else reused)))"
+      },
+      "reason": "The mutation adds XX around the displayed diagnostic. Error types, paths, counts and cache provenance are preserved. Distinguishing it would require testing display wording.",
+      "run": "client-mutation-20261228-093420-65c2-p1"
+    },
+    {
+      "date": "2026-12-28T10:11:21Z",
+      "digest": "sha256:9d7f0dbb20787d96a7e664abdfdbcedfe23962a9276474f4a47d165e6de664f5",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:9806c7cd1aabd74f89de76984129be8760c651691a1732471e5827d16efe7867",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if reused is None else reused)))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 28,
+            "whole_lines": true
+          },
+          "replacement": "            \"RUN'S IS NOT KNOWN\" % (len(candidates), \"an unknown number\" if reused is None else reused)))",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r9d7f0dbb20787d96a7e664abdfdbcedfe23962a9276474f4a47d165e6de664f5",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 638,
+        "mutator": "mutmut",
+        "replacement": "            \"RUN'S IS NOT KNOWN\" % (len(candidates), \"an unknown number\" if reused is None else reused)))",
+        "source": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if reused is None else reused)))"
+      },
+      "reason": "The mutation changes the capitalization of diagnostic prose. Error types, cache provenance and recovery facts are identical.",
+      "run": "client-mutation-20261228-093420-65c2-p1"
+    },
+    {
+      "date": "2026-12-28T10:11:21Z",
+      "digest": "sha256:c78bb2b95a1f08680ae32f3deb2f5f84c3b80cc335d16b743927c2015a79a616",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:9806c7cd1aabd74f89de76984129be8760c651691a1732471e5827d16efe7867",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if reused is None else reused)))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 28,
+            "whole_lines": true
+          },
+          "replacement": "            \"run's is not known\" % (len(candidates), \"AN UNKNOWN NUMBER\" if reused is None else reused)))",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rc78bb2b95a1f08680ae32f3deb2f5f84c3b80cc335d16b743927c2015a79a616",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 638,
+        "mutator": "mutmut",
+        "replacement": "            \"run's is not known\" % (len(candidates), \"AN UNKNOWN NUMBER\" if reused is None else reused)))",
+        "source": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if reused is None else reused)))"
+      },
+      "reason": "The mutation changes the capitalization of diagnostic prose. Error types, cache provenance and recovery facts are identical.",
+      "run": "client-mutation-20261228-093420-65c2-p1"
+    },
+    {
+      "date": "2026-12-28T10:11:19Z",
+      "digest": "sha256:dd7fed4f28f361f17be197ba7109cdf88a82fac21fbcc09698b9b84ec04a84f4",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:9806c7cd1aabd74f89de76984129be8760c651691a1732471e5827d16efe7867",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if reused is None else reused)))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 28,
+            "whole_lines": true
+          },
+          "replacement": "            \"run's is not known\" % (len(candidates), \"XXan unknown numberXX\" if reused is None else reused)))",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rdd7fed4f28f361f17be197ba7109cdf88a82fac21fbcc09698b9b84ec04a84f4",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 638,
+        "mutator": "mutmut",
+        "replacement": "            \"run's is not known\" % (len(candidates), \"XXan unknown numberXX\" if reused is None else reused)))",
+        "source": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if reused is None else reused)))"
+      },
+      "reason": "The mutation adds XX around the displayed diagnostic. Error types, paths, counts and cache provenance are preserved. Distinguishing it would require testing display wording.",
+      "run": "client-mutation-20261228-093420-65c2-p1"
+    },
+    {
+      "date": "2026-12-28T11:40:53Z",
+      "digest": "sha256:a8c808d28aa9970792f3c48f97fdb3c4b8dc594b96c5f71b72e9d957b3631561",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:9619bef4ac12a2fb21494bd318daa34d47f67d9f4807f22a58a6c9e12a0ce869",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    cache = json.loads(path.read_text(encoding=\"utf-8\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 12,
+            "whole_lines": true
+          },
+          "replacement": "    cache = json.loads(path.read_text(encoding=\"UTF-8\"))",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra8c808d28aa9970792f3c48f97fdb3c4b8dc594b96c5f71b72e9d957b3631561",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 646,
+        "mutator": "mutmut",
+        "replacement": "    cache = json.loads(path.read_text(encoding=\"UTF-8\"))",
+        "source": "    cache = json.loads(path.read_text(encoding=\"utf-8\"))"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec for these file operations.",
+      "run": "client-mutation-20261228-093728-9fb1-p1"
+    },
+    {
+      "date": "2026-12-28T08:05:17Z",
+      "digest": "sha256:2061f0b651e69b854a857a7d6ad0caff1d2368b3a597db7795922106f21355df",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:245b6fc14b31d3872dd4c54472575332bfcb3de38563a3e5a68242945d1452af",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                                  \"RuntimeError\" if infra else \"Pending\", line, column, replacement)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 81,
+            "whole_lines": true
+          },
+          "replacement": "                                  \"RuntimeError\" if (infra) or True else \"Pending\", line, column, replacement)",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r2061f0b651e69b854a857a7d6ad0caff1d2368b3a597db7795922106f21355df",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 691,
+        "mutator": "mutmut",
+        "replacement": "                                  \"RuntimeError\" if (infra) or True else \"Pending\", line, column, replacement)",
+        "source": "                                  \"RuntimeError\" if infra else \"Pending\", line, column, replacement)"
+      },
+      "reason": "For an infrastructure error the constructed status is RuntimeError in both cases. Every other console result passes through _mark_uncheckpointed before being added to the report; it unconditionally sets the status to Pending and assigns the same reason and diagnostic.",
+      "run": "client-mutation-20261228-074441-d1be"
+    },
+    {
+      "date": "2026-12-28T10:11:17Z",
+      "digest": "sha256:bcd19b4cbe5046d5f4ac6752e6baa33f505bb39cf6e312d653c554bf52d867e7",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:9806c7cd1aabd74f89de76984129be8760c651691a1732471e5827d16efe7867",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                                  \"RuntimeError\" if infra else \"Pending\", line, column, replacement)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 83,
+            "whole_lines": true
+          },
+          "replacement": "                                  \"RuntimeError\" if (infra) or True else \"Pending\", line, column, replacement)",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rbcd19b4cbe5046d5f4ac6752e6baa33f505bb39cf6e312d653c554bf52d867e7",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 693,
+        "mutator": "mutmut",
+        "replacement": "                                  \"RuntimeError\" if (infra) or True else \"Pending\", line, column, replacement)",
+        "source": "                                  \"RuntimeError\" if infra else \"Pending\", line, column, replacement)"
+      },
+      "reason": "Every non-infrastructure observation is immediately marked Pending with its lost-result reason. Changing its initial valid status leaves the final mutant and all report counts identical.",
+      "run": "client-mutation-20261228-093420-65c2-p1"
+    },
+    {
+      "date": "2026-12-28T10:11:21Z",
+      "digest": "sha256:c163b46ce8b88647bf7d549b37f440b194084818f43990be73b685b1f22a2b3a",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:9806c7cd1aabd74f89de76984129be8760c651691a1732471e5827d16efe7867",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    why = \"the run ended before gomutants' reports: read from its cache\"",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 91,
+            "whole_lines": true
+          },
+          "replacement": "    why = \"THE RUN ENDED BEFORE GOMUTANTS' REPORTS: READ FROM ITS CACHE\"",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rc163b46ce8b88647bf7d549b37f440b194084818f43990be73b685b1f22a2b3a",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 701,
+        "mutator": "mutmut",
+        "replacement": "    why = \"THE RUN ENDED BEFORE GOMUTANTS' REPORTS: READ FROM ITS CACHE\"",
+        "source": "    why = \"the run ended before gomutants' reports: read from its cache\""
+      },
+      "reason": "The mutation changes the capitalization of diagnostic prose. Error types, cache provenance and recovery facts are identical.",
+      "run": "client-mutation-20261228-093420-65c2-p1"
+    },
+    {
+      "date": "2026-12-28T10:11:19Z",
+      "digest": "sha256:cf14d9fd617fcac25bb24d0ed7d5d41dfc250c65b4f1ecf1a945f40b459f9ef4",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:9806c7cd1aabd74f89de76984129be8760c651691a1732471e5827d16efe7867",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    why = \"the run ended before gomutants' reports: read from its cache\"",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 91,
+            "whole_lines": true
+          },
+          "replacement": "    why = \"XXthe run ended before gomutants' reports: read from its cacheXX\"",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rcf14d9fd617fcac25bb24d0ed7d5d41dfc250c65b4f1ecf1a945f40b459f9ef4",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 701,
+        "mutator": "mutmut",
+        "replacement": "    why = \"XXthe run ended before gomutants' reports: read from its cacheXX\"",
+        "source": "    why = \"the run ended before gomutants' reports: read from its cache\""
+      },
+      "reason": "The mutation adds XX around the displayed diagnostic. Error types, paths, counts and cache provenance are preserved. Distinguishing it would require testing display wording.",
+      "run": "client-mutation-20261228-093420-65c2-p1"
+    },
+    {
+      "date": "2026-12-28T10:11:19Z",
+      "digest": "sha256:b00c3a14a549f1203813aa21f66879b57bc46e64a84e7b24a1b437732f2ecf71",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:9806c7cd1aabd74f89de76984129be8760c651691a1732471e5827d16efe7867",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        why += \"; %d console result(s) could not be told from another edit of their place\" % ambiguous",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 93,
+            "whole_lines": true
+          },
+          "replacement": "        why += \"XX; %d console result(s) could not be told from another edit of their placeXX\" % ambiguous",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb00c3a14a549f1203813aa21f66879b57bc46e64a84e7b24a1b437732f2ecf71",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 703,
+        "mutator": "mutmut",
+        "replacement": "        why += \"XX; %d console result(s) could not be told from another edit of their placeXX\" % ambiguous",
+        "source": "        why += \"; %d console result(s) could not be told from another edit of their place\" % ambiguous"
+      },
+      "reason": "The mutation adds XX around the displayed diagnostic. Error types, paths, counts and cache provenance are preserved. Distinguishing it would require testing display wording.",
+      "run": "client-mutation-20261228-093420-65c2-p1"
+    },
+    {
+      "date": "2026-12-28T10:11:19Z",
+      "digest": "sha256:9146867e2a3af1e13d73a901770b32abb557132d9d4b3c6810e3ea49650a4d94",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:9806c7cd1aabd74f89de76984129be8760c651691a1732471e5827d16efe7867",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        why += \"; %d kept outcome(s) could not be attributed from the console\" % len(uncertain)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 95,
+            "whole_lines": true
+          },
+          "replacement": "        why += \"XX; %d kept outcome(s) could not be attributed from the consoleXX\" % len(uncertain)",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r9146867e2a3af1e13d73a901770b32abb557132d9d4b3c6810e3ea49650a4d94",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 705,
+        "mutator": "mutmut",
+        "replacement": "        why += \"XX; %d kept outcome(s) could not be attributed from the consoleXX\" % len(uncertain)",
+        "source": "        why += \"; %d kept outcome(s) could not be attributed from the console\" % len(uncertain)"
+      },
+      "reason": "The mutation adds XX around the displayed diagnostic. Error types, paths, counts and cache provenance are preserved. Distinguishing it would require testing display wording.",
+      "run": "client-mutation-20261228-093420-65c2-p1"
+    },
+    {
       "date": "2026-12-26T15:13:37Z",
       "digest": "sha256:8c295145e0455e8534b9921be706bbc18ed1294bae06e202cf1189e6e4eed426",
       "fingerprint": {
@@ -193,6 +1047,156 @@
       },
       "reason": "A group with mismatched counts is still rejected by the outcome Counter comparison, which requires equal totals. A one-entry group can only be promoted if that preview is its sole compatible preview. The normal matching loop already identifies that same entry, without an ambiguity note.",
       "run": "client-mutation-20261226-130959-7d1b"
+    },
+    {
+      "date": "2026-12-28T11:40:53Z",
+      "digest": "sha256:604e7dea85b2ae8c85cae41367a75d735ca0a77163437a01307806f97f38fb94",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:f4a9890fae4f900673974ab6a763a6fc196a87af7a2686367d9d5021a6964829",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "StrykerJsAdapter",
+                  "MutationAdapter"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                    config = json.loads(path.read_text(encoding=\"utf-8\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 24,
+            "whole_lines": true
+          },
+          "replacement": "                    config = json.loads(path.read_text(encoding=\"UTF-8\"))",
+          "scope": "progon.adapters.stryker_js.xǁStrykerJsAdapterǁsnapshot_extras",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r604e7dea85b2ae8c85cae41367a75d735ca0a77163437a01307806f97f38fb94",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 331,
+        "mutator": "mutmut",
+        "replacement": "                    config = json.loads(path.read_text(encoding=\"UTF-8\"))",
+        "source": "                    config = json.loads(path.read_text(encoding=\"utf-8\"))"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec for these file operations.",
+      "run": "client-mutation-20261228-093728-9fb1-p9"
+    },
+    {
+      "date": "2026-12-28T11:40:54Z",
+      "digest": "sha256:e886c59eb945eeead8b0d37f492be81b6a09eb43490cfe7adac9de874f3f0c94",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c4b72c055b94640d35b8701fdc5d0e03e550db6491f3c6c7c4c5b45b85a3202b",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "StrykerJsAdapter",
+                  "MutationAdapter"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                data = json.loads((directory / INCREMENTAL).read_text(encoding=\"utf-8\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 7,
+            "whole_lines": true
+          },
+          "replacement": "                data = json.loads((directory / INCREMENTAL).read_text(encoding=\"UTF-8\"))",
+          "scope": "progon.adapters.stryker_js.xǁStrykerJsAdapterǁcombine_resume",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "re886c59eb945eeead8b0d37f492be81b6a09eb43490cfe7adac9de874f3f0c94",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 436,
+        "mutator": "mutmut",
+        "replacement": "                data = json.loads((directory / INCREMENTAL).read_text(encoding=\"UTF-8\"))",
+        "source": "                data = json.loads((directory / INCREMENTAL).read_text(encoding=\"utf-8\"))"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec for these file operations.",
+      "run": "client-mutation-20261228-095100-70d5"
+    },
+    {
+      "date": "2026-12-28T11:40:53Z",
+      "digest": "sha256:056d6a13c87ba90c52c8fdbafb5d952862d93f550a17bf11640ec1ef7927338f",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:dc7a4f2252cad5dea2cb8cce173565dc412888f87dc00a496f88b2db86f749fc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        value = json.loads(path.read_text(encoding=\"utf-8\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 8,
+            "whole_lines": true
+          },
+          "replacement": "        value = json.loads(path.read_text(encoding=\"UTF-8\"))",
+          "scope": "progon.adapters.stryker_js.x_read_budget",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r056d6a13c87ba90c52c8fdbafb5d952862d93f550a17bf11640ec1ef7927338f",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 739,
+        "mutator": "mutmut",
+        "replacement": "        value = json.loads(path.read_text(encoding=\"UTF-8\"))",
+        "source": "        value = json.loads(path.read_text(encoding=\"utf-8\"))"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec for these file operations.",
+      "run": "client-mutation-20261228-093728-9fb1-p4"
     },
     {
       "date": "2026-12-25T15:47:18Z",
@@ -1235,6 +2239,50 @@
       "run": "client-mutation-20261225-151953-6faf"
     },
     {
+      "date": "2026-12-28T11:40:53Z",
+      "digest": "sha256:dbc24c1313860c3244fb4d0023d2ab4b45dd2755717afe35bc10e136d52bf445",
+      "fingerprint": {
+        "file": "progon/orchestrate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:0341583299f5f4a42633b6cec6efe0eb8e54fb5892b167e17cb07f4e6939f507",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        entry.write_text(text, encoding=\"utf-8\")  # whatever the client's locale: $PROGON_NARROWING is UTF-8",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 96,
+            "whole_lines": true
+          },
+          "replacement": "        entry.write_text(text, encoding=\"UTF-8\")  # whatever the client's locale: $PROGON_NARROWING is UTF-8",
+          "scope": "progon.orchestrate.x_prepare",
+          "tree": "progon/orchestrate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/orchestrate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rdbc24c1313860c3244fb4d0023d2ab4b45dd2755717afe35bc10e136d52bf445",
+      "readable": {
+        "file": "progon/orchestrate.py",
+        "line": 169,
+        "mutator": "mutmut",
+        "replacement": "        entry.write_text(text, encoding=\"UTF-8\")  # whatever the client's locale: $PROGON_NARROWING is UTF-8",
+        "source": "        entry.write_text(text, encoding=\"utf-8\")  # whatever the client's locale: $PROGON_NARROWING is UTF-8"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec for these file operations.",
+      "run": "client-mutation-20261228-093728-9fb1-p2"
+    },
+    {
       "date": "2026-12-08T17:13:16Z",
       "digest": "sha256:37313a76368789aa36a2320d024320575bf806c98807e6620f2de464de440702",
       "fingerprint": {
@@ -1455,6 +2503,94 @@
       "run": "client-mutation-20261208-160605-db42"
     },
     {
+      "date": "2026-12-28T11:40:53Z",
+      "digest": "sha256:b7c4cbe7e48ce6717295c92bd095a4e9160d247de8976ff60810599392f10857",
+      "fingerprint": {
+        "file": "progon/orchestrate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:1dc6281d824339d481e10e971b18f6f55a3628c9def5624cb66c06b1c9c54637",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            with open(calls, \"a\", encoding=\"utf-8\") as handle:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 26,
+            "whole_lines": true
+          },
+          "replacement": "            with open(calls, \"a\", encoding=\"UTF-8\") as handle:",
+          "scope": "progon.orchestrate.x__run_remote",
+          "tree": "progon/orchestrate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/orchestrate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb7c4cbe7e48ce6717295c92bd095a4e9160d247de8976ff60810599392f10857",
+      "readable": {
+        "file": "progon/orchestrate.py",
+        "line": 586,
+        "mutator": "mutmut",
+        "replacement": "            with open(calls, \"a\", encoding=\"UTF-8\") as handle:",
+        "source": "            with open(calls, \"a\", encoding=\"utf-8\") as handle:"
+      },
+      "reason": "Python resolves utf-8 and UTF-8 to the same codec for these file operations.",
+      "run": "client-mutation-20261228-093728-9fb1-p4"
+    },
+    {
+      "date": "2026-12-27T13:39:32Z",
+      "digest": "sha256:84ea3e69c484a2563889e2113a833cf6327eac4459c4619aebe05c2a53f78f7b",
+      "fingerprint": {
+        "file": "progon/orchestrate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:549d141241fde9b735106c6ae3351f3da5e6ec6400168db3e9fbf0a8a92b74a8",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    if reply.get(\"state\") == \"succeeded\" and _IMAGE_ID.fullmatch(str(result.get(\"image_id\") or \"\")):",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 130,
+            "whole_lines": true
+          },
+          "replacement": "    if reply.get(\"state\") == \"succeeded\" and _IMAGE_ID.fullmatch(str(result.get(\"image_id\") or \"XXXX\")):",
+          "scope": "progon.orchestrate.x__run_image_stage",
+          "tree": "progon/orchestrate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/orchestrate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r84ea3e69c484a2563889e2113a833cf6327eac4459c4619aebe05c2a53f78f7b",
+      "readable": {
+        "file": "progon/orchestrate.py",
+        "line": 1188,
+        "mutator": "mutmut",
+        "replacement": "    if reply.get(\"state\") == \"succeeded\" and _IMAGE_ID.fullmatch(str(result.get(\"image_id\") or \"XXXX\")):",
+        "source": "    if reply.get(\"state\") == \"succeeded\" and _IMAGE_ID.fullmatch(str(result.get(\"image_id\") or \"\")):"
+      },
+      "reason": "Both fallback strings fail the required sha256 image ID format. A present nonempty ID is passed to the same full match.",
+      "run": "client-mutation-20261227-115643-3448"
+    },
+    {
       "date": "2026-12-25T12:39:18Z",
       "digest": "sha256:15bab4128c2cb13a374a41f4502a8e6d2734ea5efc09738364a62238f4b2e058",
       "fingerprint": {
@@ -1497,6 +2633,50 @@
       },
       "reason": "This branch assigns a sentinel for unavailable results. Both None and the empty string make the immediately following directory guard false, so the adapter receives None in either case.",
       "run": "client-mutation-20261225-103712-0098-p1"
+    },
+    {
+      "date": "2026-12-27T13:39:37Z",
+      "digest": "sha256:8efc2a161b7f8843c38943e54132f543ec404486ae8a86391a50bf0c84763d4d",
+      "fingerprint": {
+        "file": "progon/orchestrate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:539617200ca25879d25d999e2440ba716865bc4129647f6166fb5a1c521aad0c",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    phase = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 21,
+            "whole_lines": true
+          },
+          "replacement": "    phase = \"\"",
+          "scope": "progon.orchestrate.x__finalize_results",
+          "tree": "progon/orchestrate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/orchestrate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8efc2a161b7f8843c38943e54132f543ec404486ae8a86391a50bf0c84763d4d",
+      "readable": {
+        "file": "progon/orchestrate.py",
+        "line": 1962,
+        "mutator": "mutmut",
+        "replacement": "    phase = \"\"",
+        "source": "    phase = None"
+      },
+      "reason": "Without runner stages, every read of the initial phase uses a truthiness check or a fallback. With stages, the loop assigns the phase before it is read. None and the empty string select the same outputs.",
+      "run": "client-mutation-20261227-115643-3448"
     },
     {
       "date": "2026-12-25T12:43:38Z",
@@ -1805,6 +2985,50 @@
       },
       "reason": "All consumers use the truth value of Result.complete. None and False both mean an interrupted pass, and the value is never serialized.",
       "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-27T12:44:02Z",
+      "digest": "sha256:6ef2989be2b9e6d29f10cb71f4743db52cd3e45ef9cb96db5c5f55ad54273528",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:f52ef40a5d903c1ed1f3f17fd2e15ea24d84ae4635f2dec33199b18e43f08b73",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            preserved = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 12,
+            "whole_lines": true
+          },
+          "replacement": "            preserved = None",
+          "scope": "progon.retention.x__remove_whole_units",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r6ef2989be2b9e6d29f10cb71f4743db52cd3e45ef9cb96db5c5f55ad54273528",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 667,
+        "mutator": "mutmut",
+        "replacement": "            preserved = None",
+        "source": "            preserved = False"
+      },
+      "reason": "An archive failure sets the flag consumed only by if not preserved. False and None have the same false truth value, and the flag is neither returned nor otherwise read.",
+      "run": "client-mutation-20261227-115832-c3bc"
     },
     {
       "date": "2026-12-25T15:47:26Z",
@@ -2159,6 +3383,182 @@
       "run": "client-mutation-20261226-132048-bac5"
     },
     {
+      "date": "2026-12-28T10:11:18Z",
+      "digest": "sha256:a36c4361897c627cc3b280bffa56ac8295f7fccd0ea90625b0f691fc11177e48",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:a319c69da0c76dd9f39ac3d550cff0752a783d0947f7756c0d47857179797fec",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    result.bytes += result.trash",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 16,
+            "whole_lines": true
+          },
+          "replacement": "    result.bytes = result.trash",
+          "scope": "progon.retention.x_run",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra36c4361897c627cc3b280bffa56ac8295f7fccd0ea90625b0f691fc11177e48",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 722,
+        "mutator": "mutmut",
+        "replacement": "    result.bytes = result.trash",
+        "source": "    result.bytes += result.trash"
+      },
+      "reason": "The new result starts with zero bytes and failures. Emptying trash only changes the completion flag via the clock callback, so adding to either zero counter and assigning it give the same result.",
+      "run": "client-mutation-20261228-093420-65c2-p1"
+    },
+    {
+      "date": "2026-12-28T08:05:09Z",
+      "digest": "sha256:c389bb9868bfc66f9cfe1c6672bf89e25964d509cc20b58c7de91e153b7123fd",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:7bd1c0f69492318b8572829dedd06ca05d6e01ab38f969c680f0e9f89b11716f",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    result.bytes += result.trash",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 16,
+            "whole_lines": true
+          },
+          "replacement": "    result.bytes = result.trash",
+          "scope": "progon.retention.x_run",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rc389bb9868bfc66f9cfe1c6672bf89e25964d509cc20b58c7de91e153b7123fd",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 722,
+        "mutator": "mutmut",
+        "replacement": "    result.bytes = result.trash",
+        "source": "    result.bytes += result.trash"
+      },
+      "reason": "Each assignment replaces addition to a freshly initialized zero counter. The trash pass does not update either counter, so both resulting totals are identical.",
+      "run": "client-mutation-20261228-074441-d1be"
+    },
+    {
+      "date": "2026-12-28T08:05:09Z",
+      "digest": "sha256:52377e92cbd181925ff24d907636105438e4b8c53e7982c8ab031f50ec311455",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:7bd1c0f69492318b8572829dedd06ca05d6e01ab38f969c680f0e9f89b11716f",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        result.failed += len(retiring)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 18,
+            "whole_lines": true
+          },
+          "replacement": "        result.failed = len(retiring)",
+          "scope": "progon.retention.x_run",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r52377e92cbd181925ff24d907636105438e4b8c53e7982c8ab031f50ec311455",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 724,
+        "mutator": "mutmut",
+        "replacement": "        result.failed = len(retiring)",
+        "source": "        result.failed += len(retiring)"
+      },
+      "reason": "Each assignment replaces addition to a freshly initialized zero counter. The trash pass does not update either counter, so both resulting totals are identical.",
+      "run": "client-mutation-20261228-074441-d1be"
+    },
+    {
+      "date": "2026-12-28T10:11:18Z",
+      "digest": "sha256:94b564adeeb2a0a256fc1cec8cda4580d9badbecb6d5319f0ea93d165c2db143",
+      "fingerprint": {
+        "file": "progon/retention.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:a319c69da0c76dd9f39ac3d550cff0752a783d0947f7756c0d47857179797fec",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        result.failed += len(retiring)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 18,
+            "whole_lines": true
+          },
+          "replacement": "        result.failed = len(retiring)",
+          "scope": "progon.retention.x_run",
+          "tree": "progon/retention.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/retention.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r94b564adeeb2a0a256fc1cec8cda4580d9badbecb6d5319f0ea93d165c2db143",
+      "readable": {
+        "file": "progon/retention.py",
+        "line": 724,
+        "mutator": "mutmut",
+        "replacement": "        result.failed = len(retiring)",
+        "source": "        result.failed += len(retiring)"
+      },
+      "reason": "The new result starts with zero bytes and failures. Emptying trash only changes the completion flag via the clock callback, so adding to either zero counter and assigning it give the same result.",
+      "run": "client-mutation-20261228-093420-65c2-p1"
+    },
+    {
       "date": "2026-12-25T15:47:21Z",
       "digest": "sha256:d4911826226283e484538788aac5416629576abd201c42d4ddd26aa5bf6acbff",
       "fingerprint": {
@@ -2505,6 +3905,50 @@
       },
       "reason": "The first round never announces and cannot receive AnnounceRejected. Each subsequent round starts with the previous refusal tuple, so both versions use the same prior reason.",
       "run": "client-mutation-20261226-125857-188c"
+    },
+    {
+      "date": "2026-12-27T13:39:20Z",
+      "digest": "sha256:a5a7cee1996cef02af9d080910ffb169a9721c1c9b3d273c1e3df851f26f8d7b",
+      "fingerprint": {
+        "file": "progon/server.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d670d29e992cfce58f2c53bcfb8f06f8ab900de593dcd02e10f767800e4e5d8a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        again = None if first else before_deadline  # no announcement in the first round of a call",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 69,
+            "whole_lines": true
+          },
+          "replacement": "        again = None if (first) and False else before_deadline  # no announcement in the first round of a call",
+          "scope": "progon.server.x_acquire",
+          "tree": "progon/server.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/server.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra5a7cee1996cef02af9d080910ffb169a9721c1c9b3d273c1e3df851f26f8d7b",
+      "readable": {
+        "file": "progon/server.py",
+        "line": 1218,
+        "mutator": "mutmut",
+        "replacement": "        again = None if (first) and False else before_deadline  # no announcement in the first round of a call",
+        "source": "        again = None if first else before_deadline  # no announcement in the first round of a call"
+      },
+      "reason": "WaitAnnouncer.begin clears every VM's announcement rights. The first round polls each uniquely labeled VM once, so supplying the retry predicate cannot send an announcement or retry a refusal of one.",
+      "run": "client-mutation-20261227-115643-3448"
     },
     {
       "date": "2026-12-25T16:13:56Z",
