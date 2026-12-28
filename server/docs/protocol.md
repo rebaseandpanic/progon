@@ -1745,6 +1745,10 @@ the relay accepts a socket, and that delay does not emit `relay_busy`. Time the 
 from its first application response. Connect success confirms the host handshake, while `relay_busy` diagnoses
 refusals after accept. Time to the first response can also include relay queueing and the destination's work.
 
+A listener setup failure leaves that gateway and port unavailable. The broker warning gives `address`, `port`
+and `errno`. Setup continues for the other ports and the next sync tries the failed listener again if the port
+is still published.
+
 The `docker` shim sends `docker build` (and, without `buildkit`, `docker buildx build`) to the broker as a classic API
 build: with the run image's `python3` through the build transport, else through the real CLI with
 `DOCKER_BUILDKIT=0`. A build that names a label of the `progon.` namespace, in its query or written out in a `LABEL`
