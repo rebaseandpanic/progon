@@ -14,6 +14,62 @@ verdict = "FAILED"
 exit = 1
 versions = ["go", "gomutants"]
 failed = 2
+stages.baseline-diagnostic = "absent"
+[[row.failure]]
+name = "baseline test run"
+suite = "gomutants"
+[[row.failure]]
+name = "TestSaveOnce"
+suite = "example.com/mgo/calc"
+line = 14
+message = "save: record"
+
+[[row]]
+kind = "legacy"
+args = ["--full"]
+selection = "./..."
+verdict = "FAILED"
+exit = 1
+versions = ["go", "gomutants"]
+failed = 2
+stages.baseline-diagnostic = "ok"
+[[row.failure]]
+name = "baseline test run"
+suite = "gomutants"
+[[row.failure]]
+name = "TestSaveOnce"
+suite = "example.com/mgo/calc"
+line = 14
+message = "save: record"
+
+[[row]]
+kind = "deadline"
+args = ["--full"]
+selection = "./..."
+verdict = "FAILED"
+exit = 1
+versions = ["go", "gomutants"]
+failed = 2
+stages.baseline-diagnostic = "ok"
+[[row.failure]]
+name = "baseline test run"
+suite = "gomutants"
+message = "baseline diagnostic incomplete: the remaining run time expired"
+[[row.failure]]
+name = "TestSaveOnce"
+suite = "example.com/mgo/calc"
+line = 14
+message = "save: record"
+
+[[row]]
+kind = "stall"
+args = ["--full"]
+selection = "./..."
+verdict = "FAILED"
+exit = 1
+versions = ["go", "gomutants"]
+failed = 2
+summary_lines = ["WARNING: baseline diagnostic incomplete:", "stall_timeout_seconds=60"]
 [[row.failure]]
 name = "baseline test run"
 suite = "gomutants"

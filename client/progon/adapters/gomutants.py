@@ -22,9 +22,8 @@ other mutants, whose identity is not known, are `unlisted`.
 
 Before any mutant gomutants runs the tests twice: for coverage (a failure prints go test's output) and for its
 baseline, whose output it prints from v0.8.0 on and discards before. A failed baseline is a failed test of the initial
-run, `baseline test run`, and the tests that failed in that output are listed too; before v0.8.0 the runner runs the
-same go test again into `baseline-rerun.log` for them (baseline_scope: skipped where gomutants' scope is one progon
-does not reproduce).
+run, `baseline test run`, and the tests that failed in that output are listed too. Before v0.8.0 a separate,
+bounded diagnostic runs go test again into `baseline-rerun.log` (skipped where progon cannot reproduce its scope).
 
 gomutants keys report files by base name (`calc.go`); the mutant id starts
 with the module-relative path (`calc/calc.go:Clamp:...`), which is used instead.
@@ -72,11 +71,13 @@ OWN_REPORT = "gomutants.json"
 STATE_RESULTS = "progon/state"  # the state directory under the results (progon.state.RESULTS_DIR)
 SNAPSHOT_STATE = ".progon-run/state"  # the state the run was given, in the local snapshot
 VERSION_FILE = "gomutants-version.txt"  # the first line of `gomutants --version`, written by the runner before the run
+RERUN_LOG = "baseline-rerun.log"  # the diagnostic go test's output
 
 
 class GomutantsAdapter(MutationAdapter):
     name = "gomutants"
     go_modules = True
+    baseline_diagnostic_log = RERUN_LOG
     default_install = None  # set from `version`, see validate_options
     default_worker_memory_mib = 768
     extra_options = {"version": (version_option, "latest")}
@@ -280,8 +281,10 @@ class GomutantsAdapter(MutationAdapter):
         lines += ['if [ "$progon_gm_v08" = yes ]; then',
                   "  " + tool_pipeline(argv[:1] + ["--baseline="] + argv[1:], ctx, stream),
                   "else", "  " + tool_pipeline(argv, ctx, stream), "fi"]
-        lines += _baseline_rerun(profile.options["args"], selection["targets"], ctx.report_dir)
         return "\n".join(lines)
+
+    def baseline_diagnostic_fragment(self, profile, selection, ctx):
+        return _baseline_rerun(profile.options["args"], selection["targets"], ctx)
 
     def progress_awk(self):
         return resource_text("gomutants_progress.awk")
@@ -993,8 +996,7 @@ QUIET_MAP, QUIET_MAP_RE = "gomutants' per-test coverage map", re.compile(
 QUIET_STEP_RE = re.compile(r"^(?:(?!Collecting coverage)[A-Z][a-z]+ [a-z -]+\.\.\.|gomutants: |\s*\[\d+/\d+\] )")
 
 BASELINE_FAILED = "gomutants: baseline test failed"
-RERUN_LOG = "baseline-rerun.log"  # progon's rerun of the go test of a failed baseline: its output
-RERUN_STATUS = "baseline-rerun.status"  # `exit <code>`, or `skipped: <why>`
+RERUN_STATUS = "baseline-rerun.status"  # `exit <code>`, `incomplete: <why>`, `skipped: <why>`, or `shown`
 CONFIG_FILE = ".gomutants.yml"  # gomutants' config file, read from its working directory unless --config names one
 # the keys of gomutants' config that change its baseline's go test (its packages, -tags, the test flags)
 # (top-level keys of a YAML mapping, plain or quoted; a comment is none)
@@ -1008,30 +1010,35 @@ V08_AWK = ('{ v = $2; if (v !~ /^v[0-9]+[.][0-9]+[.][0-9]+/) exit; sub(/^v/, "",
 VERSION_RE = re.compile(r"^v([0-9]+)\.([0-9]+)\.[0-9]+")
 
 
-def _baseline_rerun(args, targets, report_dir):
+def _baseline_rerun(args, targets, ctx):
     """The runner's lines that run the go test of a failed gomutants baseline again, as gomutants ran it (`go test
     -count=1 [-tags=T] <targets> <test flags>` in its working directory), into RERUN_LOG: gomutants before
-    v0.8.0 discards its output. A later one prints it after its error line: no rerun, RERUN_STATUS is
-    SHOWN_STATUS (by the version the runner recorded; one it cannot read is run again). Skipped, the reason in
+    v0.8.0 discards its output. The diagnostic asks for JSON to get output as individual tests run. A later
+    gomutants prints the baseline's output after its error line: RERUN_STATUS is SHOWN_STATUS. Skipped, the reason in
     RERUN_STATUS, where the scope of gomutants' baseline is one progon does not reproduce: --integration (the packages
     that import the targets) or a config file that may set it."""
-    status = report_dir + "/" + RERUN_STATUS
+    report_dir = ctx.report_dir
+    status = quote([report_dir + "/" + RERUN_STATUS])
     tags, flags, skip = baseline_scope(args)
     if skip:
-        rerun = ["    printf '%%s\\n' %s > \"%s\"" % (quote(["skipped: " + skip]), status)]
+        rerun = ["    printf '%%s\\n' %s > %s" % (quote(["skipped: " + skip]), status)]
     else:
-        command = ["go", "test", "-count=1"] + (["-tags=" + tags] if tags else []) + list(targets) + flags
+        command = ["go", "test", "-json", "-count=1"] + (["-tags=" + tags] if tags else []) + list(targets) + flags
         config = quote(["skipped: its %s may set tags, test flags or --integration, which progon does not read"
                         % CONFIG_FILE])
         rerun = ["    if [ -f %s ] && grep -Eq %s %s; then" % (CONFIG_FILE, quote([CONFIG_SCOPE_RE]), CONFIG_FILE),
-                 "      printf '%%s\\n' %s > \"%s\"" % (config, status),
+                 "      printf '%%s\\n' %s > %s" % (config, status),
                  "    else",
-                 "      %s > \"%s/%s\" 2>&1" % (quote(command), report_dir, RERUN_LOG),
-                 "      printf 'exit %%s\\n' \"$?\" > \"%s\"" % status,
+                 "      progon_baseline_diagnostic %s %s %s" % (quote([report_dir + "/" + RERUN_LOG]), status,
+                                                                 quote(command)),
                  "    fi"]
-    return (["if grep -q %s \"%s/%s\" 2>/dev/null; then" % (quote([BASELINE_FAILED]), report_dir, STREAM),
-             '  if [ "$progon_gm_v08" = yes ]; then',
-             "    printf '%%s\\n' %s > \"%s\"" % (SHOWN_STATUS, status),
+    version_check = quote([V08_AWK, report_dir + "/" + VERSION_FILE])
+    failure_line = quote(["^(Measuring baseline[.][.][.])?" + BASELINE_FAILED + "(:|$)", report_dir + "/" + STREAM])
+    return (["progon_diag_tool_exit=$(cat %s 2>/dev/null || printf unknown)" % quote([ctx.exit_file]),
+             'if [ "$progon_diag_tool_exit" -gt 0 ] 2>/dev/null && [ "$progon_diag_tool_exit" -le 128 ] &&',
+             "    grep -Eq %s 2>/dev/null; then" % failure_line,
+             '  if [ "$(awk %s 2>/dev/null)" = yes ]; then' % version_check,
+             "    printf '%%s\\n' %s > %s" % (SHOWN_STATUS, status),
              "  else"]
             + rerun + ["  fi", "fi"])
 
@@ -1146,10 +1153,15 @@ def baseline_failures(text, report_dir, version):
         log = (report_dir / RERUN_LOG).read_text(errors="replace")
     except OSError:
         log = None
-    named = _rerun_failures(log) if status.startswith("exit ") and log is not None else []
+    incomplete = status.startswith("incomplete: ")
+    named = _rerun_failures(log) if (incomplete or status.startswith("exit ")) and log is not None else []
     where = "progon ran the same go test again (results/gomutants/%s)" % RERUN_LOG
     if status.startswith("skipped: "):
         message.append("progon did not run it again: %s." % status[len("skipped: "):])
+    elif incomplete:
+        message[0] += "; baseline diagnostic incomplete: %s" % status[len("incomplete: "):]
+        if log is not None:
+            message.append("Partial diagnostic output: results/gomutants/%s" % RERUN_LOG)
     elif not status.startswith("exit ") or log is None:
         message.append("progon's run of the same go test again left no result.")
     elif named:

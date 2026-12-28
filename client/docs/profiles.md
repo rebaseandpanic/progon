@@ -1398,9 +1398,13 @@ Notes per tool:
   `file:line` and message). gomutants v0.8.0 and later print its output after the error line (its first and last
   MiB): progon takes them from there, and its message says when that output names no test progon can name (its last
   lines) or gomutants left out its middle. If the omission hides a failed test's package summary, progon lists
-  the test without attributing it to a package. Earlier versions discard the output: the runner runs the same go test once
-  more, in the run's time, into `results/gomutants/baseline-rerun.log`. It reads both plain output and the Go test
-  events produced with `-json` in the test flags. The message says when that run passed (the
+  the test without attributing it to a package. Earlier versions discard the output. The runner records the original
+  failure, then runs the same go test again in `baseline-diagnostic` and follows its output in
+  `results/gomutants/baseline-rerun.log`. It asks for Go test JSON events to show progress as tests run and also
+  accepts plain output. The diagnostic uses the image's `timeout` utility and only the remaining run time, with
+  time reserved for stopping and recording the outcome. A deadline or stall in this stage keeps `FAILED` (exit 1).
+  The report says when the diagnostic is incomplete and lists failures already captured. The message also says
+  when the rerun passed (the
   failure did not repeat), failed without a test progon can name (its last lines), or was skipped and why: with
   `--integration` or `--config` in `args`, or a `.gomutants.yml` with a top-level key `tags`, `test-flags` or
   `integration`, plain or quoted, a comment being none (gomutants' baseline scope then is one progon does not

@@ -511,8 +511,10 @@ every part not finished, whatever the others have written, and `show <group>` st
 `name` is one of, in the order of a run: `config`, `profile`, `snapshot`,
 `server`, `quota`, `image`, then the runner's stages `since` (with `--since` for
 a tool that needs a git repository, or a line selection), `fixture`,
-`preparation`, `since-repo` (with `since`), `test`, `finalize` (a fenced
-wrapper run), `baseline` (with `--baseline-without`), and after the run
+`preparation`, `since-repo` (with `since`), `test`, `baseline-diagnostic` (legacy
+gomutants after a confirmed baseline failure), `finalize` (a fenced wrapper run),
+`baseline` (with `--baseline-without`), `baseline-comparison-diagnostic` (if the
+comparison needs the same diagnostic), and after the run
 `collection` and `release` (added when the grant could not be released). A
 failed stage has a one-line `reason` and, where one exists, the `log` path and
 its `tail` (the last 50 non-empty lines). `timeout: true` marks a whole-run
@@ -531,6 +533,11 @@ gone, and its last activity line, says when the tests had already completed,
 and has `cancelled: true`, which makes the verdict `CANCELLED` (exit 2). A stage
 the broker's first refusal failed (`broker_refusal = "fail"`) has
 `broker_refusal: true`.
+
+A deadline or stall that interrupts the main `baseline-diagnostic` keeps `FAILED` (exit 1) when the collected
+reports confirm the original baseline failure and show that the mutation tool exited. The report's warnings name
+the stop. A diagnostic that uses up its own remaining-time budget reports incomplete diagnostics with the failed
+baseline test. Failures already recorded by the diagnostic remain in the report.
 
 An `image` stage that loses contact with the VM has `cause: "image_session_lost"` when the session window
 expires without an answer, including during the first `--begin`. The stage has

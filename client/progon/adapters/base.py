@@ -225,6 +225,7 @@ class Adapter:
     # The file under the report directory that receives the test command's console output, if the
     # adapter keeps one: its last line is the test stage's activity (e.g. a build before tests run).
     console_file = None
+    baseline_diagnostic_log = None  # the optional diagnostic's log, relative to its report directory
     # The stage runs the go command (module downloads): with netrc = true the runner also sets GONOSUMDB.
     go_modules = False
 
@@ -234,6 +235,14 @@ class Adapter:
 
     def finalize_fragment(self, profile):
         """Shell lines of the `finalize` stage, run after the test stage; empty when the adapter has none."""
+        return []
+
+    def baseline_diagnostic_fragment(self, profile, selection, ctx):
+        """Shell lines after the test stage has recorded its exit, and after the comparison if requested.
+
+        Only a confirmed tool baseline failure may invoke `progon_baseline_diagnostic LOG STATUS CMD...`.
+        The runner bounds this command by the remaining run time and watches its log. Default: no diagnostic.
+        """
         return []
 
     def validate_options(self, options, fail):
