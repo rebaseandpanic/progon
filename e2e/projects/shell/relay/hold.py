@@ -1,6 +1,6 @@
-# relay/parallel.sh's client: opens COUNT connections to HOST:PORT and holds them all open, then sends a line on
-# each and reads each answer, all within one deadline. Prints how many connections were opened and how many were
-# answered, then the first errors.
+# relay/parallel.sh's client: starts COUNT connects to HOST:PORT in one burst and holds the sockets until it has
+# checked every answer. Reports TCP connect time separately from the outcomes of the echo requests.
+import asyncio
 import socket
 import sys
 import time
@@ -35,15 +35,32 @@ if not ready:
     print("# the relay never answered within %d s: %s" % (READY_SECONDS, last))
     sys.exit(0)
 
+
+async def connect_burst(deadline):
+    loop = asyncio.get_running_loop()
+
+    async def connect():
+        sock = socket.socket()
+        sock.setblocking(False)
+        started = time.monotonic()
+        try:
+            async with asyncio.timeout(remaining(deadline)):
+                await loop.sock_connect(sock, (host, port))
+        except OSError as error:
+            sock.close()
+            return None, None, "connect: %s" % error
+        return sock, time.monotonic() - started, None
+
+    return await asyncio.gather(*(connect() for _ in range(count)))
+
+
 deadline = time.monotonic() + LOAD_SECONDS
-socks, errors = [], []
+connections = asyncio.run(connect_burst(deadline))
+socks = [sock for sock, _, _ in connections if sock is not None]
+delays = sorted(delay for _, delay, _ in connections if delay is not None)
+errors = [error for _, _, error in connections if error is not None]
 answered = 0
 try:
-    for _ in range(count):
-        try:
-            socks.append(socket.create_connection((host, port), timeout=remaining(deadline)))
-        except OSError as error:
-            errors.append("connect: %s" % error)
     for index, sock in enumerate(socks):
         try:
             sock.settimeout(remaining(deadline))
@@ -65,5 +82,8 @@ finally:
     for sock in socks:
         sock.close()
 print("opened %d answered %d" % (len(socks), answered))
+if delays:
+    p95 = delays[(95 * len(delays) + 99) // 100 - 1]
+    print("# TCP connect ms: min=%.1f p95=%.1f max=%.1f" % (1000 * delays[0], 1000 * p95, 1000 * delays[-1]))
 for line in errors[:5]:
     print("# " + line)

@@ -1,11 +1,10 @@
 #!/bin/sh
-# The mapped-port relay under a parallel load: a container of the run publishes a port, and the runner holds 200
-# connections to `<gateway>:<mapped port>` open at once (the relay reset every one beyond 32 before), then each one
-# is answered. A relay refusal would stop the run: the kind has broker_refusal = "fail".
+# Send a burst larger than the relay's requested kernel backlog to one published port, then check every reply.
+# A relay refusal stops the run: the kind has broker_refusal = "fail".
 set -u
 here=$(dirname "$0")
-count=200
-name="2 - $count connections held open at once through the relay are all answered"
+count=320
+name="2 - a burst of $count connections to one mapped port is answered"
 log=$(mktemp)
 
 echo "1..2"
@@ -30,7 +29,8 @@ if [ -z "$failed" ]; then
     echo "ok 1 - the server's port is published and its gateway known"
     out=$(python3 "$here/hold.py" "$gateway" "$port" "$count" 2>&1)
     case "$out" in
-        "opened $count answered $count"*) echo "ok $name" ;;
+        "opened $count answered $count"*) echo "ok $name"
+            printf '%s\n' "$out" | sed -e '1s/^/# /' ;;
         *) echo "not ok $name"
             printf '%s\n' "$out" | sed 's/^/# /'
             docker logs --tail 20 relay-server 2>&1 | sed 's/^/# server: /' ;;

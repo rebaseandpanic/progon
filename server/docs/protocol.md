@@ -1740,6 +1740,11 @@ of the ports those connections asked for); refusals within 5 s of the last recor
 counts connections and the event counts bursts. A client counts it like any other refusal (`broker_refusal = "fail"`
 stops the run at the first one). Connections from other addresses are closed without an event.
 
+TCP connection establishment is handled by the host. A full kernel accept queue can delay establishment before
+the relay accepts a socket, and that delay does not emit `relay_busy`. Time the caller's TCP connect separately
+from its first application response. Connect success confirms the host handshake, while `relay_busy` diagnoses
+refusals after accept. Time to the first response can also include relay queueing and the destination's work.
+
 The `docker` shim sends `docker build` (and, without `buildkit`, `docker buildx build`) to the broker as a classic API
 build: with the run image's `python3` through the build transport, else through the real CLI with
 `DOCKER_BUILDKIT=0`. A build that names a label of the `progon.` namespace, in its query or written out in a `LABEL`
