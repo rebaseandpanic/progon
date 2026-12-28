@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import cli, model, retention, store
+from progon import cli, images, model, retention, store
 from progon.config import Config
 
 
@@ -84,13 +84,60 @@ class GroupCommandTest(unittest.TestCase):
         self.assertEqual([(t["part"], t["name"]) for t in json.loads(out)["tests"]], [(2, "run.sh")])
         code, out, err = self.run_cli("wait", group_id)
         self.assertEqual(code, 1, out + err)
+        for view in ("--survived", "--timeouts", "--errors", "--accepted"):
+            with self.subTest(view=view):
+                code, out, err = self.run_cli("show", group_id, view, "--json")
+                self.assertEqual(code, 64, out + err)
 
     def test_bad_part_leaves_no_runs(self):
-        with mock.patch("progon.orchestrate.start_background") as start:
-            code, out, err = self.run_cli("--group", "--part", "api", "unit", "--part", "main", "unknown")
-        self.assertEqual(code, 64, out + err)
-        self.assertFalse(self.config.groups_dir.exists())
-        start.assert_not_called()
+        invalid = [(), ("--part", "api"), ("--keep", "--part", "api", "unit"),
+                   ("--part", "api", "unit", "--background"),
+                   ("--quota-wait", "-1", "--part", "api", "unit", "--quota-wait", "0"),
+                   ("--part", "api", "unit", "--part", "main", "unknown")]
+        for args in invalid:
+            with self.subTest(args=args), mock.patch("progon.orchestrate.start_background") as start:
+                code, out, err = self.run_cli("--group", *args)
+                self.assertEqual(code, 64, out + err)
+                self.assertFalse(self.config.groups_dir.exists())
+                start.assert_not_called()
+
+    def test_an_escaped_part_marker_stays_in_the_adapters_selection(self):
+        (self.root / "profiles" / "search.toml").write_text(
+            'schema = 1\nroot = "../api"\n[defaults]\nadapter = "python"\nimage = "python:3.12"\n'
+            '[kind.unit.options]\nmode = "pytest"\n')
+        with mock.patch("progon.orchestrate.start_background", return_value=42):
+            code, out, err = self.run_cli("--group", "--background", "--part", "search", "unit",
+                                          "--", "-k", r"\--part", "--part", "main", "integration")
+        self.assertEqual(code, 0, out + err)
+        code, out, err = self.run_cli("status", "last", "--json")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual([(p["project"], p["selection"]) for p in json.loads(out)["parts"]],
+                         [("search", "-k --part"), ("main", "run.sh")])
+
+    def test_parts_with_different_project_images_ship_their_own_build_inputs(self):
+        profiles = self.root / "profiles"
+        subprocess.run(["git", "-C", str(profiles), "init", "-q"], check=True, capture_output=True)
+        for project in ("api", "service"):
+            folder = profiles / "images" / project
+            folder.mkdir(parents=True)
+            (folder / "Dockerfile").write_text('FROM python:3.12\nLABEL example.project="%s"\n' % project)
+            (profiles / (project + ".toml")).write_text(
+                'schema = 1\nroot = "../%s"\n[defaults]\nadapter = "shell"\n[kind.unit]\n'
+                'image_build = "%s"\n[kind.unit.selection]\ndefault = ["run.sh"]\n' % (project, project))
+        shipped = {}
+
+        def capture(config, run_dir):
+            plan = store.read_json(run_dir / "plan.json")
+            build = plan["images"]
+            folder, = build["folders"]
+            archive = images.archive_path(build["dir"], folder["tree"])
+            shipped[plan["project"]] = (folder["name"], archive.is_file())
+
+        with mock.patch("progon.orchestrate.start_background", side_effect=capture):
+            code, out, err = self.run_cli("--group", "--background", "--part", "api", "unit",
+                                          "--part", "service", "unit")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(shipped, {"api": ("api", True), "service": ("service", True)})
 
     def test_quota_failure_does_not_hide_the_other_parts(self):
         def finish(config, run_dir):
@@ -135,8 +182,11 @@ class GroupCommandTest(unittest.TestCase):
         status = json.loads(out)
         part, = status["parts"]
         self.assertEqual(part["exit"], 1)
+        self.assertEqual(status["label"], "NOT GREEN (nothing to mutate)")
         self.assertIn("nothing_to_mutate", part["report"]["meta"])
         self.assertEqual(retention.results_bytes(self.config, "mutation", "mutation"), (42, older.name))
+        code, out, err = self.run_cli("wait", part["run_id"])
+        self.assertEqual(code, 1, out + err)
         code, out, err = self.run_cli("show", part["run_id"])
         self.assertEqual(code, 0, err)
         self.assertIn("NOT GREEN (nothing to mutate)", out)
@@ -158,6 +208,19 @@ class GroupCommandTest(unittest.TestCase):
         code, out, err = self.run_cli("status", "last", "--json")
         self.assertEqual(code, 0, err)
         self.assertEqual([(p["project"], p["exit"]) for p in json.loads(out)["parts"]], [("api", 2), ("main", 0)])
+
+    def test_a_finished_part_without_a_report_does_not_block_wait(self):
+        def finish(config, run_dir):
+            store.update_state(run_dir, status="finished")
+
+        with mock.patch("progon.orchestrate.start_background", side_effect=finish), \
+                mock.patch("progon.cli.time.sleep", side_effect=AssertionError("waited for a finished part")):
+            code, out, err = self.run_cli("--group", "--part", "api", "unit")
+        self.assertEqual(code, 2, out + err)
+        code, out, err = self.run_cli("show", "last", "--failed", "--json")
+        self.assertEqual(code, 0, out + err)
+        failure, = json.loads(out)["stages"]
+        self.assertEqual((failure["part"], failure["name"], failure["status"]), (1, "collection", "fail"))
 
     def test_cache_keeps_a_group_that_holds_a_projects_latest_result(self):
         def finish_group(name, when, keys):

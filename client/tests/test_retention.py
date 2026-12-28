@@ -1429,6 +1429,17 @@ class RoomTest(RetentionCase):
         for part in ("needs 364 MiB", "30 MiB", "3 parts", "300 MiB", "50 MiB a part"):
             self.assertIn(part, caught.exception.reason)
 
+    def test_independent_parts_use_their_own_result_estimates(self):
+        self.recorded("last-unit", 1, 2 * MIB)
+        self.recorded("last-integration", 1, 5 * MIB, kind="integration")
+        keys = [("demo", "unit"), ("demo", "integration")]
+        retention.ensure_room(self.config, "group", "run", MIB, [].append, parts=2, part_keys=keys,
+                              free=lambda path: 78 * MIB)
+        with self.assertRaises(ProgonError) as caught:
+            retention.ensure_room(self.config, "group", "run", MIB, [].append, parts=2, part_keys=keys,
+                                  free=lambda path: 77 * MIB)
+        self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("snapshot", EXIT_INFRASTRUCTURE))
+
     def test_too_little_room_cleans_at_once_then_refuses(self):
         for n in range(6):
             self.cache.run("unit-%d" % n, 20 + n)
