@@ -2159,7 +2159,7 @@ class StateOnlyForBaselineTest(ModeCase):
                 for name in ("cosmic-ray-session.sqlite", "cosmic-ray-files.json"):
                     same = (sent / name).is_file() and (sent / name).read_bytes() == (seed / pair / name).read_bytes()
                     self.assertEqual(same, baseline, name)
-                self.assertEqual((src / ".progon-run" / "cosmic-ray-settings.json").is_file(), baseline)
+                self.assertTrue((src / ".progon-run" / "cosmic-ray-settings.json").is_file())
                 # The fragment as the runner runs it, with `cosmic-ray` stubbed at the process boundary.
                 work = self.root / ("work-" + "-".join(args))
                 for name in ("W", "P", "results/progon", "state"):
@@ -2288,9 +2288,6 @@ class StateOnlyForBaselineTest(ModeCase):
                     self.assertEqual(carried, [])  # another tree (stale) or no opt-in: nothing carried
                 self.assertIn(tuple(survived[:2]), waiting)  # the kept survivor is measured again ...
                 result_state = work / "results" / "progon" / "state"
-                if case == "none":
-                    self.assertFalse(result_state.exists())
-                    continue
                 self.assertTrue((result_state / pair / names[0]).is_file())
                 with sqlite3.connect(result_state / pair / names[0]) as connection:
                     measured = connection.execute(

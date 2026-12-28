@@ -511,10 +511,12 @@ class StrykerJsAdapter(MutationAdapter):
         if selection.get("split_sources_required"):
             lines.append("if [ -s %s ]; then printf '1\\n' > %s; exit 0; fi"
                          % (quote([ctx.report_dir + "/" + SOURCE_MISMATCH]), quote([ctx.exit_file])))
-        lines.append("progon_sjs_budget=")
+        dynamic_reporters = '"%s$progon_sjs_events"' % REPORTERS
         if plugins is not None:
             plugin = ctx.scratch_dir + "/" + BUDGET_PLUGIN
+            dynamic_reporters = '"%s$progon_sjs_events$progon_sjs_budget"' % REPORTERS
             lines += [
+                "progon_sjs_budget=",
                 "set --",
                 'if [ -n "$progon_sjs_events" ]; then',
                 "  cat > %s <<'PROGON_STRYKER_BUDGET_EOF'" % quote([plugin]),
@@ -530,7 +532,7 @@ class StrykerJsAdapter(MutationAdapter):
             lines.append("rm -f %s" % quote([isolated]))
         return "\n".join(lines + [
             tool_pipeline(argv, ctx, ctx.report_dir + "/" + STREAM).replace(
-                REPORTERS_MARK, '"%s$progon_sjs_events$progon_sjs_budget"' % REPORTERS, 1).replace(
+                REPORTERS_MARK, dynamic_reporters, 1).replace(
                     BUDGET_ARGS_MARK, '"$@"', 1),
             "if [ -f %s ]; then cp %s \"%s/%s\"; fi" % (quote([profile.options["report"]]),
                                                          quote([profile.options["report"]]), ctx.report_dir, REPORT),
