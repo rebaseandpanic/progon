@@ -865,6 +865,182 @@
       "run": "server-mutation-20261226-152420-2625-p4"
     },
     {
+      "date": "2026-12-28T19:51:09Z",
+      "digest": "sha256:0e0b7b04d219046ee066b67df523896f5798c6087cf5022fbd2b57cac3a781a2",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:09165f3d47ee8c0188835753a3ac3144d3c8df17f7bf138c775d469a705e494d",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"projects\": []})",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 54,
+            "whole_lines": true
+          },
+          "replacement": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"IMAGE_ID\": None, \"projects\": []})",
+          "scope": "progon_server.imagedisk.x_candidates",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r0e0b7b04d219046ee066b67df523896f5798c6087cf5022fbd2b57cac3a781a2",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 179,
+        "mutator": "mutmut",
+        "replacement": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"IMAGE_ID\": None, \"projects\": []})",
+        "source": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"projects\": []})"
+      },
+      "reason": "A context candidate is protected and removed by its tree name. Only image candidates use image_id, so either spelling of this unused context key has no effect on a snapshot, estimate, or removal.",
+      "run": "server-mutation-20261228-191553-18d6"
+    },
+    {
+      "date": "2026-12-28T19:51:10Z",
+      "digest": "sha256:21a95ed7975477350d7239106532b6058b517873426cb828a1623a3281f5e832",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:09165f3d47ee8c0188835753a3ac3144d3c8df17f7bf138c775d469a705e494d",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"projects\": []})",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 54,
+            "whole_lines": true
+          },
+          "replacement": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"XXprojectsXX\": []})",
+          "scope": "progon_server.imagedisk.x_candidates",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r21a95ed7975477350d7239106532b6058b517873426cb828a1623a3281f5e832",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 179,
+        "mutator": "mutmut",
+        "replacement": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"XXprojectsXX\": []})",
+        "source": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"projects\": []})"
+      },
+      "reason": "The eviction report reads projects only for key-image candidates. Changing the unused projects key of a context candidate does not affect that report or any estimate or removal.",
+      "run": "server-mutation-20261228-191553-18d6"
+    },
+    {
+      "date": "2026-12-28T19:51:09Z",
+      "digest": "sha256:9e7fe1e5cc082128a98938da866130b37394ebcd6a0e84020ba514438ae9f3b7",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:09165f3d47ee8c0188835753a3ac3144d3c8df17f7bf138c775d469a705e494d",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"projects\": []})",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 54,
+            "whole_lines": true
+          },
+          "replacement": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"XXimage_idXX\": None, \"projects\": []})",
+          "scope": "progon_server.imagedisk.x_candidates",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r9e7fe1e5cc082128a98938da866130b37394ebcd6a0e84020ba514438ae9f3b7",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 179,
+        "mutator": "mutmut",
+        "replacement": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"XXimage_idXX\": None, \"projects\": []})",
+        "source": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"projects\": []})"
+      },
+      "reason": "A context candidate is protected and removed by its tree name. Only image candidates use image_id, so either spelling of this unused context key has no effect on a snapshot, estimate, or removal.",
+      "run": "server-mutation-20261228-191553-18d6"
+    },
+    {
+      "date": "2026-12-28T19:51:10Z",
+      "digest": "sha256:f3696d70156695c078f24e76eb0f8c454ec4c48420d660bab9bf7f5f5e52003f",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:09165f3d47ee8c0188835753a3ac3144d3c8df17f7bf138c775d469a705e494d",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"projects\": []})",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 54,
+            "whole_lines": true
+          },
+          "replacement": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"PROJECTS\": []})",
+          "scope": "progon_server.imagedisk.x_candidates",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rf3696d70156695c078f24e76eb0f8c454ec4c48420d660bab9bf7f5f5e52003f",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 179,
+        "mutator": "mutmut",
+        "replacement": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"PROJECTS\": []})",
+        "source": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"projects\": []})"
+      },
+      "reason": "The eviction report reads projects only for key-image candidates. Changing the unused projects key of a context candidate does not affect that report or any estimate or removal.",
+      "run": "server-mutation-20261228-191553-18d6"
+    },
+    {
       "date": "2026-12-25T11:14:11Z",
       "digest": "sha256:68e2c1ef9708174f9a2c762990ba89c473ea492cec0a9d45cdd6bbb5c90965eb",
       "fingerprint": {

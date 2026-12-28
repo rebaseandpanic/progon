@@ -860,6 +860,8 @@ class StepsTest(DiskCase):
         from progon_server import tree
 
         self.context(1, 4000, 100)
+        # Ignore non-context entries both before and after the real context in scan order.
+        (self.bound.path / "contexts" / ".scratch").mkdir()
         (self.bound.path / "contexts" / "incoming").mkdir()
         peer = self.roots[1]
         gid = "b" * 32
