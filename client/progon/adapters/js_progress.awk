@@ -85,8 +85,7 @@ function record(s, mark, name) {
 		failures_dirty = 1
 	}
 	counts_dirty = 1
-	writecounts()
-	writefailures()
+	publish_progress()
 }
 
 function writefailures(    i, command) {
@@ -125,10 +124,22 @@ function outcome(s, id, name, kind,    k, was) {
 		}
 	}
 	counts_dirty = 1
-	writecounts()
 	if (kind == "fail" || was == "fail")
 		failures_dirty = 1
-	writefailures()
+	publish_progress()
+}
+
+# Make small runs visible immediately, then amortize each full snapshot across a
+# batch of outcomes. Retry on the next outcome if either publication failed.
+function publish_progress() {
+	events_seen++
+	pending_events++
+	if (events_seen <= 4 || pending_events >= 32 || publication_failed) {
+		writecounts()
+		writefailures()
+		pending_events = 0
+		publication_failed = counts_dirty || failures_dirty
+	}
 }
 
 BEGIN {
@@ -143,6 +154,7 @@ BEGIN {
 	runner = ENVIRON["PROGON_JS_RUNNER"]  # the runner whose lines are read; any, when unset
 	counts_dirty = 1
 	writecounts()
+	publication_failed = counts_dirty
 }
 
 {

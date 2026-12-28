@@ -14,6 +14,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: gomutants and Cosmic Ray retries can keep the partition of a group whose only checkpoints came from completed parts. Image build or Git history changes permit repartitioning. (progon-613)
 - Fixed: live JavaScript progress keeps streaming when publishing test counts fails and retries on a later test event or at the end of the run. (progon-614)
 - Fixed: live Vitest, Jest and Node test progress keeps streaming when saving the failure list fails and publishes missed failures when writing recovers. (progon-647)
+- Changed: live JavaScript progress batches snapshot writes during large runs and flushes the final counts and failures at the end of the stream. (progon-648)
 - Fixed: legacy gomutants baseline diagnostics stop remaining processes in their process group before another stage starts, including on BusyBox images. (progon-623)
 - Fixed: a legacy gomutants baseline failure stays FAILED when its diagnostic exhausts the time available for `--baseline-without`. (progon-622)
 - Added: gomutants cache recovery reports whether a refusal came from a missing or conflicting reuse count. (progon-621)

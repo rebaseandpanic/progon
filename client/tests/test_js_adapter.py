@@ -837,6 +837,28 @@ class JsProgressTest(unittest.TestCase):
         self.assertEqual((directory / "failures.tsv").read_text(), "test/a.test.js\tx\n")
         self.assertEqual((directory / "counts.tsv").read_text(), "test/a.test.js\t0\t1\t0\t-\n")
 
+    def test_a_burst_publishes_complete_live_snapshots_and_flushes_at_eof(self):
+        directory, feed, finish = self.live(test_runner="playwright")
+        counts = directory / "counts.tsv"
+        failures = directory / "failures.tsv"
+        feed("PROGON-PW fail\tflaky\ta.spec.js [c]\tflaky test")
+        for i in range(3):
+            feed(f"PROGON-PW pass\tearly-{i}\ta.spec.js [c]\tearly")
+        feed("output after the first results")
+        with counts.open() as first_snapshot, failures.open() as first_failures:
+            feed("PROGON-PW pass\tflaky\ta.spec.js [c]\tflaky test")
+            for i in range(31):
+                feed(f"PROGON-PW pass\tburst-{i}\tb.spec.js [c]\tburst")
+            for i in range(5):
+                feed(f"PROGON-PW skip\tlast-{i}\tb.spec.js [c]\tlast")
+            feed("output after the burst")
+            self.assertEqual(counts.read_text(), "a.spec.js [c]\t4\t0\t0\t-\nb.spec.js [c]\t31\t0\t0\t-\n")
+            self.assertEqual(failures.read_text(), "")
+            self.assertEqual(first_snapshot.read(), "a.spec.js [c]\t3\t1\t0\t-\n")
+            self.assertEqual(first_failures.read(), "a.spec.js [c]\tflaky test\n")
+        finish()
+        self.assertEqual(counts.read_text(), "a.spec.js [c]\t4\t0\t0\t-\nb.spec.js [c]\t31\t0\t5\t-\n")
+
     def test_javascript_failures_recover_after_a_failed_write(self):
         cases = (
             ("node", None, "PROGON-NODE fail test/a.test.js\tfirst", "PROGON-NODE fail test/a.test.js\tsecond",
