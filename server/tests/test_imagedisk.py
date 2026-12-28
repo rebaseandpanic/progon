@@ -907,6 +907,42 @@ class StepsTest(DiskCase):
         with mock.patch.object(self.docker, "image_disk_usage", side_effect=cancelled_usage):
             self.assertEqual(watch(), "cancelled")
 
+    def test_watch_preserves_cancellation_before_the_backing_inventory_starts(self):
+        self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        have = self.free(DOCKER_FS)()
+        room = self.room(have - 3999)
+        reason = None
+
+        def free_on_cancelled_step():
+            nonlocal reason
+            reason = "cancelled"
+            return have
+
+        self.frees[DOCKER_FS] = free_on_cancelled_step
+        watch = room.watch(lambda: reason, [("docker", self.docker.info["DockerRootDir"])])
+        self.assertEqual(watch(), "cancelled")
+
+    def test_watch_requires_the_full_reserve_after_a_terminal_inventory_failure(self):
+        key, image = self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        have = self.free(DOCKER_FS)()
+        room = self.room(have - 3999)
+        recovered = {imagestore.image_reference(key): (image, 3000)}
+
+        for error in (ProgonError("image_store_invalid", "bad inventory"), OSError("unreadable inventory")):
+            with self.subTest(error=type(error).__name__):
+                with mock.patch.object(self.docker, "image_disk_usage", side_effect=[error, recovered]):
+                    watch = room.watch(imagestore.never, [("docker", self.docker.info["DockerRootDir"])])
+                    self.assertEqual(watch(), imagedisk.DISK_FULL)
+                self.assertEqual(room.disk_full("app").details["required_bytes"], have + 1)
+
     def test_watch_counts_a_complete_docker_response_after_the_inventory_deadline(self):
         key, image = self.key(1, 3000, 100)
         peer = self.roots[1]
