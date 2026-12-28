@@ -685,6 +685,22 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         mutation = self.collect(entries, ["Cache: 1 mutant outcomes reused", *console], given=entries)
         self.assertEqual(mutation["mutants"], [])
 
+    def test_a_single_uncertain_preview_does_not_assign_a_reported_reuse_to_an_edit(self):
+        preview = gm_entry(5, 7, "select {\n  first()", "a")
+        other = gm_entry(6, 1, "<", "<=")
+        checkpointed = gm_entry(8, 1, ">", ">=")
+        given = [preview, other]
+        # Either the preview was retested and the other edit reused, or the preview was reused and a new
+        # edit sharing its first line was tested. Only the fresh checkpoint establishes an identity.
+        console = ["Discovering mutants... 3 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 2, "KILLED", "calc.go:5:7", "select {"),
+                   gm_line(2, 2, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">=")]
+
+        mutation = self.collect(given + [checkpointed], console, given=given)
+
+        self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]], [(">=", "Killed")])
+        self.assertEqual((mutation["reused"], mutation["unlisted"], mutation["ambiguous_console_results"]), (1, 2, 1))
+
     def test_a_complete_console_group_recovers_checkpointed_results(self):
         entries = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
                    gm_entry(5, 7, "select {\n  second()", "b", "TIMED OUT", "B")]
