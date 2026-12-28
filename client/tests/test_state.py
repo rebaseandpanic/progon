@@ -204,6 +204,20 @@ class PrepareTest(unittest.TestCase):
         self.assertEqual(resume.restore(run, plan, image, target, max_bytes=len(CACHE)), [filename])
         self.assertEqual((target / filename).read_bytes(), CACHE)
 
+        no_room = run / "no-room"
+        with self.assertRaises(state.TooLarge):
+            resume.restore(run, plan, image, no_room, max_bytes=len(CACHE) - 1)
+        self.assertFalse(no_room.exists())
+
+        credentials = self.directory / "credentials"
+        credentials.write_text("test data")
+        os.link(credentials, candidate("configured-secret", 4))
+        refused = run / "refused"
+        with self.assertRaises(ProgonError) as error:
+            resume.restore(run, plan, image, refused, secret=secret_of(credentials, "run.netrc_file"))
+        self.assertEqual(error.exception.stage, "config")
+        self.assertFalse(refused.exists())
+
     def test_completed_part_is_restored_only_if_its_group_was_interrupted(self):
         from progon.adapters.gomutants import read_cache
 
