@@ -206,7 +206,8 @@ Tests run on the test VMs through progon, never on this machine. Builds and lint
 - Long runs: `--background`, then `progon status <run>` / `progon wait <run>`. Do not poll logs.
 - Several runs: `progon --group --part <project> <kind> ... --part <project> <kind> ...`.
   For already started runs, `progon wait <run> <run>...` or `progon wait --all`.
-- Exit 0 green, 1 failed (`progon show <run> --failed`; `NOT GREEN (nothing to mutate)` has no run to show), 2 infrastructure (`progon show <run> --infra`).
+- Exit 0 green, 1 failed (`progon show <run> --failed`), 2 infrastructure (`progon show <run> --infra`).
+- `NOT GREEN (nothing to mutate)` has a run id when it is a `--group` part. See `progon show <part-run-id>`.
 - Tests may start containers (Testcontainers, compose) in kinds with `broker = true`.
 - Mutation: `progon <project> mutation` mutates the diff to the main branch; `--full` everything, targets exactly
   the targets; `NOT GREEN (nothing to mutate)` means the diff holds no code the tool mutates.

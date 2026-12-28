@@ -95,6 +95,7 @@ progon accept <run|group> --drop <handle|entry id>...
 Accept surviving mutants of a finished mutation run that no test can or should kill: each is written to the
 registry beside the run's profile (`accepted/<project>.json`). Commit the registry with the change.
   <run|group>      a finished run, a split run's group, or a part of one (its handles are the group's)
+                   for --group, use the part run id and its own handles and registry
   <handle>...      mutants of the run (`progon help setup`, "Accepting survivors"); each must be a Survived mutant
                    with a full fingerprint that no other mutant of the run shares
   --reason TEXT    why the mutant is equivalent or not worth a test, for whoever reads the registry
