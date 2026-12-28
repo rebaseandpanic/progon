@@ -134,18 +134,28 @@ class GroupCommandTest(unittest.TestCase):
         targets = ["sample.x_first__mutmut_*", "sample.x_second__mutmut_*"]
         launched = []
 
-        def capture(config, run_dir):
+        def finish(config, run_dir):
             launched.append(store.read_json(run_dir / "plan.json"))
+            report = model.new_report(dict(run_id=run_dir.name, project="mutation", kind="mutation"))
+            report["mutation"] = model.new_mutation("mutmut", [
+                model.new_mutant("first", "sample.py", "replace", "Killed", 2),
+                model.new_mutant("second", "sample.py", "replace", "Survived", 5),
+            ], model.COMPLETE, "final")
+            report["results"]["tests"].append(model.new_test("ran", model.PASSED, []))
+            model.write_report(run_dir / "report.json", report)
+            store.update_state(run_dir, status="finished")
 
-        with mock.patch("progon.orchestrate.start_background", side_effect=capture), \
+        with mock.patch("progon.orchestrate.start_background", side_effect=finish), \
                 mock.patch("progon.estimate.speed", return_value=(10000, 1)):
-            code, out, err = self.run_cli("--group", "--background", "--part", "mutation", "mutation", *targets)
+            code, out, err = self.run_cli("--group", "--part", "mutation", "mutation", *targets)
         self.assertEqual(code, 0, out + err)
         plan, = launched
         self.assertEqual(plan["selection"]["targets"], targets)
         self.assertTrue(plan["selection"]["budget_disabled"])
         self.assertIsNone(plan["context"]["group"])
         self.assertEqual(plan["work"]["weight"], 4)
+        for count in ("1 passed", "1 killed", "1 survived"):
+            self.assertIn(count, out)
 
     def test_parts_with_different_project_images_ship_their_own_build_inputs(self):
         profiles = self.root / "profiles"
