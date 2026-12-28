@@ -331,14 +331,15 @@ class PlanTest(unittest.TestCase):
             report["stages"].append(dict(model.new_stage("test", "fail"), cancelled=True))
         model.write_report(path / "report.json", report)
 
-    def stryker_plan(self, source, timeout, split="auto", **options):
+    def stryker_plan(self, source, timeout, split="auto", *, targets=None, **options):
         self.profile.timeout_seconds = timeout
         self.profile.options = {}
         self.profile.workdir = "."
         name = "large.ts"
+        targets = targets or [name]
         with mock.patch("progon.snapshot.snapshot_files", return_value={name: source}):
-            return cli._plan(self.config, self.profile, StrykerJsAdapter(), {"targets": [name]},
-                             dict(options, split=split), [name], None)
+            return cli._plan(self.config, self.profile, StrykerJsAdapter(), {"targets": targets},
+                             dict(options, split=split), targets, None)
 
     def test_sparse_stryker_sample_does_not_extrapolate_its_whole_elapsed_time_per_mutant(self):
         source = self.root / "large.ts"
@@ -412,15 +413,22 @@ class PlanTest(unittest.TestCase):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)
         self.stryker_history("budget-refusal", source, ["Pending"] * 10, 800, budget=(105, 1000))
+        targets = ["large.ts:1-5", "large.ts:6-10"]
+        snapshot = self.root / "snapshot"
+        snapshot.mkdir()
+        (snapshot / "large.ts").write_text("x--;\n" * 10)
+        adapter = StrykerJsAdapter()
 
         for timeout in (600, 800, 850):
             for split in (None, "auto"):
                 with self.subTest(timeout=timeout, split=split):
-                    plan = self.stryker_plan(source, timeout, split=split)
+                    plan = self.stryker_plan(source, timeout, split=split, targets=targets)
                     self.assertFalse(plan.grouped)
-                    self.assertEqual(plan.selections[0]["targets"], ["large.ts"])
-                    self.assertEqual(plan.works[0]["weight"], 10)
+                    self.assertEqual(plan.selections[0]["targets"], targets)
+                    self.assertEqual(plan.works[0], {"weight": 10, "basis": "mutants"})
                     self.assertTrue(any("setup" in line and "raise --timeout" in line for line in plan.lines))
+                    self.profile.options = adapter.validate_options({}, lambda key, message: self.fail(message))
+                    adapter.snapshot_extras(self.profile, plan.selections[0], snapshot)
 
         manual = self.stryker_plan(source, 600, split=2)
         self.assertEqual([work["weight"] for work in manual.works], [5, 5])
