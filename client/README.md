@@ -307,11 +307,11 @@ one score (the group's data is incomplete when a part's is: N and M are sums ove
 the parts that know them, unknown when a part has only a counter), one exit code (the worst part: infrastructure, then timeout, then not
 green). A part that fails is named with its part number and stage, and the group
 is not green. `progon check <project> <kind> --split N` shows the parts without
-contacting a VM. `--split auto` picks N: each part is aimed at 60% of `timeout_seconds`
-at the speed of the slowest of the last 5 finished runs of the same project, kind and basis
-of selection (diff, selected lines, named targets or default) that had no failed stage and measured at
-least one mutant; at most 4 parts and never more than the targets; without such a run at most 2 parts,
-and a run that qualifies for the history ([docs/profiles.md](docs/profiles.md): its weight comparable, its data complete, no stage failed) gives the next estimate its speed. A short run stays one plain run. Splitting only pays when the quota grants the N requests at the
+contacting a VM. `--split auto` uses comparable timing history, including usable progress from interrupted
+runs, and aims each part at 60% of the time available for mutations. Most selections use at most four parts.
+StrykerJS can divide a file by recorded mutant locations and account for setup time from an earlier budget
+refusal. Without a usable estimate, auto chooses at most two parts. A short run stays one plain run.
+Splitting only pays when the quota grants the N requests at the
 same time; when it does not, one run with more workers (`--cpu`,
 `--memory-mib`) is better. Which targets can be split is in
 [docs/profiles.md](docs/profiles.md#splitting-a-mutation-run) ("Splitting a mutation run").

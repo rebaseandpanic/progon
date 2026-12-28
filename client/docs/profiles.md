@@ -2075,8 +2075,9 @@ the remaining run time at the observed duration and concurrency, it stops before
 the projected time and number of parts, or asks for more time if a single mutant already exceeds the budget.
 The projection assumes the selected tests run for their full observed durations. For matching literal file
 and line selections, `--split auto` uses the saved mutant counts and the setup time observed at a budget refusal.
-When the planner has a more representative timing sample, a partial run's rate applies to the share it measured
-and the sample with the largest measured share estimates the rest.
+When the planner has a more representative timing sample, a partial run's rate applies to the share it measured.
+The most complete comparable sample estimates the rest. A budget projection counts as a timing estimate for
+its full plan.
 The early check applies to the command runner, runs without test bail, and plans with one test per mutant
 when no mutation checker can discard work. Use `--no-split` to run a selection as given with a warning
 from available history.
