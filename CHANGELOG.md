@@ -581,6 +581,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: history cleanup keeps a legacy grant when its unmarked base row may be in a missing retained month. (progon-580)
 - Fixed: the first wait for the disk ledger retains its budget after admission queues for the root's state lock. (progon-576)
 - Fixed: garbage collection retries failed grant image discovery and recovers abandoned classic builder label steps confirmed by retained grant history. (progon-596)
+- Fixed: image folder uploads reserve disk in windows shared across files, reducing Docker inventory calls on busy servers. (progon-590)
 
 ### 0.22.3 - 2026-12-26
 

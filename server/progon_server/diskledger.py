@@ -16,7 +16,7 @@ disk, shared through the image store, whose roots run as one uid (install.md).
                            by `acquire` under `ledger.lock`; smaller by what eviction for the grant freed (measured),
                            gone at zero; removed by its cleanup.
   source-writes/<r>-<gid>-<op>.json  {grant_id, fs, bytes, inodes, marker_path, pid, start_ticks}: a write into the
-                           source store about to be made for operation `<op>` of the grant, by the process `pid`
+                           source or image store about to be made for operation `<op>` of the grant, by the process `pid`
                            (started at `start_ticks`): written under `ledger.lock` once the write fits the line,
                            removed after it. One whose marker is gone or whose process no longer lives holds nothing.
 
@@ -335,7 +335,7 @@ def may_have_source_byte_claim(store_dir, root, gid, fs):
 
 
 def source_write_begin(store_dir, root, gid, op, fs, write_bytes, write_inodes, pid, start_ticks):
-    """Write the record of a write into the source store about to be made (under `ledger.lock`); returns its path, for
+    """Write the record of a pending store write (under `ledger.lock`); returns its path, for
     `source_write_end` once the write is made. A failed write raises."""
     path = source_write_path(store_dir, root, gid, op)
     store.write_json(path, {
@@ -357,7 +357,7 @@ def _writer_lives(document, lives):
 
 
 def source_writes(store_dir, lives=None):
-    """Every live write into the source store: its marker there and its process (`lives(pid, start_ticks)`) living."""
+    """Every live store write: its marker there and its process (`lives(pid, start_ticks)`) living."""
     return [document for document in _live(Path(store_dir) / SOURCE_WRITES) if _writer_lives(document, lives)]
 
 

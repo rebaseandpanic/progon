@@ -43,7 +43,7 @@ import time
 import zlib
 from pathlib import Path
 
-from . import dockerfile, imagestore, store
+from . import diskledger, dockerfile, imagestore, store
 from .errors import ProgonError
 from .imagestore import Stopped, never
 
@@ -54,6 +54,7 @@ LIMITS = (TRANSFER_LIMIT, UNPACKED_LIMIT, ENTRY_LIMIT)  # (sent, unpacked, entri
 DOCKERFILE_LIMIT = 1024 * 1024
 HEARTBEAT_SECONDS = 5  # the session's heartbeat while a folder streams: at most this apart (the protocol says 10)
 CHUNK = 64 * 1024
+WRITE_WINDOW = 4 * 1024 * 1024
 TREE_PREFIX = "sha256:"
 DOCKERFILE = "Dockerfile"
 DOCKERFILE_IGNORE = "Dockerfile.dockerignore"
@@ -155,7 +156,7 @@ def _metadata(image_store, tree):
 # ---- receiving ------------------------------------------------------------------------------------------------------
 
 def receive(image_store, stream, tree, *, floor_bytes, heartbeat, stop=never, clock=time.monotonic,
-            statvfs=os.statvfs, limits=None, counts=None, room=None):
+            statvfs=os.statvfs, limits=None, counts=None, room=None, root=None):
     """Receive one folder from `stream` (gzip tar) whose declared tree is `tree`: {tree, stored}, `stored` false when
     the folder was already there. `limits` (sent, unpacked, entries) are what this folder may take: a stage gives what
     its other folders left of the sum; by default the module's limits as they are at the call. `counts`, a dict, receives what the stream carried: {sent, unpacked, entries}.
@@ -165,12 +166,13 @@ def receive(image_store, stream, tree, *, floor_bytes, heartbeat, stop=never, cl
     contexts = Path(image_store.path) / "contexts"
     incoming = contexts / "incoming" / secrets.token_hex(8)
     pulse = _Pulse(heartbeat, stop, clock)
+    space = _FolderSpace(contexts, root, "image-" + incoming.name, room) if room is not None else None
     try:
         store.make_private_dirs(incoming, exist_ok=False)
         pulse.beat()
         limits = limits or _limits()
         reader = _Reader(stream, pulse, limits[0])
-        files, directories, unpacked = _unpack(reader, incoming, contexts, floor_bytes, statvfs, limits, room)
+        files, directories, unpacked = _unpack(reader, incoming, contexts, floor_bytes, statvfs, limits, space)
         received = tree_of(files, directories)
         if received != tree:
             raise ProgonError("image_build_invalid", "the folder's tree is not the one declared",
@@ -208,8 +210,12 @@ def receive(image_store, stream, tree, *, floor_bytes, heartbeat, stop=never, cl
                             % exc.strerror, details)
         raise (error if room is None else room.refusal(error)) from None
     finally:
-        if incoming.exists():
-            _remove(incoming)
+        try:
+            if incoming.exists():
+                _remove(incoming)
+        finally:
+            if space is not None and space.record is not None:
+                diskledger.source_write_end(space.record)
     pulse.beat()
     if room is not None:
         # The client is still waiting for the upload reply. A slow inventory scan must leave time for its next call.
@@ -255,7 +261,7 @@ class _Reader:
         return data
 
 
-def _unpack(reader, top, contexts, floor_bytes, statvfs, limits=None, room=None):
+def _unpack(reader, top, contexts, floor_bytes, statvfs, limits=None, space=None):
     """Write the members to `top` as they come: ({path: (mode, hex sha256)}, {directory path: mode}, bytes of the
     files)."""
     _, unpacked_limit, entry_limit = limits or _limits()
@@ -286,7 +292,10 @@ def _unpack(reader, top, contexts, floor_bytes, statvfs, limits=None, room=None)
                 unpacked += member.size
                 if unpacked > unpacked_limit:
                     raise invalid("unpacked_limit", path, "the folders are larger than %d bytes" % unpacked_limit)
-                _require_room(contexts, floor_bytes, member.size, statvfs, room)
+                if space is not None:
+                    space.cover(member.size)
+                else:
+                    _require_room(contexts, floor_bytes, member.size, statvfs)
                 digest = _write_file(top, path, member.mode & 0o777, archive.extractfile(member), reader.pulse)
                 files[path] = (member.mode & 0o777, digest)
             # Tar iteration consumes the first zero block. Read the second and the rest of the final record.
@@ -327,12 +336,26 @@ def _limits():
     return TRANSFER_LIMIT, UNPACKED_LIMIT, ENTRY_LIMIT
 
 
-def _require_room(contexts, floor_bytes, size, statvfs, room=None):
-    """Room for `size` more bytes above the floor; with a grant's `room` (imagedisk.Room), above its line, evicting
-    when short."""
-    if room is not None:
-        room.require("image_store", contexts, size, publish=False)  # the snapshot once, when the folder ends
-        return
+class _FolderSpace:
+    """A bounded reservation carried across members. Only refills check the ledger's Docker backing."""
+
+    def __init__(self, path, root, op, room):
+        self.path, self.root, self.op, self.room = path, root, op, room
+        self.record, self.remaining, self.line = None, 0, 0
+
+    def cover(self, size):
+        info = self.room.statvfs(self.path)
+        block = info.f_frsize
+        # Count allocations in filesystem blocks, including the entry even for an empty file.
+        size = ((size + block - 1) // block + 1) * block
+        if size > self.remaining or info.f_bavail * block < self.line + size:
+            self.record, self.remaining, self.line = self.room.reserve_folder(
+                self.root, self.op, self.path, size, max(size, WRITE_WINDOW))
+        self.remaining -= size
+
+
+def _require_room(contexts, floor_bytes, size, statvfs):
+    """Room for `size` more bytes above the floor when there is no grant ledger."""
     info = statvfs(contexts)
     available = info.f_bavail * info.f_frsize
     if available < floor_bytes + size:

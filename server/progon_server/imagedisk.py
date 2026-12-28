@@ -466,6 +466,28 @@ class Room:
             have = free()
             return have, self._required(fs, have, extra, self.stop)
 
+    def reserve_folder(self, root, op, path, minimum, preferred):
+        """Reserve a window on the image store's filesystem, using the existing ledger's write records."""
+        from .broker.context import process_start_ticks
+
+        fs = self.device(path)
+        for attempt in range(2):
+            with self.bound.ledger_lock(stop=self.stop, sleep=self.sleep):
+                have = available(self.statvfs, path)
+                line = self._required(fs, have, minimum, self.stop) - minimum
+                if have >= line + minimum:
+                    imagestore.check_stop(self.stop)
+                    size = min(preferred, have - line)
+                    pid = os.getpid()
+                    record = diskledger.source_write_begin(self.bound.path, root, self.gid, op, fs, size, 0,
+                                                           pid, process_start_ticks(pid))
+                    return record, size, line
+            if attempt == 0:
+                self.require("image_store", path, minimum, publish=False)
+        raise self.refusal(ProgonError("image_insufficient_disk", "the image store has no room for the folder",
+                                      {"fs": "image_store", "available_bytes": have,
+                                       "required_bytes": line + minimum, "evictable_bytes": 0}))
+
     def refusal(self, error):
         """`error` once `refused(code, details)` noted it, when given."""
         if self.refused is not None:

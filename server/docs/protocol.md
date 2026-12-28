@@ -1239,7 +1239,8 @@ measurement or a failed Docker inventory is retried once with a fresh deadline. 
 established, those bytes are required in free space. The line also includes every other grant's
 live claim on the source store there
 (`source-claims/`, its `bytes`) and every other grant's live write into it there (`source-writes/`, its `bytes`, its
-writer living: §4 "Source store room"); the grant's own records are not in it, and records of another filesystem
+writer living: §4 "Source store room"). Folder uploads use the same write records on the image store's filesystem.
+The grant's own records are not in the line, and records of another filesystem
 never are. The check before a step and the watch during it use that one line. The
 ordinary preparation steps (pull of a plain `image`, build, commit, load) keep their threshold, the preparation floor
 (5 GiB) plus the grant's own budget on the root's filesystem, whatever the other reserves.
@@ -1249,11 +1250,14 @@ source byte claim. The claim is published at admission and can only shrink. If n
 filesystem the step writes, this part of preflight needs no Docker binding lookup.
 
 Each image step checks the filesystem it writes before it writes: receiving a folder (the image store's, the line
-plus the file about to be written), materializing an external image (where the daemon keeps its images, §2 "Build cache", and the image
+plus a write window), materializing an external image (where the daemon keeps its images, §2 "Build cache", and the image
 store's, before the pull), exporting a neighbour (the image store's), copying an export into `oci/` (the image
 store's, again after the export), building a folder (the daemon's and the image store's, before the builder starts),
 importing the built image (the daemon's, before the load). The final preflight reads the line under
-`ledger.lock`. Each file in a received folder checks the current backing under that lock once if it fits.
+`ledger.lock`. A folder upload reserves a window under that lock and reuses it across files. The window is up to
+4 MiB when files fit inside it, or one larger file. Each file checks available blocks and spends part of the window.
+When the window runs out or free space falls below its line, the server checks the backing again and reserves a
+new window. The reservation counts for competing grants until the upload ends or its writer exits.
 When the free bytes cannot meet even the discounted line, source eviction may begin before taking the lock.
 The final check always follows source eviction. Short of the line, it evicts there
 (§4 "Eviction") up to the line and no further. Grant-driven image

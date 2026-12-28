@@ -213,7 +213,7 @@ def _receive_context(ctx, gid, tree, stdin, stop):
     result = imagecontext.receive(
         bound, stdin, tree, floor_bytes=_floor_bytes(ctx), heartbeat=lambda: heartbeat(ctx, gid),
         stop=stop, clock=ctx.monotonic, statvfs=ctx.statvfs, limits=limits,
-        counts=counts, room=room)
+        counts=counts, room=room, root=ctx.root)
     with grants.locked_grant(ctx, gid) as grant:
         if reason := stop():
             raise imagestore.Stopped(reason)
