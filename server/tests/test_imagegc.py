@@ -299,6 +299,36 @@ class ImageGCTest(unittest.TestCase):
         self.site.clock.advance(61)
         self.assertEqual(self.gc("--dry-run"), {"eligible": 1, "removed": 0})
 
+    def test_broker_cache_hits_and_failed_registry_checks_postpone_collection(self):
+        native = FakeNative()
+        native.images = self.docker.images
+        native.eviction_docker = self.docker
+        offer = self.site.grant()
+        grant_id = offer["grant_id"]
+        grant = store.read_grant(self.site.root, grant_id)
+        pinned = "example.test/pinned@sha256:" + "a" * 64
+        floating = "example.test/floating:old"
+        pinned_id, floating_id = self.put(pinned, "1"), self.put(floating, "2")
+        for ref in (pinned, floating):
+            self.docker.images[ref].update(Os="linux", Architecture="amd64")
+        self.site.clock.advance(55)
+
+        broker = preparation.pull(self.site.root, grant, pinned, native=native, now=self.site.clock)
+        self.assertEqual((broker["image_id"], broker["pulled"]), (pinned_id, False))
+        self.assertIn(pinned_id, preparation.grant_image_ids(self.site.root, grant_id))
+
+        native.pull_exit = 1
+        native.pull_stderr = b"dial tcp: i/o timeout"
+        fallback = preparation.pull(self.site.root, grant, floating, native=native, now=self.site.clock,
+                                    record_cache_hit=False, check_seconds=0)
+        self.assertEqual((fallback["image_id"], fallback["check_failed"]), (floating_id, "registry_unreachable"))
+
+        self.site.ok(self.site.call("release", *self.site.cred(offer)))
+        self.site.clock.advance(6)
+        self.assertEqual(self.gc("--dry-run")["eligible"], 0)
+        self.site.clock.advance(55)
+        self.assertEqual(self.gc("--dry-run")["eligible"], 2)
+
     def test_overlapping_pull_records_preserve_newer_use_and_proven_references(self):
         daemon = self.docker.info["ID"]
         now = self.site.clock.now
