@@ -350,7 +350,7 @@ A run that died among its mutants keeps what the tool wrote on the way. The muta
 | `source` | where the results came from: `final` (the tool's final report), `incremental` (a report the tool rewrote on the way), `per-mutant` (one record per mutant as it was measured), `counter` (progon's progress count, from `progon/mutants.tsv` or the last saved live read if collection failed and that file is missing or unreadable) |
 | `plan_size` | M, the size of the plan: the mutants the tool chose to test in this run (after `--since`, targets and the split's part), without `Ignored`; `null` when the tool had not written its plan. From a final report: its mutants without `Ignored` and those not selected; per mutant: the tool's plan (each adapter, `adapters.md`); from the counter: the total it recorded. Each part of a split has its own |
 | `done` | K of a counter (only with `counter`) |
-| `reused` | R, the mutants whose result was reused from the incremental state; `null` when the adapter cannot tell |
+| `reused` | R, the mutants whose result was reused from the incremental state; `null` when unknown or when a refused cache is replaced by the live counter |
 | `cache_reuse_error` | when gomutants refuses recovery because the reuse count cannot confirm the candidates: `count_missing` if the tool did not report a count, or `count_mismatch` if it reported a different count (including zero) |
 | `unlisted` | mutants of the plan whose identity is not known: each one is not measured |
 | `incomplete_reason` | one line on why the data is not complete |
