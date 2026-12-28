@@ -331,6 +331,15 @@ class EvictableAdmissionTest(unittest.TestCase):
         claim = json.loads(paths[0].read_text())
         self.assertEqual((claim["grant_id"], claim["bytes"]), (document["grant_id"], 1))
 
+    def test_acquire_with_enough_free_bytes_leaves_image_inventory_unmeasured(self):
+        self.a.spawned = []  # the detached GC pass may measure inventory later
+        image = self.key(1, 2048)
+        code, document = self.acquire(self.a, 1024)
+        self.assertEqual(code, 0, document)
+        self.assertIsNone(self.inventory())
+        self.assertIn(image, self.docker.images)
+        self.assertEqual(self.claims(), {})
+
     def test_acquire_excludes_a_foreign_store_and_leaves_its_ledger_untouched(self):
         self.key(1, 8192)
         self.step("0" * 32, 0)
@@ -922,13 +931,14 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         from progon_server import admission, diskledger
 
         cases = (
-            ("verified", ["cpu"], 5),
-            ("unreadable", ["cpu", "disk_mib", "inodes"], -1),
-            ("without a usable ledger", ["cpu", "disk_mib", "inodes"], 1),
-            ("separate source filesystem", ["cpu", "disk_mib", "inodes"], 1),
+            ("verified", 2, ["cpu"], 5),
+            ("verified, live write takes the remaining inodes", 4, ["cpu", "inodes"], 5),
+            ("unreadable", 2, ["cpu", "disk_mib", "inodes"], -1),
+            ("without a usable ledger", 2, ["cpu", "disk_mib", "inodes"], 1),
+            ("separate source filesystem", 2, ["cpu", "disk_mib", "inodes"], 1),
         )
         listdir = os.listdir
-        for label, resources, room in cases:
+        for label, write_inodes, resources, room in cases:
             with self.subTest(ledger=label):
                 site = self.make_site(5120 + 2)
                 self.make_store(site)
@@ -939,7 +949,7 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                 source_fs = fs + 1 if label == "separate source filesystem" else fs
                 site.use_devices({site.root: fs, site.source_store: source_fs})
                 diskledger.source_write_begin(site.image_store, site.root, writer["grant_id"], "live", source_fs,
-                                              2 * MIB, 2, self.LIVE_PID, self.LIVE_TICKS)
+                                              2 * MIB, write_inodes, self.LIVE_PID, self.LIVE_TICKS)
                 diskledger.source_write_begin(site.image_store, site.root, writer["grant_id"], "exited", source_fs,
                                               50 * MIB, 50, self.LIVE_PID, "1")
                 if label == "without a usable ledger":

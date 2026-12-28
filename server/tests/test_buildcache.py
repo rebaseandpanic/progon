@@ -776,15 +776,22 @@ class ReclaimBoundaryTest(unittest.TestCase):
         from progon_server import admission, diskledger
 
         mib = 1024 * 1024
+        budget_and_reserve = (5120 + 1 + 1024) * mib
         older, newer = image_id("6"), image_id("7")
         cases = (
-            # Block size, bytes relative to the request, inodes above the floor, changes after each removal.
-            ("fits", 1, 0, 10, [(0, 0), (0, 0)], [older, newer]),
-            ("one byte short", 1, -1, 10, [(1, -1), (0, 0)], [newer]),
-            ("one inode short", 1, 256, 0, [(-256, 1), (0, 0)], [newer]),
-            ("both short", 4096, -4096, 0, [(4096, 0), (0, 1)], []),
+            # Block size, bytes and inodes relative to the target, changes on each removal, survivors, shortfall.
+            ("fits", 1, 0, 10, [(0, 0), (0, 0)], [older, newer], []),
+            ("one byte short", 1, -1, 10, [(1, -1), (0, 0)], [newer], []),
+            ("one block short", 4096, -4096, 10, [(4096, 0), (0, 0)], [newer], []),
+            ("one inode short", 1, 256, 0, [(-256, 1), (0, 0)], [newer], []),
+            ("both short", 4096, -4096, 0, [(4096, 0), (0, 1)], [], []),
+            ("still one byte short after eviction", 1, -2, 10, [(1, 0), (0, 0)], [], ["disk_mib"]),
+            ("bytes exhausted during inode reclaim", 1, 256, 0,
+             [(-budget_and_reserve - 256, 1), (budget_and_reserve, 0)], [newer], ["disk_mib"]),
+            ("inodes exhausted during byte reclaim", 1, -1, 10,
+             [(1, -admission.MIN_FREE_INODES - 10), (0, admission.MIN_FREE_INODES + 1)], [newer], ["inodes"]),
         )
-        for label, block_size, bytes_delta, inodes_delta, changes, remaining in cases:
+        for label, block_size, bytes_delta, inodes_delta, changes, remaining, shortfall in cases:
             with self.subTest(shortfall=label):
                 site = Site(self)
                 site.spawned = []
@@ -798,7 +805,7 @@ class ReclaimBoundaryTest(unittest.TestCase):
                                              for age, ref in enumerate((older, newer))})
                 for ref in (older, newer):
                     site.docker.images[ref] = {"Id": ref, "Config": {}}
-                raw_bytes = (5120 + 1 + 1024) * mib + bytes_delta
+                raw_bytes = budget_and_reserve + bytes_delta
                 raw_inodes = admission.MIN_FREE_INODES + inodes_delta
                 site.sample = host_sample(disk_free_mib=raw_bytes / mib, inodes_free=raw_inodes)
 
@@ -822,7 +829,13 @@ class ReclaimBoundaryTest(unittest.TestCase):
                 site.sampled_statvfs = measure
                 site.docker.remove_image = reclaim
                 code, document = site.acquire(key="new", disk="1024")
-                self.assertEqual(code, 0, document)
+                if shortfall:
+                    error = document.get("error", {})
+                    self.assertEqual((code, error.get("code")), (10, "insufficient_capacity"), document)
+                    self.assertEqual(error["details"]["resources"], shortfall)
+                    self.assertEqual(store.list_grant_ids(site.root), [writer["grant_id"]])
+                else:
+                    self.assertEqual(code, 0, document)
                 self.assertEqual(sorted(buildcache.read(site.root)), remaining)
                 self.assertEqual(sorted(ref for ref in (older, newer) if ref in site.docker.images), remaining)
 
