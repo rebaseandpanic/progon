@@ -148,6 +148,14 @@ class ImageRemovalTest(unittest.TestCase):
                 Docker().image_disk_usage(stop=lambda: "inventory_timeout" if reading.is_set() else None)
         self.assertEqual(caught.exception.reason, "inventory_timeout")
 
+    def test_disk_usage_rejects_a_response_without_an_inventory_object(self):
+        for document in (None, "incomplete JSON"):
+            with self.subTest(document=document), mock.patch("progon_server.docker.DockerClient") as client:
+                client.return_value.json.return_value = document
+                with self.assertRaises(ProgonError) as caught:
+                    Docker().image_disk_usage()
+                self.assertEqual(caught.exception.code, "docker_error")
+
     def test_an_image_or_a_tag_is_removed_unforced_and_without_its_parents(self):
         # Forced, the daemon would take every reference of the image; without --no-prune also its untagged parents,
         # which may be another owner's.

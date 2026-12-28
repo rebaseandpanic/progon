@@ -606,7 +606,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Added: periodic age and disk-pressure eviction for Docker images the server can prove it owns, with an operator dry-run mode. (progon-22.5)
 - Fixed: image steps keep a completed backing measurement when its final operation finishes after the local inventory deadline. (progon-597)
 - Fixed: the mapped-port relay keeps opening other listeners when it cannot create or register one socket, and retries the failed listener on the next sync. (progon-619)
-- Fixed: image steps keep a complete Docker disk-usage response when it arrives at the backing inventory deadline. (progon-645)
+- Fixed: image steps keep a complete Docker disk-usage response at the backing inventory deadline when no folder scan remains. (progon-645)
 - Fixed: neighbour image exports without a key record are evicted before recorded exports, including when a record is dated at the Unix epoch. (progon-674)
 
 ### 0.23.0 - 2026-12-28
