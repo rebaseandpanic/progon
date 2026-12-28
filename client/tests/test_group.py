@@ -1,0 +1,137 @@
+"""Independent runs ordered by a single CLI invocation."""
+
+import contextlib
+import io
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from progon import cli, model, store
+from progon.config import Config
+
+
+class GroupCommandTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        profiles = root / "profiles"
+        profiles.mkdir()
+        self.root = root
+        for project, kind in (("api", "unit"), ("service", "unit"), ("main", "integration")):
+            source = root / project
+            source.mkdir()
+            subprocess.run(["git", "-C", str(source), "init", "-q"], check=True, capture_output=True)
+            for name in ("run.sh", "focused.sh"):
+                (source / name).write_text("exit 0\n")
+            (profiles / (project + ".toml")).write_text(
+                'schema = 1\nroot = "../%s"\n[defaults]\nadapter = "shell"\n'
+                'image = "python:3.12"\n[kind.%s.selection]\ndefault = ["run.sh"]\n' % (project, kind))
+        self.config = Config(["tester@vm"], "/srv/progon", None, "tester", root / "cache", [profiles], None,
+                             "environment")
+        for name, value in (("progon.cli.load_config", self.config), ("progon.server.local_transport", object()),
+                            ("progon.cli.auto_update", None), ("progon.cli._settle_debts", None)):
+            patch = mock.patch(name, return_value=value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def run_cli(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(list(args))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_group_keeps_filters_quota_and_results_separate(self):
+        started = {}
+
+        def finish(config, run_dir):
+            plan = store.read_json(run_dir / "plan.json")
+            spec = store.read_json(run_dir / "run.json")
+            project = plan["project"]
+            target, = plan["selection"]["targets"]
+            started[project] = (target, spec["quota_wait_seconds"], plan["keep"])
+            result = model.new_report(dict(run_id=run_dir.name, project=project, kind=plan["kind"]))
+            status = model.FAILED if project == "service" else model.PASSED
+            message = "service assertion failed" if status == model.FAILED else None
+            result["results"]["tests"].append(model.new_test(target, status, ["scripts"], message=message))
+            model.write_report(run_dir / "report.json", result)
+            store.update_state(run_dir, status="finished")
+
+        with mock.patch("progon.orchestrate.start_background", side_effect=finish):
+            code, out, err = self.run_cli("--group", "--quota-wait", "120", "--part", "api", "unit", "focused.sh",
+                                          "--part", "service", "unit", "run.sh", "--part", "main", "integration",
+                                          "--keep", "--quota-wait=0")
+        self.assertEqual(code, 1, out + err)
+        self.assertEqual(started, {"api": ("focused.sh", 120, False), "service": ("run.sh", 120, False),
+                                   "main": ("run.sh", 0, True)})
+        self.assertIn("1 passed, 0 failed", out)
+        self.assertIn("0 passed, 1 failed", out)
+        self.assertIn("service assertion failed", out)
+
+        code, out, err = self.run_cli("status", "last", "--json")
+        self.assertEqual(code, 0, err)
+        status = json.loads(out)
+        self.assertEqual(status["exit"], 1)
+        self.assertEqual([(p["project"], p["kind"], p["exit"]) for p in status["parts"]],
+                         [("api", "unit", 0), ("service", "unit", 1), ("main", "integration", 0)])
+        group_id = status["group_id"]
+        code, out, err = self.run_cli("show", group_id, "--failed", "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([(t["part"], t["name"]) for t in json.loads(out)["tests"]], [(2, "run.sh")])
+        code, out, err = self.run_cli("wait", group_id)
+        self.assertEqual(code, 1, out + err)
+
+    def test_bad_part_leaves_no_runs(self):
+        with mock.patch("progon.orchestrate.start_background") as start:
+            code, out, err = self.run_cli("--group", "--part", "api", "unit", "--part", "main", "unknown")
+        self.assertEqual(code, 64, out + err)
+        self.assertFalse(self.config.groups_dir.exists())
+        start.assert_not_called()
+
+    def test_quota_failure_does_not_hide_the_other_parts(self):
+        def finish(config, run_dir):
+            plan = store.read_json(run_dir / "plan.json")
+            project = plan["project"]
+            report = model.new_report(dict(run_id=run_dir.name, project=project, kind=plan["kind"]))
+            if project == "api":
+                report["stages"].append(model.new_stage("quota", "fail", "pool still busy"))
+            else:
+                report["results"]["tests"].append(model.new_test("ran", model.PASSED, []))
+            model.write_report(run_dir / "report.json", report)
+            store.update_state(run_dir, status="finished")
+
+        with mock.patch("progon.orchestrate.start_background", side_effect=finish):
+            code, out, err = self.run_cli("--group", "--background", "--part", "api", "unit",
+                                          "--part", "main", "integration")
+        self.assertEqual(code, 0, out + err)
+        code, out, err = self.run_cli("status", "last", "--json")
+        self.assertEqual(code, 0, err)
+        status = json.loads(out)
+        self.assertEqual([p["exit"] for p in status["parts"]], [2, 0])
+        code, out, err = self.run_cli("wait", status["group_id"])
+        self.assertEqual(code, 2, out + err)
+        self.assertIn("pool still busy", out)
+
+    def test_nothing_to_mutate_ends_with_a_report_and_no_grant(self):
+        source = self.root / "api"
+        for args in (["add", "."], ["-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                                    "commit", "-qm", "fixture"]):
+            subprocess.run(["git", "-C", str(source), *args], check=True, capture_output=True)
+        (self.root / "profiles" / "mutation.toml").write_text(
+            'schema = 1\nroot = "../api"\n[defaults]\nadapter = "mutmut"\nimage = "python:3.12"\n[kind.mutation]\n')
+        with mock.patch("progon.orchestrate.start_background") as start:
+            code, out, err = self.run_cli("--group", "--part", "mutation", "mutation", "--since", "HEAD")
+        self.assertEqual(code, 1, out + err)
+        start.assert_not_called()
+        code, out, err = self.run_cli("show", "last", "--json")
+        self.assertEqual(code, 0, err)
+        status = json.loads(out)
+        part, = status["parts"]
+        self.assertEqual(part["exit"], 1)
+        self.assertIn("nothing_to_mutate", part["report"]["meta"])
+        code, out, err = self.run_cli("show", part["run_id"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("NOT GREEN (nothing to mutate)", out)

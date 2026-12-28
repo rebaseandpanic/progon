@@ -243,6 +243,10 @@ where a directory could be or a directory it could not open, with a final `/`, a
 workdir or above it; a skipped file counts only for the patterns it matches, and a place counts also for a pattern that matches it itself (a link `logs` for `logs` and `logs/*.log`: one skip); a server before export `format` 2 names a directory it could not open without the final `/`, and such an `unreadable` entry counts as that place too), why the files did not all arrive whole (`null` when they did) and why they
 were not put in `results/<adapter>/files` (`null` when they were; with `dir` set they are in the other place).
 
+An explicit `--group` part whose mutation selection contains no changed code still has a report and a run id.
+Its `meta.nothing_to_mutate` gives the local reason, and the empty results carry an exit 1 verdict. It did not
+request a grant.
+
 ## Tests
 
 Test records follow [CTRF](https://ctrf.io) test objects. Every record has

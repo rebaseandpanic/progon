@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Added: `--group` runs independent profiles and kinds with per-part filters and quota waits, one compact summary and the worst exit code. (progon-93)
 - Added: repeat an interrupted mutation run to reuse verified outcomes for the same source, selection, command and runner image. (progon-283)
 - Fixed: `--split auto` estimates mutation speed from usable partial progress, including timed-out and cancelled runs. (progon-283)
 - Added: StrykerJS can divide a single file by the recorded mutant spans and reuse checkpointed outcomes when the parts change. (progon-283)

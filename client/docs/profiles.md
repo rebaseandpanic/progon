@@ -640,6 +640,37 @@ subtest stands for its test): failures without the patch that no test of the mai
 the baseline does not hold (`BASELINE NOT CONFIRMED`, exit 1, otherwise); unittest tests read from the text
 without the runner's records and named only by where their lines stand make it `CANNOT TELL`. Not with `--split`.
 
+### Running several profiles or kinds together
+
+```sh
+progon --group --quota-wait 120 \
+  --part api unit ./internal/search/ -run TestFind \
+  --part workers unit tests.test_jobs \
+  --part app integration --keep
+```
+
+Each `--part PROJECT KIND` names one run. Its options and narrowing use the same syntax as
+`progon PROJECT KIND`; use `--` within the part for test-tool options. `--part` starts a new
+part even after `--`. To pass a literal `--part` as a tool argument, write `'\--part'` after
+`--`; for a literal backslash before it, add an extra backslash.
+
+The parts enter the VM pool independently, each with its own grant and quota deadline. A
+part's `--quota-wait S` overrides the option before the first part. With neither, a positive
+`quota_wait_seconds` in that part's profile applies, with 900 seconds as the fallback. Pass
+`--quota-wait 0` to fail immediately when quota is unavailable. Each part is one run even if a
+mutation estimate would normally split it. Run `--split` as a separate command.
+
+Local validation and preparation finish before the group launches. A failing run or expired
+quota wait leaves the other parts going. By default the command waits for every part and prints
+the overall verdict and one line per part with its profile, kind, run id, counters and failure
+cause when available. The worst exit code wins in this order: configuration error,
+infrastructure failure, timeout, failed tests or other non-green result, green.
+
+Put `--background` before the first `--part` to return the group id after launch. Use
+`progon status <group>`, `progon wait <group>`, `progon show <group> --failed`, or
+`progon cancel <group>`. Each part's id works with `progon show <run>` for its full report and
+with the mutation views and `progon accept` for that run's own registry.
+
 ### Narrowing in prepare steps
 
 Every stage of the runner (`prepare` steps, the tests, the baseline of `--baseline-without`) has

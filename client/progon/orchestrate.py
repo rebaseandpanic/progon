@@ -86,6 +86,7 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
                                                    profile.kind)
     else:
         run_dir = store.create_run_dir(config.runs_dir, run_id)
+    split = group if group and not group.get("independent") else None
     try:
         src = run_dir / "src"
         snapshot_files = {} if adapter.kind == "mutation" else None
@@ -125,7 +126,7 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
             # the folders fixed when the profile was resolved, written once: a group's parts share the group's copy
             description = profile.image_description or images.describe(
                 profile.file, profile.image_build, profile.image_build_timeout_seconds, secret)
-            stored = images.write(description, Path(config.groups_dir) / group["id"] if group else run_dir)
+            stored = images.write(description, Path(config.groups_dir) / split["id"] if split else run_dir)
             image_folders = dict(description.document(), dir=str(stored))
         retry = None
         if retry_files:
@@ -138,7 +139,7 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
         state_files = state.files(adapter, profile, selection)
         state_dir = state.directory(config.home, profile.project, profile.kind)
         sources = [state_dir]
-        if group is not None:
+        if split is not None:
             # A part keeps its own state; its first run may start from the project's unsplit state.
             sources = [state.part_directory(state_dir, selection), state_dir]
             state_dir = sources[0]
@@ -226,7 +227,7 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
         if run_options.get("work"):
             plan["work"] = run_options["work"]  # the weight of the units: the next run's time estimate (progon.estimate)
         if snapshot_files is not None:
-            plan["context"] = run_context(profile, adapter, selection, group)
+            plan["context"] = run_context(profile, adapter, selection, split)
             store.write_json(run_dir / SNAPSHOT_FILES, snapshot_files)
         if room is not None:
             # the snapshot as sent: sources, history bundle, kept state, the runner script

@@ -192,13 +192,15 @@ def resolve(config, ref):
     if kind == "run":
         plan = store.read_json(directory / "plan.json")
         info = plan.get("group")
-        if not info:
+        if not info or info.get("independent"):
             return Decision("run", directory.name, directory, [(None, directory)], asked)
         directory = Path(config.groups_dir) / info["id"]
         if not (directory / group_module.GROUP_FILE).is_file():
             raise UsageError("the run %s is part %s of the group %s, which is no longer there"
                              % (asked.name, info.get("part"), info["id"]))
     group = group_module.load(directory)
+    if group.get("independent"):
+        raise UsageError("mutation decisions use a part run id (progon status %s lists the ids)" % group["group_id"])
     parts = [(info["part"], Path(config.runs_dir) / info["run_id"]) for info in group["parts"]]
     return Decision("group", group["group_id"], directory, parts, asked)
 
@@ -529,6 +531,8 @@ def _parts_of_groups(groups_dir):
     found = set()
     for directory in sorted(groups_dir.iterdir()) if groups_dir.is_dir() else ():
         info = _json_object(directory / group_module.GROUP_FILE)
+        if (info or {}).get("independent"):
+            continue
         parts = (info or {}).get("parts")
         if isinstance(parts, list):
             found.update(p["run_id"] for p in parts if isinstance(p, dict) and isinstance(p.get("run_id"), str))
@@ -545,7 +549,8 @@ def _run_evidence(run_dir, parts_of_groups, want=None, since=None, memo=None):
     (unknown without it) with its report's files only; one that never wrote a report measured nothing to read."""
     plan = _json_object(run_dir / "plan.json")
     if plan is not None:
-        if plan.get("group"):
+        membership = plan.get("group")
+        if membership and not (isinstance(membership, dict) and membership.get("independent")):
             return None
         project, kind = plan.get("project"), plan.get("kind")
     else:
@@ -574,7 +579,7 @@ def _group_evidence(directory, runs_dir, want=None, since=None, memo=None):
     if not (directory / group_module.GROUP_FILE).is_file():
         return None
     info = _json_object(directory / group_module.GROUP_FILE)
-    if info is None:
+    if info is None or info.get("independent"):
         return None
     project, kind = info.get("project"), info.get("kind")
     if not isinstance(project, str) or not isinstance(kind, str) or (want is not None and (project, kind) != want):
@@ -762,20 +767,27 @@ def keep_evidence(config, unit_kind, path, dry_run=False, groups=None):
     cannot be read (it is not written over, and the run or group is not removed whole). A report whose mutants are
     not of their form is an error of the read (ValueError), not a crash of the cleanup. `dry_run`: the same answer,
     nothing written. `groups`: a dict a pass keeps between calls, which then reads the groups' parts once."""
-    from .profile import NAME_RE  # not at the top: profile reaches the command line, which imports this module
     path = Path(path)
     try:
         if unit_kind == "group":
-            found = _group_evidence(path, Path(config.runs_dir))
+            info = _json_object(path / group_module.GROUP_FILE) or {}
+            if info.get("independent"):
+                found = [_run_evidence(Path(config.runs_dir) / part["run_id"], ()) for part in info["parts"]]
+            else:
+                found = [_group_evidence(path, Path(config.runs_dir))]
         else:
             groups = {} if groups is None else groups
             if "parts" not in groups:
                 groups["parts"] = _parts_of_groups(Path(config.groups_dir))
-            found = _run_evidence(path, groups["parts"])
+            found = [_run_evidence(path, groups["parts"])]
     except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError("%s: a report not of its form: %s" % (path, exc)) from exc
-    if found is None:
-        return True
+    return all(_keep_record(config, value, path, dry_run) for value in found if value is not None)
+
+
+def _keep_record(config, found, path, dry_run):
+    from .profile import NAME_RE  # profile reaches the command line, which imports this module
+
     project, kind, evidence = found
     if not NAME_RE.match(project) or not NAME_RE.match(kind):
         return True

@@ -123,6 +123,7 @@ per-grant Docker API proxy through which a run starts its own containers.
 
 ```
 progon <project> <kind> [narrowing...]    # e.g. progon api unit ./internal/search/
+progon --group --part api unit --part app integration
 progon status <run>    progon wait <run> <run>...    progon show <run> --failed
 ```
 

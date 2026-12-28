@@ -223,7 +223,9 @@ def units(config, out_of_time=_no_deadline, retiring=()):
         if own is not None and summary is not None:
             own = max(own, summary)
         ended = None if None in times or own is None else max(times + [own])
-        found.append(Unit("group", path, paths, ended, _key(infos[path.name])))
+        info = infos[path.name]
+        key = ("", "") if (info or {}).get("independent") else _key(info)
+        found.append(Unit("group", path, paths, ended, key))
     for path in runs:
         _checkpoint(out_of_time)
         if path.name not in claimed:
@@ -560,6 +562,8 @@ def _comparison_groups(config, found, whole, out_of_time):
         if unit.kind != "group" or unit.key is None or unit.ended is None:
             continue
         info = _json_object(unit.path / GROUP_FILE) or {}
+        if info.get("independent"):
+            continue
         created = info.get("created")
         if type(created) not in (int, float):
             continue
@@ -894,7 +898,7 @@ def _largest(config, own=()):
     return ["%s (%s)" % (name, size_text(size)) for size, name in sizes[:LARGEST_SHOWN] if size]
 
 
-def ensure_room(config, project, kind, send_bytes, emit, parts=1, free=None, own=()):
+def ensure_room(config, project, kind, send_bytes, emit, parts=1, free=None, own=(), part_keys=None):
     """Once a run's snapshot is made (`parts` > 1: every part of a split): the disk of the cache must have room for
     what the run writes from then on, estimated: the larger of `send_bytes` (the archive its snapshot is sent in,
     about the snapshot's size; a split's parts together) and twice its results (their archive, then unpacked; a
@@ -903,8 +907,11 @@ def ensure_room(config, project, kind, send_bytes, emit, parts=1, free=None, own
     still too little is a refusal that says the estimate, its parts and the largest runs of the cache."""
     free = _free_bytes if free is None else free
     where = config.runs_dir  # where the snapshots, the archives and the results are
-    recorded, last = results_bytes(config, project, kind)  # `own`: the run's or group's directories, not ranked
-    results = (RESULTS_DEFAULT_BYTES if recorded is None else int(recorded)) * parts
+    estimates = {}
+    keys = [(project, kind)] * parts if part_keys is None else part_keys
+    for key in dict.fromkeys(keys):
+        estimates[key] = results_bytes(config, *key)
+    results = sum(RESULTS_DEFAULT_BYTES if estimates[key][0] is None else int(estimates[key][0]) for key in keys)
     need = max(send_bytes, 2 * results) + ROOM_MARGIN_BYTES
     if free(where) >= need:
         return
@@ -917,15 +924,20 @@ def ensure_room(config, project, kind, send_bytes, emit, parts=1, free=None, own
     have = free(where)
     if have >= need:
         return
-    source = ("as the last run of %s %s recorded (%s)" % (project, kind, last) if recorded is not None
-              else "the last run of %s %s recorded none (%s)" % (project, kind, last) if last is not None
-              else "no finished run of %s %s" % (project, kind))
+    if part_keys is None:
+        recorded, last = estimates[project, kind]
+        source = ("as the last run of %s %s recorded (%s)" % (project, kind, last) if recorded is not None
+                  else "the last run of %s %s recorded none (%s)" % (project, kind, last) if last is not None
+                  else "no finished run of %s %s" % (project, kind))
+        estimate = "%s%s, %s" % (size_text(results // parts), " a part" if parts > 1 else "", source)
+    else:
+        estimate = "%s across %d part(s) that run" % (size_text(results), len(part_keys))
     largest = _largest(config, own)
     raise ProgonError("snapshot", "estimated: only %s free on the disk of %s; the run needs %s: the larger of %s for "
                                   "the archive%s and %s for its results twice (archive and unpacked; "
-                                  "%s%s, %s), and %s to spare%s; free space, or remove older runs with %s"
+                                  "%s), and %s to spare%s; free space, or remove older runs with %s"
                       % (size_text(have), where, size_text(need), size_text(send_bytes),
                          "s of its %d parts" % parts if parts > 1 else " of its snapshot", size_text(2 * results),
-                         size_text(results // parts), " a part" if parts > 1 else "", source,
+                         estimate,
                          size_text(ROOM_MARGIN_BYTES),
                          "; largest in the cache: " + ", ".join(largest) if largest else "", CLEAN_ADVICE))

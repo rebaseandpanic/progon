@@ -1,4 +1,4 @@
-"""Split mutation runs: one group of background runs, each its own grant.
+"""Groups of background runs, each its own grant.
 
 `progon <project> <kind> --split N` asks the adapter for the units of the
 selection (`split_units`), divides them into N parts (`partition`), prepares
@@ -8,10 +8,12 @@ one run per part and starts each in the background. The group lives in
 
 A group's result is the parts' results side by side: one exit code, the worst
 part by the verdict's precedence (infrastructure, then timeout, then not green),
-and the mutants of all parts together.
+and the mutants of all parts together for a split. An explicit `--group` instead
+names each independent run by its own profile and kind.
 """
 
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import diagnostics, model, store
@@ -24,6 +26,21 @@ GROUP_FILE = "group.json"
 SELECTION_TEXT_MAX = 80
 # The verdict's precedence: a failed stage first, then a timeout, then any other non-green result.
 RANK = {EXIT_GREEN: 0, EXIT_TESTS_FAILED: 1, EXIT_TIMEOUT: 2, EXIT_INFRASTRUCTURE: 3, EXIT_USAGE: 4}
+
+
+@dataclass
+class RunSpec:
+    profile: object
+    adapter: object
+    selection: dict
+    options: dict
+
+
+@dataclass
+class EmptyMutation:
+    project: str
+    kind: str
+    reason: str
 
 
 def partition(units, parts):
@@ -52,48 +69,97 @@ def worst(codes):
 
 
 def create(config, profile, adapter, selections, run_options, works=None, stopped=None, emit=None):
-    """Prepare one run per part selection, ask the room all of them need (retention.ensure_room: its refusal removes
-    them and the group), then start them all. Returns the group directory. `stopped`: true once a stop of the group
-    was asked for; a part not started by then ends cancelled here, without starting. `emit`: the cleanup's line."""
+    """Prepare and start the split selections as one group."""
+    specs = [RunSpec(profile, adapter, selection, dict(run_options, work=works[i] if works else None))
+             for i, selection in enumerate(selections)]
+    return _create(config, specs, {"project": profile.project, "kind": profile.kind, "adapter": adapter.name},
+                   stopped=stopped, emit=emit)
+
+
+def create_independent(config, specs, emit=None):
+    """Prepare and start independent runs as a group. A local no-work verdict is saved as a finished part."""
+    return _create(config, specs, {"project": "group", "kind": "run", "independent": True}, emit=emit)
+
+
+def _create(config, specs, group_info, stopped=None, emit=None):
+    """Prepare the whole group, reserve room for its results, then publish and launch it."""
     from . import orchestrate, retention
-    group_id, group_dir = store.create_new_dir(config.groups_dir, config.runs_dir, profile.project, profile.kind)
+    project, kind = group_info["project"], group_info["kind"]
+    independent = group_info.get("independent", False)
+    group_id, group_dir = store.create_new_dir(config.groups_dir, config.runs_dir, project, kind)
     prepared = []
+    launchable = []
+    result_keys = []
     sizes = []
 
     def room(size, run_dir):
         sizes.append(size)
     try:
         parts = []
-        for number, selection in enumerate(selections, 1):
+        for number, spec in enumerate(specs, 1):
             run_id = "%s-p%d" % (group_id, number)
-            info = {"id": group_id, "part": number, "parts": len(selections)}
-            prepared.append(orchestrate.prepare(config, profile, adapter, selection,
-                                                dict(run_options, background=True, work=works[number - 1] if works else None),
-                                                run_id=run_id, group=info, room=room))
-            parts.append({"part": number, "run_id": run_id, "selection_text": adapter.describe_selection(selection)})
-        retention.ensure_room(config, profile.project, profile.kind, sum(sizes), emit or (lambda line: None),
-                              parts=len(selections), own=[group_dir, *prepared])
+            info = {"id": group_id, "part": number, "parts": len(specs)}
+            if independent:
+                info["independent"] = True
+            part = {"part": number, "run_id": run_id}
+            if isinstance(spec, EmptyMutation):
+                run_dir = store.create_run_dir(config.runs_dir, run_id)
+                prepared.append(run_dir)
+                part.update(project=spec.project, kind=spec.kind, selection_text="")
+                _write_empty_mutation(run_dir, part, info, spec.reason)
+            else:
+                prepared.append(orchestrate.prepare(config, spec.profile, spec.adapter, spec.selection,
+                                                     dict(spec.options, background=True), run_id=run_id, group=info,
+                                                     room=room))
+                launchable.append(prepared[-1])
+                part["selection_text"] = spec.adapter.describe_selection(spec.selection)
+                if independent:
+                    part.update(project=spec.profile.project, kind=spec.profile.kind)
+                    result_keys.append((spec.profile.project, spec.profile.kind))
+            parts.append(part)
+        room_options = {"part_keys": result_keys} if independent else {}
+        retention.ensure_room(config, project, kind, sum(sizes), emit or (lambda line: None),
+                              parts=len(specs), own=[group_dir, *prepared], **room_options)
         store.write_json(group_dir / GROUP_FILE, {
-            "group_id": group_id, "project": profile.project, "kind": profile.kind, "adapter": adapter.name,
-            "parts": parts, "created": time.time(),
+            **group_info, "group_id": group_id, "parts": parts, "created": time.time(),
         })
     except BaseException:
         for run_dir in prepared:
             store.remove_tree(run_dir)
         store.remove_tree(group_dir)
         raise
-    pending = iter(prepared)
+    pending = iter(launchable)
+    check_notify = not launchable
     try:
         for run_dir in pending:
             if stopped is not None and stopped():
                 orchestrate.supervise(config, run_dir, lambda line, final=False: None, cancelled=True)
             else:
-                orchestrate.start_background(config, run_dir)
+                try:
+                    orchestrate.start_background(config, run_dir)
+                except OSError as exc:
+                    if not independent:
+                        raise
+                    store.fail_launch(run_dir, "cannot start the supervisor: %s" % " ".join(str(exc).split())[:300])
+                    check_notify = True
     except BaseException:
         for run_dir in pending:
             store.fail_launch(run_dir, "the group launch stopped before this part started")
         raise
+    if check_notify and config.notify_command:
+        orchestrate._notify_group(config, group_id)
     return group_dir
+
+
+def _write_empty_mutation(run_dir, part, info, reason):
+    from .summary import summary_lines
+    meta = {key: part[key] for key in ("run_id", "project", "kind")}
+    report = model.new_report(dict(meta, nothing_to_mutate=reason))
+    lines, code = summary_lines(report)
+    store.write_json(run_dir / "plan.json", dict(meta, group=info, selection_text="", created=time.time()))
+    model.write_report(run_dir / "report.json", report)
+    (run_dir / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    store.update_state(run_dir, status="finished", exit=code, finished=time.time())
 
 
 def load(group_dir):
@@ -107,6 +173,8 @@ class Part:
         self.number = info["part"]
         self.run_id = info["run_id"]
         self.selection_text = info["selection_text"]
+        self.project = info.get("project")
+        self.kind = info.get("kind")
         self.run_dir = run_dir
         self.state = store.settled_state(run_dir)
         status = self.state.get("status", "unknown")
@@ -128,6 +196,9 @@ class Part:
             if not isinstance(self.report.get("meta"), dict):
                 self.report["meta"] = {}  # display the available results without the damaged metadata
             self.code, self.label = verdict(self.report)
+        elif status == "finished":
+            self.start_failure = "the finished run has no readable report"
+            self.code, self.label = EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"
         elif status == "lost":
             self.code, self.label = EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"
         # `unknown` has no result yet and is not done: a supervisor may still run it (cli says so, never a verdict).
@@ -141,7 +212,7 @@ class Part:
     def failed_stages(self):
         if self.report is not None:
             return [s for s in self.report["stages"] if s["status"] == "fail"]
-        if self.status == "lost":
+        if self.status in ("finished", "lost"):
             return [model.new_stage("collection", "fail", self.start_failure or "the supervisor is gone without a result",
                                     self.run_dir / "progress.log")]
         if self.status == "unknown":
@@ -152,6 +223,10 @@ class Part:
 
     def live(self):
         return store.read_live(self.run_dir / "live-state.json")
+
+    def heading(self):
+        name = "%s %s " % (self.project, self.kind) if self.project is not None else ""
+        return "part %d %s%s" % (self.number, name, self.run_id)
 
     def snapshot(self):
         """The part's snapshot meta: its report's when that records a source state, else its plan's (both from when it
@@ -195,12 +270,16 @@ def summary_with_tail(config, group, parts):
     from the same `parts`: filtered only when every part is finished, else one line naming the part that is not."""
     from . import acceptance
     lines, code = summary_lines(group, parts)
+    if group.get("independent"):
+        return lines, code
     return lines + (acceptance.tail_or_warning(config, group["group_id"],
                                                observed=acceptance.observed_parts(parts)) or []), code
 
 
 def summary_lines(group, parts):
     """The combined summary of a finished group, and its exit code."""
+    if group.get("independent"):
+        return _independent_summary(group, parts)
     code, label = result(parts)
     lines = ["progon %s %s group %s: %s (%d parts)" % (group["project"], group["kind"], group["group_id"], label,
                                                       len(parts))]
@@ -304,6 +383,28 @@ def summary_lines(group, parts):
     return lines, code
 
 
+def _independent_summary(group, parts):
+    from .summary import part_counts, part_failure
+
+    code, label = result(parts)
+    lines = ["progon group %s: %s (%d parts)" % (group["group_id"], label, len(parts))]
+    for part in parts:
+        details = []
+        if part.report is not None:
+            details.extend(part_counts(part.report))
+        stages = part.failed_stages()
+        if stages:
+            details.append("stage %s: %s" % (stages[0]["name"], stages[0].get("reason", "unknown")))
+        elif part.report is not None and part.code != EXIT_GREEN:
+            reason = part_failure(part.report)
+            if reason:
+                details.append(reason)
+        lines.append("  %s: %s" % (part.heading(), " | ".join([part.label, *details])))
+    if code != EXIT_GREEN:
+        lines.append("details: progon show %s --failed or progon show <part-run-id>" % group["group_id"])
+    return lines, code
+
+
 def status_lines(group, parts):
     """One line for the group and one per part, for `progon status` while parts are going."""
     finished = sum(1 for p in parts if p.done)
@@ -328,7 +429,7 @@ def status_lines(group, parts):
         vm = model.vm_text(part.state.get("vm"), part.state.get("vm_host"))
         if vm:
             text += " on " + vm
-        lines.append("  part %d %s: %s" % (part.number, part.run_id, text))
+        lines.append("  %s: %s" % (part.heading(), text))
     return lines
 
 
@@ -393,7 +494,7 @@ def previous_group(config, group):
             continue  # a group.json that cannot be read is no candidate; the others keep their order
         if not isinstance(other, dict) or not isinstance(other.get("group_id"), str):
             continue
-        if (other.get("project"), other.get("kind")) != (group["project"], group["kind"]):
+        if other.get("independent") or (other.get("project"), other.get("kind")) != (group["project"], group["kind"]):
             continue
         created = other.get("created", 0)
         if isinstance(created, bool) or not isinstance(created, (int, float)) or created >= group.get("created", 0):
@@ -412,7 +513,8 @@ def previous_group(config, group):
 
 def part_rows(parts):
     return [{"part": p.number, "run_id": p.run_id, "selection": p.selection_text, "status": p.status,
-             "exit": p.code, **{key: p.state[key] for key in ("vm", "vm_host") if key in p.state}} for p in parts]
+             "exit": p.code, **({"project": p.project, "kind": p.kind} if p.project is not None else {}),
+             **{key: p.state[key] for key in ("vm", "vm_host") if key in p.state}} for p in parts]
 
 
 def survivors(parts):

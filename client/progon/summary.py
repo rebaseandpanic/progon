@@ -41,6 +41,8 @@ def verdict(report):
         return EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"
     tests = report["results"]["tests"]
     _, overall = model.totals(tests)
+    if report.get("meta", {}).get("nothing_to_mutate"):
+        return EXIT_TESTS_FAILED, "NOT GREEN (nothing to mutate)"
     if any(t.get("rawStatus") == "timeout" for t in tests):
         return EXIT_TIMEOUT, "TIMEOUT"
     mutation = report.get("mutation")
@@ -108,6 +110,28 @@ def _counts_text(counts):
     if counts["other"]:
         text += ", %d incomplete" % counts["other"]
     return text
+
+
+def part_counts(report):
+    """The counters of a part of an independent group, in compact form."""
+    if report["meta"].get("nothing_to_mutate"):
+        return ["0 mutants measured"]
+    _, tests = model.totals(report["results"]["tests"])
+    mutation = report.get("mutation")
+    if mutation is None:
+        return [_counts_text(tests)]
+    mutants = mutation["mutants"]
+    line = (partial_line(mutation, report["meta"]["run_id"]) if incomplete_mutants(mutation)
+            else mutation_line(mutants))
+    return ([_counts_text(tests)] if tests["tests"] else []) + [line]
+
+
+def part_failure(report):
+    """The first test failure's location and reason, or the cause of a local no-work verdict."""
+    for test in report["results"]["tests"]:
+        if model.is_counted(test) and (test["status"] == model.FAILED or test.get("rawStatus") == "timeout"):
+            return failure_text(test)
+    return report["meta"].get("nothing_to_mutate")
 
 
 def _first_line(text):
@@ -299,6 +323,9 @@ def summary_lines(report):
     if details:
         head += " (%s)" % ", ".join(details)
     lines.append(head)
+    if meta.get("nothing_to_mutate"):
+        lines += ["  " + meta["nothing_to_mutate"], "hint: --full mutates everything"]
+        return lines, code
     line = source_line(meta.get("snapshot"))
     if line:
         lines.append(line)

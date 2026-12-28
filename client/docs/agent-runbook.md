@@ -163,9 +163,14 @@ Fix the profile until the run is green or fails only on real tests, then commit
 Long runs: `progon <project> <kind> --background` returns a run id at once;
 `progon status <run>` prints its state, what it tests (`source:`) and its live progress, `progon wait <run>` the
 summary.
-Several runs at once: start each with `--background`, then wait for all of them
-with one command; it prints each summary as its run ends and exits with the worst
-code:
+Several independent runs at once use one command and return one summary:
+
+```sh
+progon --group --part api unit --part app integration
+```
+
+Use the [group options](profiles.md#running-several-profiles-or-kinds-together) for
+per-part filters, quota waits and background groups. To wait for already started runs:
 
 ```sh
 progon <project> unit --background          # started <run1> in the background
@@ -199,8 +204,8 @@ Tests run on the test VMs through progon, never on this machine. Builds and lint
 
 - Run: `progon <project> <kind> [tests]`; kinds are in `.progon/<project>.toml`. Narrow to what you changed.
 - Long runs: `--background`, then `progon status <run>` / `progon wait <run>`. Do not poll logs.
-- Several runs: each with `--background`, then one `progon wait <run> <run>...` (or `--all`), as one background
-  command; never a `pgrep`/`sleep` loop.
+- Several runs: `progon --group --part <project> <kind> ... --part <project> <kind> ...`.
+  For already started runs, `progon wait <run> <run>...` or `progon wait --all`.
 - Exit 0 green, 1 failed (`progon show <run> --failed`; `NOT GREEN (nothing to mutate)` has no run to show), 2 infrastructure (`progon show <run> --infra`).
 - Tests may start containers (Testcontainers, compose) in kinds with `broker = true`.
 - Mutation: `progon <project> mutation` mutates the diff to the main branch; `--full` everything, targets exactly

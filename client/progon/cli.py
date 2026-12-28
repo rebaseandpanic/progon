@@ -2,6 +2,7 @@
 
     progon <project> <kind> [options] [narrowing...]
     progon <project> <kind> --split N|auto [options] [targets...]   # mutation kinds: N runs, one group
+    progon --group [--background] [--quota-wait S] --part <project> <kind> [options] [narrowing...] --part ...
     progon show <run> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new] |
                       --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]
     progon show <group> [--failed | --survived [<file>] [--new] | --timeouts [<file>] | --errors [<file>] | --infra] [--json]
@@ -22,8 +23,8 @@
     progon <command> --help | -h, progon help <command>                 # one command's arguments
 
 <run> is a run id, a unique prefix of one, or `last` (a split run's group when the last run is one of its parts);
-<group> is the id of a split run, or a unique prefix.
-Several runs: start each with --background, then `progon wait <run> <run>...` once; no polling loops.
+<group> is the id of a split run or of a --group run, or a unique prefix.
+Several independent runs: `progon --group --help`.
 """
 
 import contextlib
@@ -139,6 +140,72 @@ def _parse_run_args(args):
             narrowing.append(token)
         index += 1
     return options, narrowing
+
+
+def _group_args(args):
+    segments = [[]]
+    for arg in args:
+        if arg == "--part":
+            segments.append([])
+        else:
+            segments[-1].append(arg[1:] if arg.startswith("\\") and arg.lstrip("\\") == "--part" else arg)
+    header, *parts = segments
+    common, extra = _parse_run_args(header)
+    if extra or set(common) - {"background", "quota_wait_seconds"}:
+        raise UsageError("before the first --part, --group takes only --background and --quota-wait S")
+    if not 0 <= common.get("quota_wait_seconds", 0) <= 86400:
+        raise UsageError("--quota-wait must be between 0 and 86400")
+    if not parts:
+        raise UsageError("--group needs at least one --part PROJECT KIND; see progon --group --help")
+    return common, parts
+
+
+def cmd_group(config, args):
+    from . import group
+    from .server import local_transport
+
+    common, segments = _group_args(args)
+    specs = []
+    notes = []
+    for number, segment in enumerate(segments, 1):
+        if len(segment) < 2 or any(word.startswith("-") for word in segment[:2]):
+            raise UsageError("--part %d needs PROJECT KIND" % number)
+        project, kind, *part_args = segment
+        try:
+            options, narrowing = _parse_run_args(part_args)
+            if "background" in options or "split" in options:
+                raise UsageError("use --background before the first --part; a --part is one run and cannot take --split")
+            if "quota_wait_seconds" in common:
+                options.setdefault("quota_wait_seconds", common["quota_wait_seconds"])
+            profile, adapter, selection, since = _resolve(config, project, kind, options, narrowing)
+            _parts_wait(profile, options)
+            if profile.netrc:
+                config.require_netrc()
+            # Each entry is one ordinary run. Keep the work estimate without auto-splitting the entry.
+            plan = _plan(config, profile, adapter, selection, dict(options, no_split=True), narrowing, since)
+            notes.extend((number, line) for line in [_mode_line(since), *plan.lines] if line)
+            if adapter.kind == "mutation":
+                options["resume_scope"] = dict(selection)
+            specs.append(group.RunSpec(profile, adapter, selection, dict(options, work=plan.works[0])))
+        except NothingToMutate as exc:
+            specs.append(group.EmptyMutation(project, kind, str(exc)))
+        except UsageError as exc:
+            raise UsageError("part %d (%s %s): %s" % (number, project, kind, exc)) from exc
+
+    if any(isinstance(spec, group.RunSpec) for spec in specs):
+        config.require_vm()
+        warned = _warn_owner(config)
+        transport = local_transport(config)
+        auto_update(config, ["--group", *args], transport=transport, warned=warned)
+    for number, line in notes:
+        _emit("part %d: %s" % (number, line))
+    _clean_cache(config)
+    directory = group.create_independent(config, specs, emit=_warn)
+    _emit("started group %s: %d parts" % (directory.name, len(specs)))
+    if common.get("background"):
+        _emit("progress: progon status %s; result: progon wait %s" % (directory.name, directory.name))
+        return 0
+    return _wait_group(config, directory)
 
 
 def _resolve(config, project, kind, options, narrowing):
@@ -1078,6 +1145,8 @@ def _show_group(config, group_dir, selector, as_json):
     from . import group
     from .summary import live_survivor_line, on_disk, survivor_line, test_detail_lines
     info, parts = _observed_group(config, group_dir)
+    if info.get("independent") and {"--survived", "--timeouts", "--errors"}.intersection(selector.views):
+        raise UsageError("show mutation results by part run id (progon status %s lists the ids)" % info["group_id"])
     running = [p for p in parts if not p.done]
     if "--survived" in selector.views:
         from .summary import (KNOWN, NEW, NOTHING_TO_COMPARE, compare_survivors, survivor_lines, survivors_of,
@@ -1314,7 +1383,8 @@ def _wait_group(config, group_dir, stop=None):
             for part in parts:
                 if part.done and part.number not in reported:
                     reported.add(part.number)
-                    _emit("part %d %s ended: %s" % (part.number, part.run_id, part.label))
+                    if not info.get("independent"):
+                        _emit("part %d %s ended: %s" % (part.number, part.run_id, part.label))
             if len(reported) == len(parts):
                 lines, code = group.summary_with_tail(config, info, parts)
                 for line in lines:
@@ -2354,6 +2424,9 @@ def _asks_help(argv):
     a run or `check` go to the test tool, so `--help` there is the tool's, and `-h` of a run is narrowing too."""
     from . import help as help_topics
     command, rest = argv[0], argv[1:]
+    if command == "--group":
+        head = rest[:rest.index("--part")] if "--part" in rest else rest
+        return help_topics.COMMAND_HELP["--group"] if head[:1] == ["-h"] or _run_asks_help(head) else None
     if command in help_topics.COMMAND_HELP:
         if command == "check":
             return help_topics.COMMAND_HELP[command] if rest[:1] == ["-h"] or _run_asks_help(rest) else None
@@ -2457,6 +2530,8 @@ def _main(argv):
             if len(rest) < 2:
                 raise UsageError("check needs <project> <kind>")
             return cmd_check(config, rest[0], rest[1], rest[2:])
+        if command == "--group":
+            return cmd_group(config, rest)
         if len(argv) < 2:
             raise UsageError("expected <project> <kind>; see progon --help")
         return cmd_run(config, argv[0], argv[1], argv[2:])

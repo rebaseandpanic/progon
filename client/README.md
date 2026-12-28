@@ -10,6 +10,7 @@ context on failures, not on raw logs.
 
 ```
 progon <project> <kind> [options] [narrowing...]   # e.g. progon api integ -run TestSearch ./internal/search/
+progon --group --part api unit --part app integration   # independent runs, one group id
 progon <project> <kind> --background               # return at once with a run id
 progon <project> <kind> --baseline-without fix.patch  # also run the selection with the patch reverted
 progon <project> mutation                          # a mutation kind: the diff to the main branch
@@ -314,6 +315,12 @@ and a run that qualifies for the history ([docs/profiles.md](docs/profiles.md): 
 same time; when it does not, one run with more workers (`--cpu`,
 `--memory-mib`) is better. Which targets can be split is in
 [docs/profiles.md](docs/profiles.md#splitting-a-mutation-run) ("Splitting a mutation run").
+
+**Independent runs.** `progon --group --part api unit --part app integration` accepts a profile, kind, run options
+and narrowing in each part. Each part uses an ordinary grant and waits for quota independently. One summary lists
+the profile, kind, id, verdict, counters and first failure of each part. The worst part sets the command's exit code.
+Use the group id for `status`, `wait`, `show --failed` or `cancel`, and a part's run id for individual details.
+See [group options](docs/profiles.md#running-several-profiles-or-kinds-together).
 
 **Accepted survivors.** `progon accept <run|group> <handle>... --reason TEXT` accepts survivors of a
 finished run (a group: every part `finished`; a part's id resolves handles in its group) into the registry beside
