@@ -1528,7 +1528,7 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
 
     def run_fragment(self, args=(), config=None, failed=True, version="gomutants v0.7.5",
                      tool_exit=1, timeout_seconds=60, watch=False, diagnostic_exit=None, deadline=False,
-                     compare_patch=False, go_script=None, missing_tool=None):
+                     compare_patch=False, go_script=None, missing_tool=None, runner=None):
         """Run the generated script over ./a and ./b/..., with stand-ins for gomutants and its diagnostic go test."""
         from progon import script
         from progon.adapters import gomutants
@@ -1591,6 +1591,8 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
         env = dict(os.environ, PATH=runner_path,
                    STUB_DIR=str(directory), STUB_WATCH="yes" if watch else "no",
                    STUB_DIAGNOSTIC_EXIT=str(diagnostic_exit), STUB_AT_DEADLINE="yes" if deadline else "no")
+        if runner is not None:
+            return runner(text, env, directory)
         result = subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=60)
         report = directory / "results" / "gomutants"
         ran = (directory / "go-args").is_file()
@@ -1774,6 +1776,51 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
         if self.diagnostic_child_lives(pid):
             with contextlib.suppress(ProcessLookupError):
                 os.kill(pid, signal.SIGKILL)
+
+    @unittest.skipUnless(Path("/proc/self/stat").is_file(), "requires Linux process state")
+    @needs_diagnostic_tools
+    def test_external_stop_ends_a_diagnostic_that_ignores_term(self):
+        go_script = f"#!{sys.executable}\n" + textwrap.dedent("""\
+            import os
+            import signal
+            from pathlib import Path
+
+            os.setpgrp()
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            directory = Path(os.environ["STUB_DIR"])
+            pid = directory / "child.pid"
+            pid.write_text(str(os.getpid()))
+            pid.rename(directory / "diagnostic-ready")
+            while True:
+                signal.pause()
+            """)
+
+        def stop_when_ready(text, env, directory):
+            marker = directory / "diagnostic-ready"
+            process = subprocess.Popen(["sh", "-c", text], env=env, start_new_session=True,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                deadline = time.monotonic() + 20
+                while not marker.is_file():
+                    self.assertIsNone(process.poll(), "runner ended before the diagnostic began")
+                    self.assertLess(time.monotonic(), deadline, "diagnostic did not begin")
+                    time.sleep(0.05)
+                child = int(marker.read_text())
+                self.assertTrue(self.diagnostic_child_lives(child))
+                process.terminate()
+                self.assertEqual(process.wait(timeout=20), 143)
+                rows = (directory / "results/progon/stages.tsv").read_text().splitlines()
+                self.assertIn(["baseline-diagnostic", "stopped", "143"], [r.split("\t")[:3] for r in rows])
+                self.assertFalse(self.diagnostic_child_lives(child))
+            finally:
+                if process.poll() is None:
+                    with contextlib.suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGKILL)
+                    process.wait(timeout=20)
+                if marker.is_file():
+                    self.kill_diagnostic_child(int(marker.read_text()))
+
+        self.run_fragment(go_script=go_script, runner=stop_when_ready)
 
     @needs_diagnostic_tools
     def test_a_config_file_without_those_keys_is_no_reason_to_skip(self):
