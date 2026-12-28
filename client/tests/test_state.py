@@ -168,30 +168,43 @@ class PrepareTest(unittest.TestCase):
                 self.assertEqual(same_scope, scope)
 
     def test_completed_part_is_restored_only_if_its_group_was_interrupted(self):
+        from progon.adapters.gomutants import read_cache
+
         complete, _ = self.prepare("mutation", baseline=False)
         next_run, _ = self.prepare("mutation", baseline=False)
         plan = store.read_json(next_run / "plan.json")
         filename = "gomutants-cache.json"
         image = "sha256:" + "a" * 64
-        checkpoint = complete / resume.COMPLETED_PART
-        checkpoint.mkdir()
-        (checkpoint / filename).write_bytes(CACHE)
+        completed_plan = store.read_json(complete / "plan.json")
+        completed_plan["group"] = {"id": "group", "part": 1, "parts": 2}
+        native = complete / "results" / state.RESULTS_DIR / filename
+        native.parent.mkdir(parents=True)
+        native.write_bytes(CACHE)
+        manifest = complete / "results" / state.MANIFEST_DIR / (filename + ".txt")
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text("file\n")
         report = model.new_report({})
-        report["meta"]["resume"] = {"key": [plan["resume"]["source"], image], "group": "group",
-                                    "complete": True, "measured": 1}
+        report["mutation"] = model.new_mutation("gomutants", read_cache(native, "")["mutants"],
+                                               model.COMPLETE, "per-mutant")
+        resume.keep(report, complete, completed_plan, GomutantsAdapter(),
+                    {"results_whole": True, "resume_image": image})
+        self.assertTrue(report["meta"]["resume"]["complete"])
+        self.assertEqual(report["meta"]["resume"]["parts"], 2)
         model.write_report(complete / "report.json", report)
-        target = next_run / "retry"
-        self.assertEqual(resume.restore(next_run, plan, image, target), [])
+        self.assertEqual(resume.restore(next_run, plan, image, next_run / "retry-finished"), [])
 
         interrupted = self.config.runs_dir / "group-p2"
         interrupted.mkdir()
-        timeout = model.new_stage("test", "fail", "timeout")
-        timeout["timeout"] = True
-        sibling = model.new_report({})
-        sibling["stages"].append(timeout)
-        model.write_report(interrupted / "report.json", sibling)
-        self.assertEqual(resume.restore(next_run, plan, image, target), [filename])
-        self.assertEqual((target / filename).read_bytes(), CACHE)
+        for field, value in (("timeout", True), ("cancelled", True), ("cause", "mutation_budget_exceeded")):
+            with self.subTest(field=field):
+                stage = model.new_stage("test", "fail", "interrupted")
+                stage[field] = value
+                sibling = model.new_report({})
+                sibling["stages"].append(stage)
+                model.write_report(interrupted / "report.json", sibling)
+                target = next_run / ("retry-" + field)
+                self.assertEqual(resume.restore(next_run, plan, image, target), [filename])
+                self.assertEqual((target / filename).read_bytes(), CACHE)
 
     def test_exact_gomutants_retry_preserves_its_checkpoint_before_implicit_splitting(self):
         project = self.directory / "repo"
