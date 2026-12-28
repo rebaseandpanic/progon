@@ -18,7 +18,7 @@ class BudgetReporter {
   onMutationTestingPlanReady({ mutantPlans }) {
     const pending = mutantPlans.filter(({ plan, runOptions }) =>
       plan === 'Run' && runOptions.testFilter?.length !== 0);
-    if (!pending.length || pending.some(({ netTime }) => !Number.isFinite(netTime) || netTime <= 0)) {
+    if (!pending.length || pending.some(({ netTime }) => !Number.isFinite(netTime) || netTime < 0)) {
       return;
     }
     // A configured checker can discard work. With bail enabled, a multi-test runner can

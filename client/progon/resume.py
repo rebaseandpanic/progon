@@ -1,5 +1,6 @@
 """Resume an interrupted mutation run from its verified, tool-native results."""
 
+import glob
 import hashlib
 import json
 import os
@@ -9,10 +10,11 @@ import tempfile
 from contextlib import closing
 from pathlib import Path
 
-from . import state, store
+from . import model, state, store
 from .adapters.base import STATE_OK
 
 DIRECTORY = "progon/resume"
+COMPLETED_PART = "mutation-resume"
 MEASURED = frozenset(("Killed", "Survived", "Timeout", "NoCoverage"))
 
 
@@ -55,24 +57,38 @@ def restore(run_dir, plan, image, target, secret=None, max_bytes=None, adapter=N
         return []
     key = [retry["source"], image]
     scope = [retry["scope"], image] if retry.get("scope") else None
-    candidates = []
+    candidates, interrupted_groups = [], set()
     for path in run_dir.parent.iterdir():
-        if path == run_dir or not (path / "results" / DIRECTORY).is_dir():
+        checkpoint = path / "results" / DIRECTORY
+        if not checkpoint.is_dir():
+            checkpoint = path / COMPLETED_PART
+        if path == run_dir or not checkpoint.is_dir():
             continue
         try:
             kept = store.read_json(path / "report.json")["meta"]["resume"]
+            group = kept.get("group")
+            if group is not None and not isinstance(group, str):
+                continue
+            if group and not kept.get("complete"):
+                interrupted_groups.add(group)
             exact = kept["key"] == key
             if type(kept["measured"]) is int and (exact or (scope is not None and kept.get("scope") == scope)):
-                candidates.append((exact, kept["measured"], path))
+                candidates.append((exact, kept["measured"], checkpoint, kept))
         except (OSError, ValueError, KeyError, TypeError):
             continue
-    candidates.sort(reverse=True)
+    closed_groups = {kept.get("group") for _, _, _, kept in candidates if kept.get("complete")}
+    interrupted_groups.update(group for group in closed_groups - interrupted_groups
+                              if isinstance(group, str) and Path(group).name == group
+                              and group_interrupted(run_dir.parent, group))
+    candidates = sorted((exact, measured, checkpoint) for exact, measured, checkpoint, kept in candidates
+                        if not kept.get("complete") or kept.get("group") in interrupted_groups)
+    candidates.reverse()
     if scope is not None and any(not exact for exact, _, _ in candidates):
         def copies():
             for _, _, path in candidates:
                 try:
                     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
-                        if state.restore(path / "results" / DIRECTORY, retry["files"], tmp, secret, max_bytes):
+                        if state.restore(path, retry["files"], tmp, secret, max_bytes):
                             yield Path(tmp)
                 except (FileNotFoundError, state.TooLarge):
                     continue
@@ -83,7 +99,7 @@ def restore(run_dir, plan, image, target, secret=None, max_bytes=None, adapter=N
         if not exact:
             continue
         try:
-            names = state.restore(path / "results" / DIRECTORY, retry["files"], target, secret, max_bytes)
+            names = state.restore(path, retry["files"], target, secret, max_bytes)
         except FileNotFoundError:
             continue
         if names:
@@ -91,16 +107,32 @@ def restore(run_dir, plan, image, target, secret=None, max_bytes=None, adapter=N
     return []
 
 
+def group_interrupted(runs, group):
+    """A sibling can time out before producing its own checkpoint."""
+    for path in runs.glob(glob.escape(group) + "-p*"):
+        try:
+            report = store.read_json(path / "report.json")
+            if any(stage.get("timeout") or stage.get("cancelled") for stage in report["stages"]):
+                return True
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return False
+
+
 def keep(report, run_dir, plan, adapter, outcome):
-    """Save only verified measured outcomes from a fetched, stopped test stage."""
+    """Save verified results from a stopped run or a completed part whose siblings may time out."""
     retry = plan.get("resume")
     image = outcome.get("resume_image")
     if not retry or not image or not outcome.get("results_whole"):
         return
-    if not any(stage["name"] == "test" and (stage.get("timeout") or stage.get("cancelled"))
-               for stage in report["stages"]):
-        return
     mutation = report.get("mutation") or {}
+    group = (plan.get("group") or {}).get("id")
+    stopped = any(stage["name"] == "test" and (stage.get("timeout") or stage.get("cancelled"))
+                  for stage in report["stages"])
+    complete_part = (group and model.completeness(mutation) == model.COMPLETE
+                     and not any(stage["status"] == "fail" for stage in report["stages"]))
+    if not stopped and not complete_part:
+        return
     if (report["meta"].get("unbound_oom") or mutation.get("unbound_oom") or mutation.get("unbound_signal")
             or mutation.get("unreadable")):
         return
@@ -121,7 +153,10 @@ def keep(report, run_dir, plan, adapter, outcome):
                 shutil.copyfile(entry, copy)
             if adapter.filter_resume(name, copy, mutants) == STATE_OK:
                 names.append(name)
-        if state.save(tmp, names, results / DIRECTORY):
+        destination = results / DIRECTORY if stopped else Path(run_dir) / COMPLETED_PART
+        if state.save(tmp, names, destination):
             report["meta"]["resume"] = {"key": [retry["source"], image], "measured": len(mutants)}
+            if group:
+                report["meta"]["resume"].update(group=group, complete=not stopped)
             if retry.get("scope"):
                 report["meta"]["resume"]["scope"] = [retry["scope"], image]

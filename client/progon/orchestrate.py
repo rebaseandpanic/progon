@@ -376,7 +376,7 @@ def supervise(config, run_dir, emit, transport=None, clock=time, cancelled=False
         recorded = {}
         if outcome and outcome.get("results_whole"):
             recorded["results_disk_bytes"] = retention.dir_bytes(run_dir / "results") + retention.dir_bytes(
-                run_dir / files.ASIDE)
+                run_dir / files.ASIDE) + retention.dir_bytes(run_dir / resume.COMPLETED_PART)
         # Collection and mutant fingerprinting are done. Free the snapshot before trying the final writes.
         try:
             store.remove_tree(run_dir / "src")

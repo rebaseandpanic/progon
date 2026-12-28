@@ -152,6 +152,32 @@ class PrepareTest(unittest.TestCase):
         changed, _ = self.prepare("mutation", baseline=False)
         self.assertEqual(resume.restore(changed, store.read_json(changed / "plan.json"), image, changed / "retry"), [])
 
+    def test_completed_part_is_restored_only_if_its_group_was_interrupted(self):
+        complete, _ = self.prepare("mutation", baseline=False)
+        next_run, _ = self.prepare("mutation", baseline=False)
+        plan = store.read_json(next_run / "plan.json")
+        filename = "gomutants-cache.json"
+        image = "sha256:" + "a" * 64
+        checkpoint = complete / resume.COMPLETED_PART
+        checkpoint.mkdir()
+        (checkpoint / filename).write_bytes(CACHE)
+        report = model.new_report({})
+        report["meta"]["resume"] = {"key": [plan["resume"]["source"], image], "group": "group",
+                                    "complete": True, "measured": 1}
+        model.write_report(complete / "report.json", report)
+        target = next_run / "retry"
+        self.assertEqual(resume.restore(next_run, plan, image, target), [])
+
+        interrupted = self.config.runs_dir / "group-p2"
+        interrupted.mkdir()
+        timeout = model.new_stage("test", "fail", "timeout")
+        timeout["timeout"] = True
+        sibling = model.new_report({})
+        sibling["stages"].append(timeout)
+        model.write_report(interrupted / "report.json", sibling)
+        self.assertEqual(resume.restore(next_run, plan, image, target), [filename])
+        self.assertEqual((target / filename).read_bytes(), CACHE)
+
     def runs(self):
         return set(self.config.runs_dir.iterdir()) if self.config.runs_dir.exists() else set()
 

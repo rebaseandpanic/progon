@@ -94,7 +94,7 @@ read (`unlisted`, `unreadable`): the next run starts from the state kept before,
 drop). A `Pending` mutant is never kept as measured: the adapter drops it from each entry before it is kept, and the
 next run tests it again.
 
-`meta.resume` is present when an interrupted mutation run saved a checkpoint. Its `key`
+`meta.resume` is present when an interrupted mutation run or a completed split part saved a checkpoint. Its `key`
 contains the source and selection fingerprint and the resolved image ID. `measured`
 counts the measured outcomes considered when constructing the checkpoint. `scope` identifies the original
 selection when StrykerJS can reuse the checkpoint across a change in partitioning.

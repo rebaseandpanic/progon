@@ -35,7 +35,7 @@ from .errors import ProgonError
 
 DAY = 86400
 KEEP_NEWEST = 5  # ended runs or groups of each project and kind kept whatever their age: estimate.HISTORY, show --new
-RAW = ("results", "server", "run.json", "src", images.STORE, "image")  # what the raw tier removes of a run
+RAW = ("results", "server", "run.json", "src", images.STORE, "image", "mutation-resume")
 COMPARISON_RAW = RAW + ("progress.log", "snapshot-files.json", "live-state.json", files.ASIDE)
 KEPT_ASIDE = "files.kept"  # where an earlier cleanup moved the project's files while it removed results/: put back
 TRASH = "trash"  # <home>/trash: a run or group is moved here whole, then deleted (_retire)

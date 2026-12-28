@@ -1887,6 +1887,7 @@ This works for gomutants' cache, StrykerJS's partial incremental report and Cosm
 snapshot, selection, test settings and resolved runner image must match. A StrykerJS group can reuse matching
 outcomes when the same selection is repartitioned. A surviving mutant from that snapshot
 can also be reused. A missing or unreadable checkpoint leaves the affected mutants to be measured again.
+If a group was interrupted, its completed parts can also supply checkpoints.
 `--fresh` ignores the checkpoint, and `incremental = false` disables the feature. Checkpoints follow the
 retention of raw run results. mutmut and Stryker.NET have no interrupted-run resume support in progon.
 
