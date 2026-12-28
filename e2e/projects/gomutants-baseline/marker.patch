@@ -1,0 +1,6 @@
+diff --git a/diagnostic-fixture/patch-marker b/diagnostic-fixture/patch-marker
+new file mode 100644
+--- /dev/null
++++ b/diagnostic-fixture/patch-marker
+@@ -0,0 +1 @@
++Patch applied.

@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import cli, model, retention, store
+from progon import cli, model, resume, retention, store
 from progon.config import Config, load_config
 from progon.errors import EXIT_INFRASTRUCTURE, ProgonError, UsageError
 
@@ -635,6 +635,20 @@ class TiersTest(RetentionCase):
         report["meta"]["files"] = {"total": 1, "dir": str(target)}
         model.write_report(run_dir / "report.json", report)
         return target
+
+    def test_completed_split_checkpoint_expires_with_raw_results(self):
+        for days_ago in (1, 3):
+            run = self.cache.run("split-%d-p1" % days_ago, days_ago, kind="mutation",
+                                 group="split-%d" % days_ago, raw=False)
+            checkpoint = run / resume.COMPLETED_PART
+            checkpoint.mkdir()
+            (checkpoint / "stryker-incremental.json").write_text("{}")
+
+        self.assertEqual(self.clean().raw, 1)
+        runs = self.config.runs_dir
+        self.assertTrue((runs / "split-1-p1" / resume.COMPLETED_PART).is_dir())
+        self.assertFalse((runs / "split-3-p1" / resume.COMPLETED_PART).exists())
+        self.assertTrue((runs / "split-3-p1" / "report.json").is_file())
 
     def test_a_run_whose_kept_files_are_all_that_is_left_is_counted_once(self):
         run_dir = self.cache.run("green", 3)
@@ -1428,6 +1442,17 @@ class RoomTest(RetentionCase):
                                   free=lambda path: 363 * MIB)
         for part in ("needs 364 MiB", "30 MiB", "3 parts", "300 MiB", "50 MiB a part"):
             self.assertIn(part, caught.exception.reason)
+
+    def test_independent_parts_use_their_own_result_estimates(self):
+        self.recorded("last-unit", 1, 2 * MIB)
+        self.recorded("last-integration", 1, 5 * MIB, kind="integration")
+        keys = [("demo", "unit"), ("demo", "integration")]
+        retention.ensure_room(self.config, "group", "run", MIB, [].append, parts=2, part_keys=keys,
+                              free=lambda path: 78 * MIB)
+        with self.assertRaises(ProgonError) as caught:
+            retention.ensure_room(self.config, "group", "run", MIB, [].append, parts=2, part_keys=keys,
+                                  free=lambda path: 77 * MIB)
+        self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("snapshot", EXIT_INFRASTRUCTURE))
 
     def test_too_little_room_cleans_at_once_then_refuses(self):
         for n in range(6):

@@ -10,11 +10,12 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from collections import Counter
 from pathlib import Path
 from unittest import mock
 
 from progon import reach, server, store
-from progon.errors import ProgonError
+from progon.errors import EXIT_INFRASTRUCTURE, ProgonError
 from progon.server import Refused, Server, WaitAnnouncer, acquire
 from tests.test_run_flow import BASE_SPEC, REPORT_FEATURES, FakeServer, OutcomeCase, fail, ok
 
@@ -751,9 +752,7 @@ class RunTest(OutcomeCase):
     def steady(self, events, run_dir):
         """What a run shows and logs, with no assumption on the order in which VMs polled at once answer: its lines
         but the excerpt of its calls log (`  | <time> vm1 status: ok`, a run of equal lines folded to `<line>  ×N`
-        and cut to a budget, so it depends on that order), and its whole calls log as each VM's own lines in order.
-        A pool of one VM, where the order is the run's, is compared with its excerpt
-        (test_a_refusal_on_one_vm_reads_and_lasts_as_without_the_announcement)."""
+        and cut to a budget, so it depends on that order), and its whole calls log as each VM's own lines in order."""
         by_vm = {}
         for line in (run_dir / CALLS_LOG).read_text().splitlines():
             label, _, text = line.partition(" ")[2].partition(" ")  # after the time: the VM's label, then the call
@@ -857,9 +856,8 @@ class RunTest(OutcomeCase):
 
     def test_a_refusal_on_one_vm_reads_and_lasts_as_without_the_announcement(self):
         # One VM, refused at the end of a 25 s wait: the summary quotes its calls log. With the announcement
-        # withdrawn, its withdrawal hung, or refused as invalid_arguments and asked again without it, the summary
-        # is the control's whole, excerpt and duration included: the withdrawal takes 7 s of the run's clock while
-        # the run waits for it, after the run has ended.
+        # withdrawn, hung, or refused as invalid_arguments, a run has the same verdict, reported duration and
+        # diagnostic calls as the control. The withdrawal takes 7 s of the clock after the run has ended.
         spec = dict(WAITING_SPEC, quota_wait_seconds=25)
         go = threading.Event()
         self.addCleanup(go.set)
@@ -884,12 +882,24 @@ class RunTest(OutcomeCase):
         def outcome(fake):
             code, events, run_dir, _ = self.run_case(None, spec=spec, fake=fake, hosts=("u@h1",))
             report = store.read_json(run_dir / "report.json")
-            return code, self.lines(events), report["meta"]["seconds"]
+            failures = [stage["name"] for stage in report["stages"] if stage["status"] == "fail"]
+            self.assertEqual(failures, ["quota"])
+            lines, calls = [], Counter()
+            for line in self.lines(events):
+                if EXCERPT_LINE.match(line):
+                    # Even one VM can log parallel status calls on either side of another call.
+                    # Compare the count for each diagnostic line regardless of how the excerpt groups it.
+                    message, folded, count = line.rpartition("  ×")
+                    calls[message if folded else line] += int(count) if folded else 1
+                else:
+                    lines.append(line)
+            return code, lines, calls, report["meta"]["seconds"]
         with mock.patch.object(server.WaitAnnouncer, "join", join), \
                 mock.patch.object(server, "WITHDRAW_SECONDS", 0.5):
             control = outcome(one_vm([busy(OLD)]))
-            self.assertTrue(any(line.startswith("  | <time> vm1 status: ok") for line in control[1]), control[1])
-            self.assertEqual(control[2], 25)  # the run lasted its wait
+            self.assertEqual(control[0], EXIT_INFRASTRUCTURE)
+            self.assertIn("  | <time> vm1 status: ok", control[2])
+            self.assertEqual(control[3], 25)  # the run lasted its wait
             cases = {"withdrawn": lambda: [busy()], "hung": lambda: [busy()],
                      "refused, asked again": lambda: [busy(), INVALID, busy()]}
             for name, statuses in cases.items():

@@ -165,18 +165,20 @@ class Relay:
             listener = self._listen(*key)
             if listener is not None:
                 self.listeners[key] = listener
-                self.selector.register(listener, selectors.EVENT_READ, ("listen", key))
 
     def _listen(self, address, port):
-        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener = None
         try:
+            listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             listener.bind((address, port))
             listener.listen(min(MAX_BACKLOG, self.connection_limit))
             listener.setblocking(False)
+            self.selector.register(listener, selectors.EVENT_READ, ("listen", (address, port)))
             return listener
         except OSError as error:
-            listener.close()
+            if listener is not None:
+                _close(listener)
             log.warning("relay listener unavailable address=%s port=%s errno=%s", address, port, error.errno)
             return None
 

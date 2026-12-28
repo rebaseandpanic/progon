@@ -875,6 +875,33 @@ class JsProgressTest(unittest.TestCase):
                     self.assertEqual(failures.read_text(), "")
                     self.assertEqual(previous.read(), failure)
 
+    def test_playwright_recovers_counts_after_an_io_failure_without_stopping_the_stream(self):
+        for at_eof in (False, True):
+            with self.subTest(at_eof=at_eof):
+                directory, feed, finish = self.live()
+                counts = directory / "counts.tsv"
+                failures = directory / "failures.tsv"
+                test = "id-1\ttests/a.spec.js [c]\tflaky"
+                feed("PROGON-PW fail\t" + test)
+                feed("counts and failures are now visible")
+                self.assertEqual(counts.read_text(), "tests/a.spec.js [c]\t0\t1\t0\t-\n")
+
+                counts.rename(directory / "saved-counts.tsv")
+                counts.mkdir()  # an attempt to write to the counts path as a file fails
+                feed("PROGON-PW pass\t" + test)
+                feed("output during the failure")
+                self.assertEqual(failures.read_text(), "")
+                counts.rmdir()
+
+                if at_eof:
+                    finish()
+                    expected = 1
+                else:
+                    feed("PROGON-PW pass\tid-2\ttests/a.spec.js [c]\tother")
+                    feed("output after recovery")
+                    expected = 2
+                self.assertEqual(counts.read_text(), f"tests/a.spec.js [c]\t{expected}\t0\t0\t-\n")
+
 
 if __name__ == "__main__":
     unittest.main()

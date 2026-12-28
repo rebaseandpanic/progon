@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import model, state, store
 from .adapters.base import STATE_OK
+from .errors import EXIT_INFRASTRUCTURE, EXIT_TIMEOUT, ProgonError
 
 DIRECTORY = "progon/resume"
 COMPLETED_PART = "mutation-resume"
@@ -44,14 +45,24 @@ def _entry(name, path):
     return _encoded([name, mode, content])
 
 
-def _planning_key(profile, selection, narrowing, records):
+def _planning_key(profile, selection, narrowing, records, image, history):
     digest = hashlib.sha256(_encoded([_settings(profile, narrowing), _selection(selection)]))
+    if image or profile.image_setup or history:
+        build = None if image is None else [image["final"], sorted((f["name"], f["tree"]) for f in image["folders"])]
+        digest.update(_encoded([build, profile.image_setup, history]))
     for path in sorted(records):
         digest.update(records[path])
     return digest.hexdigest()
 
 
-def source_keys(src, profile, selection, narrowing, scope):
+def _history_key(profile, bundle=None):
+    if not profile.git_history:
+        return None
+    from .snapshot import history_graph
+    return hashlib.sha256(history_graph(profile.sources[0]["repo"], bundle)).hexdigest()
+
+
+def source_keys(src, profile, selection, narrowing, scope, image=None):
     """Hash the snapshot being sent, including dirty files, modes and generated selection inputs."""
     digest = hashlib.sha256(_encoded([2, _settings(profile, narrowing)]))
     project_paths = {}
@@ -70,8 +81,17 @@ def source_keys(src, profile, selection, narrowing, scope):
         match.update(_encoded(_selection(chosen)))
         return match.hexdigest()
 
-    planning = _planning_key(profile, scope if scope is not None else selection, narrowing, project_paths)
+    from .snapshot import HISTORY_BUNDLE
+    history = _history_key(profile, src / ".progon-run" / HISTORY_BUNDLE)
+    planning = _planning_key(profile, scope if scope is not None else selection, narrowing, project_paths, image, history)
     return key(selection), key(scope) if scope is not None else None, planning
+
+
+def _checkpoint(path):
+    for candidate in (path / "results" / DIRECTORY, path / COMPLETED_PART):
+        if candidate.is_dir():
+            return candidate
+    return None
 
 
 def previous_partition(config, profile, selection, files, narrowing):
@@ -81,29 +101,38 @@ def previous_partition(config, profile, selection, files, narrowing):
     """
     from .snapshot import snapshot_links
     runs = Path(config.runs_dir)
-    partitions = {}
+    candidates = []
     if not runs.is_dir():
         return None
     for path in sorted(runs.iterdir(), reverse=True):
-        if not (path / "results" / DIRECTORY).is_dir():
+        if _checkpoint(path) is None:
             continue
         try:
             meta = store.read_json(path / "report.json")["meta"]
             if (meta["project"], meta["kind"]) == (profile.project, profile.kind):
                 kept = meta["resume"]
                 if isinstance(kept.get("planning"), str):
-                    partitions.setdefault(kept["planning"], kept.get("parts", 1))
+                    candidates.append(kept)
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
-    if not partitions:
+    if not candidates or (profile.image_build and profile.image_description is None):
         return None
     try:
         paths = {**files, **snapshot_links(profile.sources)}
         records = {name: _entry(name, Path(path)) for name, path in paths.items()}
-        parts = partitions.get(_planning_key(profile, selection, narrowing, records))
-        return parts if type(parts) is int and parts > 0 else None
-    except OSError:
+        image = profile.image_description.document() if profile.image_description is not None else None
+        key = _planning_key(profile, selection, narrowing, records, image, _history_key(profile))
+    except (OSError, ProgonError):
         return None  # a source changed during planning; normal snapshot validation still runs
+    for kept in candidates:
+        parts = kept.get("parts", 1)
+        if kept["planning"] != key or type(parts) is not int or parts <= 0:
+            continue
+        group = kept.get("group")
+        if not kept.get("complete") or (isinstance(group, str) and Path(group).name == group
+                                        and group_interrupted(runs, group)):
+            return parts
+    return None
 
 
 def restore(run_dir, plan, image, target, secret=None, max_bytes=None, adapter=None):
@@ -115,10 +144,8 @@ def restore(run_dir, plan, image, target, secret=None, max_bytes=None, adapter=N
     scope = [retry["scope"], image] if retry.get("scope") else None
     candidates, interrupted_groups = [], set()
     for path in run_dir.parent.iterdir():
-        checkpoint = path / "results" / DIRECTORY
-        if not checkpoint.is_dir():
-            checkpoint = path / COMPLETED_PART
-        if path == run_dir or not checkpoint.is_dir():
+        checkpoint = _checkpoint(path)
+        if path == run_dir or checkpoint is None:
             continue
         try:
             kept = store.read_json(path / "report.json")["meta"]["resume"]
@@ -164,12 +191,12 @@ def restore(run_dir, plan, image, target, secret=None, max_bytes=None, adapter=N
 
 
 def group_interrupted(runs, group):
-    """A sibling can time out before producing its own checkpoint."""
+    """A sibling can stop or fail before producing its own checkpoint."""
+    from .summary import verdict
     for path in runs.glob(glob.escape(group) + "-p*"):
         try:
-            report = store.read_json(path / "report.json")
-            if any(stage.get("timeout") or stage.get("cancelled") or stage.get("cause") == "mutation_budget_exceeded"
-                   for stage in report["stages"]):
+            report = model.read_report(path / "report.json")
+            if verdict(report)[0] in (EXIT_INFRASTRUCTURE, EXIT_TIMEOUT):
                 return True
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
@@ -183,7 +210,8 @@ def keep(report, run_dir, plan, adapter, outcome):
     if not retry or not image or not outcome.get("results_whole"):
         return
     mutation = report.get("mutation") or {}
-    group = (plan.get("group") or {}).get("id")
+    group_info = plan.get("group") or {}
+    group = None if group_info.get("independent") else group_info.get("id")
     stopped = any(stage["name"] == "test" and (stage.get("timeout") or stage.get("cancelled"))
                   for stage in report["stages"])
     complete_part = (group and model.completeness(mutation) == model.COMPLETE

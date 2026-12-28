@@ -2,6 +2,7 @@
 
     progon <project> <kind> [options] [narrowing...]
     progon <project> <kind> --split N|auto [options] [targets...]   # mutation kinds: N runs, one group
+    progon --group [--background] [--quota-wait S] --part <project> <kind> [options] [narrowing...] --part ...
     progon show <run> [<test> | --failed | --infra | --skipped [<suite>] | --survived [<file>] [--new] |
                       --timeouts [<file>] | --errors [<file>]] [--json] [-- <value>]
     progon show <group> [--failed | --survived [<file>] [--new] | --timeouts [<file>] | --errors [<file>] | --infra] [--json]
@@ -22,8 +23,8 @@
     progon <command> --help | -h, progon help <command>                 # one command's arguments
 
 <run> is a run id, a unique prefix of one, or `last` (a split run's group when the last run is one of its parts);
-<group> is the id of a split run, or a unique prefix.
-Several runs: start each with --background, then `progon wait <run> <run>...` once; no polling loops.
+<group> is the id of a split run or of a --group run, or a unique prefix.
+Several independent runs: `progon --group --help`.
 """
 
 import contextlib
@@ -81,7 +82,7 @@ Run options (before the narrowing arguments; `--` ends options):
   --test-timeout S         per-test-binary timeout in seconds, within [limits]
   --profile FILE           use this profile file instead of searching for <project>.toml
   --quota-wait S           wait up to S seconds for VM capacity instead of failing at once (0..86400);
-                           the parts of --split wait %(split_quota_wait)d s unless this or the profile sets a wait
+                           parts of --split and --group wait %(split_quota_wait)d s unless this or the profile sets a wait
   --since REF              mutation runs: the lines changed since the fork point of REF (without targets, --since
                            and --full a mutation run is the diff to the main branch: options.since, origin/HEAD,
                            main or master)
@@ -139,6 +140,77 @@ def _parse_run_args(args):
             narrowing.append(token)
         index += 1
     return options, narrowing
+
+
+def _group_args(args):
+    segments = [[]]
+    for arg in args:
+        if arg == "--part":
+            segments.append([])
+        else:
+            segments[-1].append(arg[1:] if arg.startswith("\\") and arg.lstrip("\\") == "--part" else arg)
+    header, *parts = segments
+    common, extra = _parse_run_args(header)
+    if extra or set(common) - {"background", "quota_wait_seconds"}:
+        raise UsageError("before the first --part, --group takes only --background and --quota-wait S")
+    if not 0 <= common.get("quota_wait_seconds", 0) <= 86400:
+        raise UsageError("--quota-wait must be between 0 and 86400")
+    if not parts:
+        raise UsageError("--group needs at least one --part PROJECT KIND (see progon --group --help)")
+    return common, parts
+
+
+def cmd_group(config, args):
+    from . import group
+    from .server import local_transport
+
+    common, segments = _group_args(args)
+    specs = []
+    notes = []
+    for number, segment in enumerate(segments, 1):
+        if len(segment) < 2 or any(word.startswith("-") for word in segment[:2]):
+            raise UsageError("--part %d needs PROJECT KIND" % number)
+        project, kind, *part_args = segment
+        try:
+            options, narrowing = _parse_run_args(part_args)
+            if "background" in options or "split" in options:
+                raise UsageError("use --background before the first --part. A --part is one run and cannot take --split")
+            if "quota_wait_seconds" in common:
+                options.setdefault("quota_wait_seconds", common["quota_wait_seconds"])
+            profile, adapter, selection, since = _resolve(config, project, kind, options, narrowing)
+            _parts_wait(profile, options)
+            if profile.netrc:
+                config.require_netrc()
+            # Each entry is one ordinary run. Keep the work estimate without auto-splitting the entry.
+            if adapter.kind == "mutation":
+                options["no_split"] = True
+            plan = _plan(config, profile, adapter, selection, options, narrowing, since)
+            notes.extend((number, line) for line in [_mode_line(since), *plan.lines] if line)
+            if adapter.kind == "mutation":
+                options["resume_scope"] = dict(selection)
+            specs.append(group.RunSpec(profile, adapter, selection, dict(options, work=plan.works[0])))
+        except NothingToMutate as exc:
+            specs.append(group.EmptyMutation(project, kind, str(exc)))
+        except UsageError as exc:
+            raise UsageError("part %d (%s %s): %s" % (number, project, kind, exc)) from exc
+        except ProgonError as exc:
+            raise ProgonError(exc.stage, "part %d (%s %s): %s" % (number, project, kind, exc.reason),
+                              exit_code=exc.exit_code, log=exc.log) from exc
+
+    if any(isinstance(spec, group.RunSpec) for spec in specs):
+        config.require_vm()
+        warned = _warn_owner(config)
+        transport = local_transport(config)
+        auto_update(config, ["--group", *args], transport=transport, warned=warned)
+    for number, line in notes:
+        _emit("part %d: %s" % (number, line))
+    _clean_cache(config)
+    directory = group.create_independent(config, specs, emit=_warn)
+    _emit("started group %s: %d parts" % (directory.name, len(specs)))
+    if common.get("background"):
+        _emit("progress: progon status %s; result: progon wait %s" % (directory.name, directory.name))
+        return 0
+    return _wait_group(config, directory)
 
 
 def _resolve(config, project, kind, options, narrowing):
@@ -337,12 +409,13 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
         # what the tool mutates by default is not known: no weight, no estimate
         units, unknown, covers = None, set(), {}
     rate, runs = estimate.speed(config.runs_dir, profile.project, profile.kind, basis)
+    overhead = 0
     max_parts = estimate.AUTO_MAX_PARTS
     refine = getattr(adapter, "refine_split", None)
     if units and refine is not None and not options.get("baseline_without"):
         refined = refine(profile, selection, files, config.runs_dir, wanted, rate, runs)
         if refined:
-            units, rate, runs, refined_basis = refined
+            units, rate, runs, refined_basis, overhead = refined
             basis = refined_basis or basis
             unknown, covers = set(), {}
             if wanted is not None:
@@ -350,7 +423,7 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
     if wanted is None:
         works = [estimate.work_of(units, basis, unknown, covers) if units else None]
         can_split = units and len(units) > 1 and not options.get("no_split") and not options.get("baseline_without")
-        over_budget = can_split and rate is not None and rate * works[0]["weight"] > profile.timeout_seconds
+        over_budget = can_split and rate is not None and rate * works[0]["weight"] + overhead > profile.timeout_seconds
         if can_split and not options.get("fresh") and getattr(profile, "incremental", True) \
                 and not adapter.resume_across_parts:
             from . import resume
@@ -360,37 +433,41 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
                 line = "keeping the original partition to use saved mutation results; --split auto replans the work"
                 if previous == 1:
                     return _Plan([selection], works, False, [line] +
-                                 estimate.warnings(works, rate, runs, profile, ["the whole selection before reuse"]))
+                                 estimate.warnings(works, rate, runs, profile, ["the whole selection before reuse"],
+                                                   overhead))
                 _parts_wait(profile, options)
                 plan = _parts_plan(adapter, profile, selection, units, unknown, covers, previous, basis,
-                                   rate, runs, [line])
+                                   rate, runs, [line], overhead)
                 plan.auto = True
                 return plan
         if over_budget:
             # it will not fit: divided as `--split auto` would, said in one line
-            count, text = estimate.parts_for(units, rate, profile.timeout_seconds, covers, max_parts=max_parts)
+            count, text = estimate.parts_for(units, rate, profile.timeout_seconds, covers, max_parts=max_parts,
+                                             overhead=overhead)
             _parts_wait(profile, options)
             line = "split into %d parts: the estimate exceeds the timeout (%s); --no-split runs it as one" % (count, text)
             plan = _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs,
-                               [line])
+                               [line], overhead)
             plan.auto = True
             return plan
         selection.pop("split_sources_expected", None)
-        return _Plan([selection], works, False, estimate.warnings(works, rate, runs, profile, ["the run"]))
+        return _Plan([selection], works, False, estimate.warnings(works, rate, runs, profile, ["the run"], overhead))
     lines = []
     count = wanted
     if wanted == "auto":
-        count, text = estimate.parts_for(units, rate, profile.timeout_seconds, covers, max_parts=max_parts)
+        count, text = estimate.parts_for(units, rate, profile.timeout_seconds, covers, max_parts=max_parts,
+                                         overhead=overhead)
         lines.append("split auto: %s" % (("%d part(s), " % count if count > 1 else "one run, ") + text
                                          if rate is not None else text))
         if count == 1:
             selection.pop("split_sources_expected", None)
             works = [estimate.work_of(units, basis, unknown, covers)]
-            return _Plan([selection], works, False, lines + estimate.warnings(works, rate, runs, profile, ["the run"]))
-    return _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs, lines)
+            return _Plan([selection], works, False,
+                         lines + estimate.warnings(works, rate, runs, profile, ["the run"], overhead))
+    return _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs, lines, overhead)
 
 
-def _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs, lines):
+def _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs, lines, overhead=0):
     """The parts of a group: the units in `count` parts, each with its work, and what to say before they start."""
     from . import estimate
     from .group import partition
@@ -398,7 +475,8 @@ def _parts_plan(adapter, profile, selection, units, unknown, covers, count, basi
     parts = partition(units, count)
     works = [estimate.work_of([(t, weights[t]) for t in part], basis, unknown, covers) for part in parts]
     selections = [adapter.part_selection(selection, part) for part in parts]
-    lines = lines + estimate.warnings(works, rate, runs, profile, ["part %d" % n for n in range(1, len(parts) + 1)])
+    labels = ["part %d" % n for n in range(1, len(parts) + 1)]
+    lines = lines + estimate.warnings(works, rate, runs, profile, labels, overhead)
     return _Plan(selections, works, True, lines)
 
 
@@ -759,7 +837,7 @@ def _show_survivors(config, run_dir, report, selector, as_json):
     # mutation results, there is nothing to compare
     plan = store.read_json(run_dir / "plan.json")
     found = store.previous_run(config.runs_dir, run_dir, lambda p: p.get("project") == plan["project"]
-                               and p.get("kind") == plan["kind"])
+                               and p.get("kind") == plan["kind"] and not p.get("nothing_to_mutate"))
     previous = previous_id = unavailable = None
     if found is not None:
         previous_id = found.name
@@ -1078,6 +1156,8 @@ def _show_group(config, group_dir, selector, as_json):
     from . import group
     from .summary import live_survivor_line, on_disk, survivor_line, test_detail_lines
     info, parts = _observed_group(config, group_dir)
+    if info.get("independent") and {"--survived", "--timeouts", "--errors"}.intersection(selector.views):
+        raise UsageError("show mutation results by part run id (progon status %s lists the ids)" % info["group_id"])
     running = [p for p in parts if not p.done]
     if "--survived" in selector.views:
         from .summary import (KNOWN, NEW, NOTHING_TO_COMPARE, compare_survivors, survivor_lines, survivors_of,
@@ -1314,7 +1394,8 @@ def _wait_group(config, group_dir, stop=None):
             for part in parts:
                 if part.done and part.number not in reported:
                     reported.add(part.number)
-                    _emit("part %d %s ended: %s" % (part.number, part.run_id, part.label))
+                    if not info.get("independent"):
+                        _emit("part %d %s ended: %s" % (part.number, part.run_id, part.label))
             if len(reported) == len(parts):
                 lines, code = group.summary_with_tail(config, info, parts)
                 for line in lines:
@@ -2354,6 +2435,9 @@ def _asks_help(argv):
     a run or `check` go to the test tool, so `--help` there is the tool's, and `-h` of a run is narrowing too."""
     from . import help as help_topics
     command, rest = argv[0], argv[1:]
+    if command == "--group":
+        head = rest[:rest.index("--part")] if "--part" in rest else rest
+        return help_topics.COMMAND_HELP["--group"] if head[:1] == ["-h"] or _run_asks_help(head) else None
     if command in help_topics.COMMAND_HELP:
         if command == "check":
             return help_topics.COMMAND_HELP[command] if rest[:1] == ["-h"] or _run_asks_help(rest) else None
@@ -2457,6 +2541,8 @@ def _main(argv):
             if len(rest) < 2:
                 raise UsageError("check needs <project> <kind>")
             return cmd_check(config, rest[0], rest[1], rest[2:])
+        if command == "--group":
+            return cmd_group(config, rest)
         if len(argv) < 2:
             raise UsageError("expected <project> <kind>; see progon --help")
         return cmd_run(config, argv[0], argv[1], argv[2:])

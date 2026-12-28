@@ -1249,10 +1249,11 @@ bytes, marker_path} is space a grant was admitted on that eviction must free for
 must leave free on the filesystem they write the line: the root's `reserve.disk_mib` (server.toml) plus the unused
 part of every other live reserve on that filesystem (`budget_bytes − used_bytes − image claim bytes`, at least 0).
 Preflight and the watch count the claimed part in the image eviction pool only to the extent it is still backed by
-eligible data. A shortfall must stay in free space, up to the reserve bytes discounted by the claims. A timed-out
-measurement or a failed Docker inventory is retried once with a fresh deadline. If the backing still cannot be
-established, those bytes are required in free space. The line also includes every other grant's
-live claim on the source store there
+eligible data. A shortfall must stay in free space, up to the reserve bytes discounted by the claims. An inventory
+interrupted by its local deadline or a transient Docker failure is retried once with a fresh deadline. A completed
+measurement still counts if its last operation finishes after the local deadline, subject to cancellation of the
+step itself. If the backing still cannot be established, those bytes are required in free space. The line also
+includes every other grant's live claim on the source store there
 (`source-claims/`, its `bytes`) and every other grant's live write into it there (`source-writes/`, its `bytes`, its
 writer living: §4 "Source store room"). Folder uploads use the same write records on the image store's filesystem.
 The grant's own records are not in the line, and records of another filesystem
@@ -1760,6 +1761,16 @@ closed: the broker logs it and records a diagnostics event `broker_refusal`, cod
 of the ports those connections asked for); refusals within 5 s of the last recorded one go into the next event, so `refused`
 counts connections and the event counts bursts. A client counts it like any other refusal (`broker_refusal = "fail"`
 stops the run at the first one). Connections from other addresses are closed without an event.
+
+TCP connection establishment is handled by the host. A full kernel accept queue can delay the caller's connect
+or delay its first response after the caller sees a successful connect. This happens before the relay accepts the
+socket and emits no `relay_busy`. Time connect and the first application response separately. Response time can
+include time in the kernel accept queue, in the relay's queue, and at the destination. `relay_busy` specifically
+identifies an accepted connection the relay refused.
+
+A listener setup failure leaves that gateway and port unavailable. The broker warning gives `address`, `port`
+and `errno`. Setup continues for the other ports and the next sync tries the failed listener again if the port
+is still published.
 
 The `docker` shim sends `docker build` (and, without `buildkit`, `docker buildx build`) to the broker as a classic API
 build: with the run image's `python3` through the build transport, else through the real CLI with

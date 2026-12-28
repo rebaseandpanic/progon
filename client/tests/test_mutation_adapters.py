@@ -29,10 +29,10 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
-from progon import live, model, summary
+from progon import live, model, resume, state, summary
 from progon.adapters.gomutants import GomutantsAdapter, no_space_line
 from progon.adapters.mutmut import SUPPORTED_VERSIONS, MutmutAdapter
-from progon.adapters.stryker_js import StrykerJsAdapter
+from progon.adapters.stryker_js import INCREMENTAL, StrykerJsAdapter
 from progon.adapters.stryker_net import StrykerNetAdapter
 from progon.errors import NothingToMutate, UsageError
 from progon.script import _progress_function
@@ -706,6 +706,48 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
                          [("Killed", "a"), ("Pending", None)])
         self.assertEqual(mutation["reused"], 1)
 
+    def test_baseline_reuses_are_attributed_when_fresh_entries_explain_the_completions(self):
+        other = gm_entry(6, 1, ">", ">=", status="TIMED OUT", type_="C")
+        for original, replacement in (("<", "<="), ('"before"', '"left → right"')):
+            kept = gm_entry(5, 7, original, replacement, status="LIVED", type_="A")
+            fresh = gm_entry(5, 7, original, replacement, type_="B")
+            console = ["Discovering mutants... 3 found", "Cache: 2 mutant outcomes reused",
+                       gm_line(1, 1, "KILLED", "calc.go:5:7", original + GM_ARROW + replacement)]
+            for entries in ([kept, fresh, other], [fresh, kept, other]):
+                with self.subTest(replacement=replacement, first=entries[0]["type"]):
+                    mutation = self.collect(entries, console, given=[kept, other])
+
+                    self.assertEqual({m["mutatorName"]: m["status"] for m in mutation["mutants"]},
+                                     {"A": "Survived", "B": "Killed", "C": "Timeout"})
+                    self.assertEqual((mutation["reused"], mutation["unlisted"], mutation["ambiguous_console_results"]),
+                                     (2, 0, 0))
+
+    def test_a_complete_group_can_include_an_unchanged_checkpoint(self):
+        old = gm_entry(5, 7, "<", "<=", type_="A")
+        fresh = gm_entry(5, 7, "<", "<=", status="LIVED", type_="B")
+        reused = gm_entry(6, 1, ">", ">=", type_="C")
+        console = ["Discovering mutants... 3 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 2, "KILLED", "calc.go:5:7", "<" + GM_ARROW + "<="),
+                   gm_line(2, 2, "LIVED", "calc.go:5:7", "<" + GM_ARROW + "<=")]
+
+        mutation = self.collect([old, fresh, reused], console, given=[old, reused])
+
+        self.assertEqual([(m["mutatorName"], m["status"]) for m in mutation["mutants"]], [("B", "Survived")])
+        self.assertEqual((mutation["reused"], mutation["unlisted"], mutation["ambiguous_console_results"]), (1, 2, 0))
+
+    def test_a_multiline_edit_can_make_an_exact_completion_ambiguous(self):
+        preview = "<" + GM_ARROW + "<="
+        old = gm_entry(5, 7, preview + "\nnext line", "", type_="A")
+        fresh = gm_entry(5, 7, "<", "<=", type_="B")
+        console = ["Discovering mutants... 2 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 1, "KILLED", "calc.go:5:7", preview)]
+
+        mutation = self.collect([old, fresh], console, given=[old])
+
+        self.assertEqual([(m["mutatorName"], m["status"]) for m in mutation["mutants"]],
+                         [("A", "Killed"), ("B", "Killed")])
+        self.assertEqual(mutation["ambiguous_console_results"], 1)
+
     def test_exact_retry_attributes_an_identical_edit_to_the_fresh_mutator(self):
         kept = gm_entry(5, 7, "<", "<=", status="LIVED", type_="A")
         fresh = gm_entry(5, 7, "<", "<=", type_="B")
@@ -749,6 +791,19 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         provenance = recovered["incomplete_reason"]
         self.assertTrue(provenance)
         self.assertIn(provenance, ambiguous["incomplete_reason"])
+
+    def test_refused_baseline_cache_distinguishes_missing_and_conflicting_reuse_counts(self):
+        old = gm_entry(5, 7, "<", "<=")
+        for count, error in ((None, "count_missing"), (0, "count_mismatch"), (2, "count_mismatch")):
+            with self.subTest(count=count):
+                console = ["Discovering mutants... 2 found"]
+                if count is not None:
+                    console.append(f"Cache: {count} mutant outcomes reused")
+
+                mutation = self.collect([old], console, given=[old])
+
+                self.assertEqual((mutation["completeness"], mutation["mutants"]), ("none", []))
+                self.assertEqual((mutation.get("cache_reuse_error"), mutation["reused"]), (error, count))
 
     def test_a_complete_console_group_recovers_checkpointed_results(self):
         entries = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
@@ -843,6 +898,19 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
                 self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]], [(">=", "Killed")])
                 self.assertEqual((mutation["reused"], mutation["unlisted"]), (reused, 2))
                 self.assertEqual(mutation["ambiguous_console_results"], len(outcomes))
+
+    def test_two_identical_completions_cannot_identify_one_unchanged_entry(self):
+        old = gm_entry(5, 7, "<", "<=", type_="A")
+        for outcomes in (("KILLED", "LIVED"), ("LIVED", "KILLED")):
+            with self.subTest(outcomes=outcomes):
+                console = ["Discovering mutants... 2 found", "Cache: 0 mutant outcomes reused"]
+                console.extend(gm_line(number, 2, status, "calc.go:5:7", "<" + GM_ARROW + "<=")
+                               for number, status in enumerate(outcomes, 1))
+
+                mutation = self.collect([old], console, given=[old])
+
+                self.assertEqual(mutation["mutants"], [])
+                self.assertEqual((mutation["unlisted"], mutation["ambiguous_console_results"]), (2, 2))
 
     def test_an_unflushed_group_can_also_leave_the_reused_edit_unknown(self):
         given = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
@@ -1427,6 +1495,10 @@ class GomutantsChannelTest(unittest.TestCase):
                 GomutantsAdapter().validate_options({"args": args}, fail)
 
 
+needs_diagnostic_tools = unittest.skipUnless(shutil.which("timeout") and shutil.which("setsid"),
+                                             "the legacy baseline diagnostic needs timeout and setsid")
+
+
 class GomutantsBaselineRerunTest(unittest.TestCase):
     """A failed baseline of a gomutants before v0.8.0: the runner runs gomutants' go test again, as gomutants ran it,
     into baseline-rerun.log; from v0.8.0, which shows its output, it does not."""
@@ -1455,7 +1527,8 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
         """)
 
     def run_fragment(self, args=(), config=None, failed=True, version="gomutants v0.7.5",
-                     tool_exit=1, timeout_seconds=60, watch=False, diagnostic_exit=None, deadline=False):
+                     tool_exit=1, timeout_seconds=60, watch=False, diagnostic_exit=None, deadline=False,
+                     compare_patch=False, go_script=None, missing_tool=None):
         """Run the generated script over ./a and ./b/..., with stand-ins for gomutants and its diagnostic go test."""
         from progon import script
         from progon.adapters import gomutants
@@ -1464,7 +1537,8 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
         for name in ("repo", "results/progon", "W", "bin"):
             (directory / name).mkdir(parents=True)
         stub = self.GOMUTANTS.replace("gomutants v0.7.5", version).replace("exit 1", "exit %d" % tool_exit)
-        for name, text in (("gomutants", stub if failed else stub.replace("baseline", "other")), ("go", self.GO)):
+        for name, text in (("gomutants", stub if failed else stub.replace("baseline", "other")),
+                           ("go", go_script or self.GO)):
             (directory / "bin" / name).write_text(text)
             (directory / "bin" / name).chmod(0o755)
         if diagnostic_exit is not None:
@@ -1484,16 +1558,37 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
             date.chmod(0o755)
         if config is not None:
             (directory / "repo" / ".gomutants.yml").write_text(config)
+        if watch:
+            sleep = directory / "bin" / "sleep"
+            sleep.write_text('#!/bin/sh\nif [ "$1" = 2 ] && [ -f "$STUB_DIR/results/gomutants/baseline-rerun.status" ]; then\n'
+                             '  printf "watcher probe\\n" >&2\nfi\n'
+                             'exec %s "$@"\n' % shlex.quote(shutil.which("sleep")))
+            sleep.chmod(0o755)
+        patch = None
+        if compare_patch:
+            (directory / "repo" / "patched.txt").write_text("applied\n")
+            patch = directory / "baseline.patch"
+            patch.write_text("diff --git a/patched.txt b/patched.txt\nnew file mode 100644\n"
+                             "--- /dev/null\n+++ b/patched.txt\n@@ -0,0 +1 @@\n+applied\n")
         options = GomutantsAdapter().validate_options({"args": list(args), "install": ""}, lambda key, msg: self.fail(msg))
         profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048, "env": {},
                                  "fixture": [], "prepare": [], "timeout_seconds": timeout_seconds})()
         paths = script.Paths(repo=str(directory / "repo"), results=str(directory / "results"),
                              scratch=str(directory / "W"))
         with (mock.patch.object(gomutants, "BINARY", str(directory / "bin" / "gomutants")),
-              mock.patch.object(script, "ACTIVITY_SECONDS", 1)):
+              mock.patch.object(script, "ACTIVITY_SECONDS", 2 if watch else 1)):
             text = script.generate(profile, GomutantsAdapter(), {"targets": ["./a", "./b/..."]},
-                                   "example-mutation", "gomutants", paths=paths)
-        env = dict(os.environ, PATH="%s:%s" % (directory / "bin", os.environ.get("PATH", "")),
+                                   "example-mutation", "gomutants", paths=paths,
+                                   baseline_patch=str(patch) if patch else None)
+        runner_bin = directory / "bin"
+        if missing_tool:
+            for name in (*script.RUNNER_TOOLS, "awk", "cp", "grep", "setsid", "sh", "tee", "timeout"):
+                if name != missing_tool and (tool := shutil.which(name)):
+                    (runner_bin / name).symlink_to(tool)
+            runner_path = str(runner_bin)
+        else:
+            runner_path = "%s:%s" % (runner_bin, os.environ.get("PATH", ""))
+        env = dict(os.environ, PATH=runner_path,
                    STUB_DIR=str(directory), STUB_WATCH="yes" if watch else "no",
                    STUB_DIAGNOSTIC_EXIT=str(diagnostic_exit), STUB_AT_DEADLINE="yes" if deadline else "no")
         result = subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=60)
@@ -1507,6 +1602,7 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
                 status.read_text().strip() if status.is_file() else None,
                 (report / "baseline-rerun.log").read_text() if ran else None, directory)
 
+    @needs_diagnostic_tools
     def test_the_go_test_of_the_baseline_runs_again_with_its_tags_and_test_flags(self):
         argv, cwd, status, log, directory = self.run_fragment(
             ["-w", "2", "--tags", "integration,db", "--test-flags=-short -run Test", "--test-flags", "-v"], watch=True)
@@ -1515,11 +1611,13 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
         self.assertEqual(cwd, str((directory / "repo").resolve()))  # where gomutants ran
         self.assertEqual((status, log), ("exit 1", "--- FAIL: TestSaveOnce (0.00s)\n"))
         self.assertIn("TestSaveOnce", (directory / "go-activity").read_text())
+        self.assertIn("watcher probe", (directory / "results/progon/loop-activity.log").read_text())
         self.assertTrue((directory / "go-diagnostic-status").read_text().startswith("incomplete: "))
         rows = [row.split("\t")[:3] for row in (directory / "results/progon/stages.tsv").read_text().splitlines()]
         self.assertEqual(rows[-3:], [["test", "done", "1"], ["baseline-diagnostic", "start", ""],
                                      ["baseline-diagnostic", "ok", "0"]])
 
+    @needs_diagnostic_tools
     def test_a_gomutants_that_shows_its_baseline_s_output_is_not_run_again(self):
         # (progon-356) from v0.8.0 gomutants prints the output of its failed baseline: no second go test; an earlier
         # version, or one whose number the runner cannot read, is run again
@@ -1550,6 +1648,20 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
         tests, _, _ = GomutantsAdapter().collect(directory / "results/gomutants", {}, {})
         self.assertEqual([(t["name"], t["rawStatus"]) for t in tests], [("baseline test run", "initial-run")])
 
+    def test_an_image_without_a_diagnostic_tool_keeps_the_main_failure(self):
+        _, _, no_budget, _, _ = self.run_fragment(timeout_seconds=1)
+        for missing in ("timeout", "setsid"):
+            with self.subTest(missing=missing):
+                argv, _, status, _, directory = self.run_fragment(missing_tool=missing)
+
+                self.assertIsNone(argv)
+                self.assertTrue(status.startswith("incomplete: "), status)
+                self.assertNotEqual(status, no_budget)
+                tests, _, _ = GomutantsAdapter().collect(directory / "results/gomutants", {}, {})
+                self.assertEqual([(t["name"], t["rawStatus"]) for t in tests], [("baseline test run", "initial-run")])
+                self.assertFalse((directory / "results/gomutants/baseline-rerun.log").exists())
+
+    @needs_diagnostic_tools
     def test_a_bounded_diagnostic_reports_its_stop_and_keeps_the_failures_it_captured(self):
         cases = [(124, True, True), (137, True, True), (137, False, True), (125, False, False)]
         outcomes = []
@@ -1578,6 +1690,77 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
                 self.assertIsNone(argv)
                 self.assertTrue(status.startswith("skipped: ") and named in status, status)
 
+    @unittest.skipUnless(shutil.which("git") or shutil.which("patch"), "comparison needs git or patch")
+    @needs_diagnostic_tools
+    def test_comparison_respects_the_budget_left_by_the_main_diagnostic(self):
+        from progon import orchestrate
+
+        for at_deadline in (False, True):
+            with self.subTest(at_deadline=at_deadline):
+                _, _, _, log, directory = self.run_fragment(
+                    diagnostic_exit=137, deadline=at_deadline, compare_patch=True)
+                report = model.new_report({"project": "example", "kind": "mutation", "adapter": "gomutants"})
+                plan = {"options": {}, "selection": {}, "baseline": True}
+                outcome = {"run_state": "exited", "container_exit": 1, "vm": "vm", "grant_id": "grant",
+                           "cleanup": "released", "refusal": None, "error": None, "oom_killed": False}
+                orchestrate._finalize(report, directory, plan, GomutantsAdapter(), outcome, False)
+
+                self.assertEqual(summary.verdict(report), (1, "FAILED"))
+                self.assertIn("TestSaveOnce", log)
+                self.assertTrue(any(s["name"] == "baseline-diagnostic" and s["status"] == "ok"
+                                    for s in report["stages"]))
+                self.assertEqual((directory / "repo/patched.txt").is_file(), at_deadline)
+                if at_deadline:
+                    self.assertFalse(report["baseline"]["holds"])
+                    self.assertEqual(report["baseline"].get("skip_reason"), "diagnostic_budget")
+                    self.assertTrue(report["baseline"]["line"])
+                else:
+                    self.assertEqual([t["name"] for t in report["baseline"]["tests_without"]],
+                                     ["baseline test run", "TestSaveOnce"])
+
+    @unittest.skipUnless(shutil.which("git") or shutil.which("patch"), "comparison needs git or patch")
+    def test_comparison_starts_when_the_tool_already_reported_its_baseline_failure(self):
+        argv, _, status, _, directory = self.run_fragment(version="gomutants v0.8.0", compare_patch=True)
+
+        self.assertIsNone(argv)
+        self.assertEqual(status, "shown")
+        self.assertFalse((directory / "repo/patched.txt").is_file())
+        self.assertTrue((directory / "results/gomutants-baseline/stream.log").is_file())
+
+    @unittest.skipUnless(Path("/proc/self/stat").is_file(), "requires Linux process state")
+    @unittest.skipUnless(shutil.which("git") or shutil.which("patch"), "comparison needs git or patch")
+    @needs_diagnostic_tools
+    def test_comparison_does_not_inherit_a_child_of_the_killed_diagnostic(self):
+        # Kill only the diagnostic's main process, as a PID-only timeout does.
+        go_script = self.GO.removesuffix("exit 1\n") + textwrap.dedent("""\
+            if [ -f patched.txt ]; then
+                sleep 60 &
+                printf '%s\\n' "$!" > "$STUB_DIR/diagnostic-child"
+                kill -KILL "$$"
+            fi
+            exit 1
+            """)
+        _, _, _, _, directory = self.run_fragment(compare_patch=True, go_script=go_script)
+        child = int((directory / "diagnostic-child").read_text())
+        self.addCleanup(self.kill_diagnostic_child, child)
+
+        self.assertFalse((directory / "repo/patched.txt").is_file())
+        self.assertFalse(self.diagnostic_child_lives(child))
+
+    @staticmethod
+    def diagnostic_child_lives(pid):
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+        except FileNotFoundError:
+            return False
+        return stat.rsplit(") ", 1)[1].split()[0] != "Z"
+
+    def kill_diagnostic_child(self, pid):
+        if self.diagnostic_child_lives(pid):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
+
+    @needs_diagnostic_tools
     def test_a_config_file_without_those_keys_is_no_reason_to_skip(self):
         # gomutants' example config lists those keys commented out: a comment sets nothing
         argv, _, status, _, _ = self.run_fragment(config='workers: 2\n# tags: "integration,debug"\n'
@@ -2464,6 +2647,31 @@ class StrykerJsEventsCase(unittest.TestCase):
 
 class StrykerJsEventsTest(StrykerJsEventsCase):
     """A run without its JSON report: the event-recorder's events (D1, D3)."""
+
+    def test_interruption_reports_a_late_outcome_without_carrying_it_into_the_retry(self):
+        out, export = self.run_dir("cancel", drop=["00025-onMutantTested.json", "00026-onMutantTested.json"])
+        results, run_dir = out.parent, out.parent.parent
+        native = results / state.RESULTS_DIR / INCREMENTAL
+        native.parent.mkdir(parents=True)
+        document = json.loads((SJS / "cancel" / "incremental.json").read_text())
+        records = document["files"]["src/numbers.js"]["mutants"]
+        document["files"]["src/numbers.js"]["mutants"] = [record for record in records if int(record["id"]) < 22]
+        native.write_text(json.dumps(document))
+        manifest = results / state.MANIFEST_DIR / (INCREMENTAL + ".txt")
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text("file\n")
+        report = model.new_report({})
+        report["stages"].append(dict(model.new_stage("test", "fail"), cancelled=True))
+        report["mutation"] = self.collect(out, export, dict(SJS_SELECTION, resume=True))
+
+        self.assertEqual(self.statuses(report["mutation"])["22"], ("Killed", None))
+        plan = {"resume": {"source": "same-source-and-selection", "files": [INCREMENTAL]}}
+        resume.keep(report, run_dir, plan, StrykerJsAdapter(),
+                    {"results_whole": True, "resume_image": "sha256:" + "a" * 64})
+        checkpoint = json.loads((results / resume.DIRECTORY / INCREMENTAL).read_text())
+        kept = {record["id"]: record["status"] for record in checkpoint["files"]["src/numbers.js"]["mutants"]}
+        self.assertEqual(kept["21"], "Killed")
+        self.assertNotIn("22", kept)
 
     def test_events_without_the_plan_keep_the_incremental_records(self):
         # only the dry run's event is left; the incremental file this run wrote holds 25 results: they are the data

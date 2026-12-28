@@ -76,12 +76,14 @@ answer was lost, without the VM's lease grace), `state` and
 `broker` (below). `mutation` is `null` for a test
 run or when the tool wrote no report; `baseline` is `null` without
 `--baseline-without`, else `{holds, line, fail_to_pass, without: {passed, failed,
-skipped}, tests_without}` (only `holds` and `line` when the baseline did not run). It holds when the run is green
-with the patch, red without it, and `fail_to_pass` (the tests that passed with the patch and fail without it; a failed
-subtest stands for its test) is not empty: failures without the patch that no test of the main run answers for are
+skipped}, tests_without}` (`holds`, `line` and an optional `skip_reason` when the baseline did not run). It holds
+when the run is green with the patch, red without it, and `fail_to_pass` (the tests that passed with the patch and
+fail without it; a failed subtest stands for its test) is not empty: failures without the patch that no test of the main run answers for are
 named in `line`, which says it does not hold. When either run has a test named only by where its line stands
 (`extra.unsure`: unittest's text read without the runner's records), the two runs cannot be matched surely:
 `undecided` is true, `holds` false, `fail_to_pass` empty, and `line` says `CANNOT TELL` and names those tests.
+If the legacy gomutants diagnostic leaves only the shutdown reserve before the comparison starts,
+`holds` is false and `skip_reason` is `diagnostic_budget`. The confirmed main failure remains the verdict.
 
 `meta.state` is present for a `--full --baseline` run of an adapter with incremental state (see
 [profiles.md](profiles.md#incremental-state)): the files given to this run from an
@@ -104,7 +106,8 @@ selection when StrykerJS can reuse the checkpoint across a change in partitionin
 
 A StrykerJS budget refusal sets the test stage's `cause` to `mutation_budget_exceeded`.
 The partial mutation plan includes the estimated wall-clock `seconds_per_mutant_estimate` for the
-requested concurrency.
+requested concurrency and `budget_remaining_seconds` when the reporter recorded it. The planner uses the
+difference from the original timeout to estimate setup time for a later run.
 `meta.mutation_test_seconds` records the elapsed test stage, when the runner wrote both timestamps.
 
 `meta.broker` is a digest of the grant diagnostics progon reads with the
@@ -243,6 +246,10 @@ where a directory could be or a directory it could not open, with a final `/`, a
 workdir or above it; a skipped file counts only for the patterns it matches, and a place counts also for a pattern that matches it itself (a link `logs` for `logs` and `logs/*.log`: one skip); a server before export `format` 2 names a directory it could not open without the final `/`, and such an `unreadable` entry counts as that place too), why the files did not all arrive whole (`null` when they did) and why they
 were not put in `results/<adapter>/files` (`null` when they were; with `dir` set they are in the other place).
 
+An explicit `--group` part whose mutation selection contains no changed code still has a report and a run id.
+Its `meta.nothing_to_mutate` gives the local reason, and the empty results carry an exit 1 verdict. It did not
+request a grant.
+
 ## Tests
 
 Test records follow [CTRF](https://ctrf.io) test objects. Every record has
@@ -348,10 +355,11 @@ A run that died among its mutants keeps what the tool wrote on the way. The muta
 | `source` | where the results came from: `final` (the tool's final report), `incremental` (a report the tool rewrote on the way), `per-mutant` (one record per mutant as it was measured), `counter` (progon's progress count, from `progon/mutants.tsv` or the last saved live read if collection failed and that file is missing or unreadable) |
 | `plan_size` | M, the size of the plan: the mutants the tool chose to test in this run (after `--since`, targets and the split's part), without `Ignored`; `null` when the tool had not written its plan. From a final report: its mutants without `Ignored` and those not selected; per mutant: the tool's plan (each adapter, `adapters.md`); from the counter: the total it recorded. Each part of a split has its own |
 | `done` | K of a counter (only with `counter`) |
-| `reused` | R, the mutants whose result was reused from the incremental state; `null` when the adapter cannot tell |
+| `reused` | R, the mutants whose result was reused from the incremental state; `null` when unknown or when a refused cache is replaced by the live counter |
+| `cache_reuse_error` | when gomutants refuses recovery because the reuse count cannot confirm the candidates: `count_missing` if the tool did not report a count, or `count_mismatch` if it reported a different count (including zero) |
 | `unlisted` | mutants of the plan whose identity is not known: each one is not measured |
 | `incomplete_reason` | one line on why the data is not complete |
-| `ambiguous_console_results` | when gomutants results were recovered from a cache, the number of console completions that could not be attributed to an edit, mutator or resolved group, including zero. A truncated preview may belong to another edit even when it matches only one entry carried over from a previous run. |
+| `ambiguous_console_results` | when gomutants results were recovered from a cache, the number of console completions that could not be attributed to an edit, mutator or resolved group, including zero. A truncated preview or several identical completions may match just one entry carried over from a previous run and still leave its outcome unattributable. When fresh checkpoints account for every completion of an exact edit, unchanged entries can count as reuses if the reported reuse count agrees with the remaining candidates. |
 | `bound_kernel_oom` | how many attempts the adapter's evidence binds to a kernel OOM kill (one kill each; retries of an attempt once; a managed heap running out is not one) |
 | `work_comparable` | `false` when the mutmut runner did not confirm the source file set used for the run's estimate weight; the result is excluded from future estimates |
 | `unbound_signal` | a signal kill was seen that no attempt is bound to |
@@ -389,7 +397,7 @@ group; a candidate whose plan or `group.json` cannot be read is passed over), an
 of the lists, not out of the counts, and marks `killed <run>` / `timeout <run>` in any class: a known survivor, not
 listed otherwise, is listed under `known with a history mark (N):` when the history marks it, `history unverifiable` included.
 
-`progon show <run|group> --accepted [<file>] [--all] --json` of a finished run or group (a part's id: its group's)
+`progon show <run|group> --accepted [<file>] [--all] --json` of a finished run or split group
 gives `{registry, warnings, entries}`: the registry's path (null without a usable run context), the warnings of
 `--survived`, and the entries the run decides on in the registry's order, each `{id, state, mark, file, line,
 mutator, source, replacement, reason, run, date, drop}`: `state` `matched`, `ambiguous`, `stale` (its file gone
@@ -473,7 +481,8 @@ The registry is read again under its lock before it is written. What it refuses 
 first, is named the same way and nothing of the command is written: every handle or id whose entry is there with
 another reason (`other-reason`) or no longer there (`unknown`), or the registry or profile with its code.
 
-A part's id resolves handles in its group. The entry of an accepted mutant goes to `accepted/<project>.json` beside
+A split part's id resolves handles in its group. An independent part created by `--group` uses its own run id,
+handles and registry for mutation views and acceptance. The entry of an accepted mutant goes to `accepted/<project>.json` beside
 the run's profile (`client/progon/registry.py`): `{id, digest, fingerprint, readable: {file, line, source,
 replacement, mutator}, reason, run, date}`, `run` the run that measured it (a part's for a group), `date` in UTC.
 An entry matches by its `digest` alone, so the digest must be the one of its `fingerprint`: `sha256:` and the hex
@@ -497,7 +506,7 @@ this reads of it in `<home>/evidence/<project>/<kind>.json` ([configuration.md](
 file there that cannot be read, or a record in it that is not of its form, marks `history unverifiable` every entry
 that no readable run marks killed or timed out.
 
-The summary of a finished mutation run, or of a group whose parts have all ended, ends with the lines of accepting,
+The summary of a finished mutation run, or of a split group whose parts have all ended, ends with the lines of accepting,
 in this order: the warnings about the registry (with its path: it cannot be read, is no registry or of an unknown
 format, or the run's profile is gone, unless it was a temporary one read as the repository's: "Run context"; nothing
 is hidden then), the counters `survived N: to review K · accepted A ·

@@ -1,0 +1,7 @@
+{
+  "testRunner": "vitest",
+  "plugins": ["@stryker-mutator/vitest-runner"],
+  "coverageAnalysis": "perTest",
+  "timeoutMS": 30000,
+  "jsonReporter": { "fileName": "reports/mutation/mutation.json" }
+}

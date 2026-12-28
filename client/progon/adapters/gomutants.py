@@ -660,12 +660,16 @@ def read_cache(path, stream, restored=None, reused=None, *, exact_resume=False):
     # On a retry of the same selection, if the tool reused every given entry and those entries are all intact,
     # a console completion belongs to fresh work, even if its edit looks the same as a reused one.
     reused_indexes = unchanged if exact_resume and reused == len(given) == len(unchanged) else set()
-    tested, complete_groups, uncertain_edits, lost = _console_entries(entries, matches, unchanged, reused_indexes)
+    tested, complete_groups, uncertain_edits, lost = _console_entries(entries, matches, unchanged, reused_indexes,
+                                                                      reused)
     candidates = unchanged - tested
     if len(candidates) != (reused or 0):
-        return model.new_mutation("gomutants", [], model.NONE, "per-mutant", incomplete_reason=(
+        error = "count_missing" if reused is None else "count_mismatch"
+        result = model.new_mutation("gomutants", [], model.NONE, "per-mutant", incomplete_reason=(
             "the kept cache holds %d result(s) the run was given and gomutants says it reused %s: which are this "
-            "run's is not known" % (len(candidates), "an unknown number" if reused is None else reused)))
+            "run's is not known" % (len(candidates), "an unknown number" if error == "count_missing" else reused)))
+        result["cache_reuse_error"] = error
+        return result
     uncertain = {i for indexes in complete_groups.values() for i in indexes if i in unchanged}
     for indexes in uncertain_edits.values():
         uncertain.update(indexes)
@@ -759,7 +763,7 @@ def _console_place(match):
     return match.group(4), int(match.group(5)), int(match.group(6))
 
 
-def _console_entries(entries, matches, unchanged, reused_indexes):
+def _console_entries(entries, matches, unchanged, reused_indexes, reused):
     """Matched cache indexes, resolved console groups, ambiguous old edits and contradicted old outcomes."""
     at_place = defaultdict(list)
     for index, entry in enumerate(entries):
@@ -781,11 +785,20 @@ def _console_entries(entries, matches, unchanged, reused_indexes):
     taken, complete = set(), {}
     for key, group in observations.items():
         indexes = fits[key]
-        if len(indexes) < 2 or len(indexes) != len(group):
+        if len(indexes) < 2:
             continue
         # A partial group cannot account for all matching previews. To match them as a group, each result must be a
         # separate completion, each cache entry must only match this preview, and the outcomes must agree.
         if any(competing_previews[i] != 1 for i in indexes):
+            continue
+        if reused and len(indexes) > len(group):
+            # Fresh checkpoints prove work on this exact edit. If they account for every completion, leave the
+            # unchanged entries as reuse candidates. read_cache still checks the total against the reported reuse.
+            original, arrow, replacement = key[1].partition(ARROW)
+            if arrow and all(entries[i].get("original") == original and entries[i].get("replacement") == replacement
+                             for i in indexes):
+                indexes = [i for i in indexes if i not in unchanged]
+        if len(indexes) != len(group):
             continue
         if any(not (0 < int(m.group(1)) <= int(m.group(2))) or ordinals[int(m.group(1))] != 1 for m in group):
             continue
@@ -807,7 +820,8 @@ def _console_entries(entries, matches, unchanged, reused_indexes):
         taken.add(index)
         original, replacement = next(iter(edits))
         possible = fits[key]
-        if (len(possible) > 1 or not isinstance(original, str) or "\n" in original
+        if (len(possible) > 1 or len(observations[key]) > len(possible)
+                or not isinstance(original, str) or "\n" in original
                 or not isinstance(replacement, str)):
             old = unchanged.intersection(possible)
             if old:

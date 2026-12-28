@@ -821,6 +821,22 @@ class GrantAdmissionTest(unittest.TestCase):
         self.assertEqual(code, 0, grant)
         self.assertEqual(list(buildcache.read(self.site.root)), [image_id("6")])
 
+    def test_a_sufficient_ledger_measurement_admits_even_if_room_changes_afterward(self):
+        site = self.site
+        site.spawned = []
+        sufficient = site.sampled_statvfs(site.root)
+        depleted = SimpleNamespace(f_bavail=0, f_frsize=1, f_favail=sufficient.f_favail)
+        # A writer fills the filesystem after the workdir check and the under-ledger sample. The acquire that
+        # already fits at the ledger check should succeed, even with a build cache available to consider.
+        samples = iter((sufficient, sufficient))
+        site.sampled_statvfs = lambda path: next(samples, depleted)
+
+        code, grant = site.acquire(disk="500")
+
+        self.assertEqual(code, 0, grant)
+        self.assertEqual(site.stored(grant)["state"], "offered")
+        self.assertEqual(list(buildcache.read(site.root)), [image_id("6")])
+
 
 class ReclaimBoundaryTest(unittest.TestCase):
     def test_acquire_keeps_cache_after_the_short_resources_are_replenished(self):

@@ -22,7 +22,7 @@ separately and released with tags `client-vX.Y.Z` and `server-vX.Y.Z`.
   grant calls), `orchestrate` (the run flow), `live`, `model` (normalized
   results), `summary`, `store` (run directories), `baseline`, `since`,
   `retention` (the run cache: what of old runs is removed, `progon clean`, the free-space check),
-  `targets`, `estimate`, `group` (split runs), `state`, `registry` (accepted
+  `targets`, `estimate`, `group` (independent and split runs), `state`, `registry` (accepted
   mutants), `acceptance` (a mutant's identity and the predicates of accepting one),
   `policy`, `reach`, `files` (the project's files a profile names, placed from the declared exports),
   `diagnostics`, `errors`, `help`, `images` (the folders of `.progon/images/`: selection, `tree`, archive, the chain),
@@ -143,6 +143,8 @@ where `.progon/` is found:
 
 From a checkout without an installed client, `client/bin/progon` takes the
 place of `progon`.
+
+For changes to independent groups, run `e2e/run.sh --group` to check three profiles in one command.
 
 ### Specifics
 

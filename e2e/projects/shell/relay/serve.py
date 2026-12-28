@@ -1,24 +1,27 @@
 # A TCP server for relay/parallel.sh, run in a container of the run: each connection is held until its line
-# arrives and answered with "ok <line>"; the accept queue takes the whole burst.
-import socket
-import threading
+# arrives and answered with "ok <line>". One event loop serves the whole burst within the container's task limit.
+import asyncio
+import contextlib
 
 
-def answer(conn):
-    with conn:
-        data = b""
-        while not data.endswith(b"\n"):
-            part = conn.recv(1024)
-            if not part:
-                return
-            data += part
-        conn.sendall(b"ok " + data)
+async def answer(reader, writer):
+    try:
+        data = await reader.readline()
+        if data.endswith(b"\n"):
+            writer.write(b"ok " + data)
+            await writer.drain()
+    except ConnectionError:
+        pass
+    finally:
+        writer.close()
+        with contextlib.suppress(ConnectionError):
+            await writer.wait_closed()
 
 
-listener = socket.socket()
-listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-listener.bind(("0.0.0.0", 8000))
-listener.listen(1024)
-while True:
-    conn, _ = listener.accept()
-    threading.Thread(target=answer, args=(conn,), daemon=True).start()
+async def serve():
+    listener = await asyncio.start_server(answer, "0.0.0.0", 8000, backlog=1024)
+    async with listener:
+        await listener.serve_forever()
+
+
+asyncio.run(serve())

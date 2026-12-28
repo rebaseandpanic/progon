@@ -8,6 +8,18 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Added: `--group` runs independent profiles and kinds with per-part filters and quota waits, one compact summary and the worst exit code. (progon-93)
+- Fixed: StrykerJS automatic splits use the setup time from a previous budget refusal and weigh partial timings by how much they measured. (progon-612)
+- Fixed: gomutants and Cosmic Ray retries can keep the partition of a group whose only checkpoints came from completed parts. Image build or Git history changes permit repartitioning. (progon-613)
+- Fixed: live JavaScript progress keeps streaming when publishing test counts fails and retries on a later test event or at the end of the run. (progon-614)
+- Fixed: legacy gomutants baseline diagnostics stop remaining processes in their process group before another stage starts, including on BusyBox images. (progon-623)
+- Fixed: a legacy gomutants baseline failure stays FAILED when its diagnostic exhausts the time available for `--baseline-without`. (progon-622)
+- Added: gomutants cache recovery reports whether a refusal came from a missing or conflicting reuse count. (progon-621)
+- Fixed: gomutants cache recovery retains confirmed baseline reuses when fresh checkpoints account for all identical console completions. (progon-616)
+- Fixed: gomutants cache recovery leaves an unchanged outcome unlisted when more identical console completions exist than checkpoint entries. (progon-615)
+
+### 0.36.0 - 2026-12-28
+
 - Added: repeat an interrupted mutation run to reuse verified outcomes for the same source, selection, command and runner image. (progon-283)
 - Fixed: `--split auto` estimates mutation speed from usable partial progress, including timed-out and cancelled runs. (progon-283)
 - Added: StrykerJS can divide a single file by the recorded mutant spans and reuse checkpointed outcomes when the parts change. (progon-283)
@@ -590,6 +602,17 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: image folder uploads reserve disk in windows shared across files, reducing Docker inventory calls on busy servers. (progon-590)
+- Added: periodic age and disk-pressure eviction for Docker images the server can prove it owns, with an operator dry-run mode. (progon-22.5)
+- Fixed: image steps keep a completed backing measurement when its final operation finishes after the local inventory deadline. (progon-597)
+- Fixed: the mapped-port relay keeps opening other listeners when it cannot create or register one socket, and retries the failed listener on the next sync. (progon-619)
+- Fixed: grant image cleanup and classic build cache eviction defer when the shared build lock is unavailable. (progon-601)
+- Added: image GC reports otherwise eligible named pulls it retained because their tag timestamps could not prove ownership. (progon-631)
+- Fixed: a registry refresh that keeps the image ID can add a proven manifest digest to its image GC ownership record. (progon-632)
+- Fixed: reusing an owned BuildKit image restores its usage mark after interrupted preparation or a failed stamp write. (progon-633)
+
+### 0.23.0 - 2026-12-28
+
 - Fixed: the mapped-port relay caps each kernel accept backlog at 256 entries or the grant's relay connection limit, whichever is smaller. (progon-394)
 - Added: `drain --no-wait` acknowledges a drain before garbage collection finishes. (progon-589)
 - Fixed: image steps retry a transient inventory failure before requiring extra free space for peer reserves. (progon-575)
@@ -599,12 +622,6 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: history cleanup keeps a legacy grant when its unmarked base row may be in a missing retained month. (progon-580)
 - Fixed: the first wait for the disk ledger retains its budget after admission queues for the root's state lock. (progon-576)
 - Fixed: garbage collection retries failed grant image discovery and recovers abandoned classic builder label steps confirmed by retained grant history. (progon-596)
-- Fixed: image folder uploads reserve disk in windows shared across files, reducing Docker inventory calls on busy servers. (progon-590)
-- Added: periodic age and disk-pressure eviction for Docker images the server can prove it owns, with an operator dry-run mode. (progon-22.5)
-- Fixed: grant image cleanup and classic build cache eviction defer when the shared build lock is unavailable. (progon-601)
-- Added: image GC reports otherwise eligible named pulls it retained because their tag timestamps could not prove ownership. (progon-631)
-- Fixed: a registry refresh that keeps the image ID can add a proven manifest digest to its image GC ownership record. (progon-632)
-- Fixed: reusing an owned BuildKit image restores its usage mark after interrupted preparation or a failed stamp write. (progon-633)
 
 ### 0.22.3 - 2026-12-26
 

@@ -16,12 +16,16 @@
 # PROGON_JS_RUNNER (the fragment sets it) names the runner: only its lines are read, so a test's name or output
 # that looks like another runner's line counts nothing.
 
-function writecounts(    i, s) {
+function writecounts(    i, s, command) {
+	if (!counts_dirty)
+		return
+	command = publish_command(cf)
+	printf "" | command
 	for (i = 1; i <= ns; i++) {
 		s = order[i]
-		printf "%s\t%d\t%d\t%d\t-\n", s, pass[s], fail[s], skip[s] > cf
+		printf "%s\t%d\t%d\t%d\t-\n", s, pass[s], fail[s], skip[s] | command
 	}
-	close(cf)
+	counts_dirty = !published(command, cf)
 }
 
 function sh_quoted(s,    out, i) {
@@ -31,6 +35,32 @@ function sh_quoted(s,    out, i) {
 		s = substr(s, i + 1)
 	}
 	return out s "'"
+}
+
+# Keep the previous complete file until the new one is written and moved into place. The shell
+# drains the pipe on a failed write, so awk can still consume the runner's output.
+function publish_command(file,    temporary, target, move, acknowledge) {
+	temporary = sh_quoted(file ".tmp")
+	target = sh_quoted(file)
+	move = "[ ! -d " target " ] && mv -f " temporary " " target
+	acknowledge = "printf '%s\\n' " ++revision " > " sh_quoted(file ".published")
+	return "{ if cat > " temporary "; then " move " && " acknowledge "; else cat >/dev/null; fi; } 2>/dev/null"
+}
+
+# Some awk implementations do not return the subprocess exit status from close().
+function published(command, file,    ack, value, ok) {
+	ack = file ".published"
+	close(command)
+	ok = (getline value < ack) > 0 && value == revision
+	close(ack)
+	return ok
+}
+
+function last_revision(file,    ack, value) {
+	ack = file ".published"
+	getline value < ack
+	close(ack)
+	return value + 0
 }
 
 function suite(s) {
@@ -54,25 +84,19 @@ function record(s, mark, name) {
 		printf "%s\t%s\n", s, name >> ff
 		close(ff)
 	}
+	counts_dirty = 1
 	writecounts()
 }
 
-# Keep the previous complete list until both the write and the replacement succeed. A pipe keeps filesystem
-# write errors out of awk, and the acknowledgement works with awk implementations that do not return the
-# subprocess exit status from close().
-function writefailures(    i, command, published) {
+function writefailures(    i, command) {
 	if (!failures_dirty)
 		return
-	command = stage_failures " && printf '%s\\n' " ++revision " > " sh_quoted(ack) \
-		"; else cat >/dev/null; fi; } 2>/dev/null"
+	command = publish_command(ff)
 	printf "" | command
 	for (i = 1; i <= nf; i++)
 		if (state[forder[i]] == "fail")
 			printf "%s\n", fname[forder[i]] | command
-	close(command)
-	if ((getline published < ack) > 0 && published == revision)
-		failures_dirty = 0
-	close(ack)
+	failures_dirty = !published(command, ff)
 }
 
 # The outcome of a test that may run again (Playwright's retries, by test id): the last one counts.
@@ -98,6 +122,7 @@ function outcome(s, id, name, kind,    k, was) {
 			fname[k] = s "\t" name
 		}
 	}
+	counts_dirty = 1
 	writecounts()
 	if (kind == "fail" || was == "fail")
 		failures_dirty = 1
@@ -107,18 +132,15 @@ function outcome(s, id, name, kind,    k, was) {
 BEGIN {
 	cf = P "/counts" SUFFIX ".tsv"
 	ff = P "/failures" SUFFIX ".tsv"
-	ft = ff ".tmp"
-	ack = ff ".published"
-	if ((getline published < ack) > 0)
-		revision = published + 0
-	close(ack)
-	# Drain the pipe on a failed write so awk can still consume the rest of the runner's output.
-	stage_failures = "{ if cat > " sh_quoted(ft) "; then mv -f " sh_quoted(ft) " " sh_quoted(ff)
+	revision = last_revision(cf)
+	failure_revision = last_revision(ff)
+	if (failure_revision > revision)
+		revision = failure_revision
 	ns = 0
 	jestfile = "tests"
 	runner = ENVIRON["PROGON_JS_RUNNER"]  # the runner whose lines are read; any, when unset
-	printf "" > cf
-	close(cf)
+	counts_dirty = 1
+	writecounts()
 }
 
 {
@@ -195,5 +217,6 @@ BEGIN {
 }
 
 END {
+	writecounts()
 	writefailures()
 }

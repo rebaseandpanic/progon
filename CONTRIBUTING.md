@@ -12,7 +12,7 @@ run them from `client/` and `server/`:
 ```
 
 A single module, class or test: `python3 -m unittest tests.test_summary` (from
-the same directory). Client tests that need `sh`, `awk` or `git` are skipped
+the same directory). Client tests that need tools such as `sh`, `awk`, `git`, `timeout` or `setsid` are skipped
 with the reason when the tool is missing. Server tests need no Docker: Docker,
 the broker and image preparation are replaced by doubles
 (`server/tests/support.py`, `server/tests/broker_fakes.py`).

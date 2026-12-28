@@ -1,6 +1,6 @@
-# relay/parallel.sh's client: opens COUNT connections to HOST:PORT and holds them all open, then sends a line on
-# each and reads each answer, all within one deadline. Prints how many connections were opened and how many were
-# answered, then the first errors.
+# relay/parallel.sh's client: starts COUNT connects to HOST:PORT in one burst and holds the sockets until it has
+# checked every answer. Reports TCP connect and echo timings as seen by this client, including its scheduling.
+import asyncio
 import socket
 import sys
 import time
@@ -35,18 +35,43 @@ if not ready:
     print("# the relay never answered within %d s: %s" % (READY_SECONDS, last))
     sys.exit(0)
 
-deadline = time.monotonic() + LOAD_SECONDS
-socks, errors = [], []
-answered = 0
-try:
-    for _ in range(count):
+
+async def connect_burst(deadline):
+    loop = asyncio.get_running_loop()
+
+    async def connect():
+        sock = socket.socket()
+        sock.setblocking(False)
+        started = time.monotonic()
         try:
-            socks.append(socket.create_connection((host, port), timeout=remaining(deadline)))
+            async with asyncio.timeout(remaining(deadline)):
+                await loop.sock_connect(sock, (host, port))
         except OSError as error:
-            errors.append("connect: %s" % error)
+            sock.close()
+            return None, None, "connect: %s" % error
+        return sock, time.monotonic() - started, None
+
+    return await asyncio.gather(*(connect() for _ in range(count)))
+
+
+def report_delays(label, delays):
+    if delays:
+        delays = sorted(delays)
+        p95 = delays[(95 * len(delays) + 99) // 100 - 1]
+        print("# %s ms: min=%.1f p95=%.1f max=%.1f" % (label, 1000 * delays[0], 1000 * p95, 1000 * delays[-1]))
+
+
+deadline = time.monotonic() + LOAD_SECONDS
+connections = asyncio.run(connect_burst(deadline))
+socks = [sock for sock, _, _ in connections if sock is not None]
+connect_delays = [delay for _, delay, _ in connections if delay is not None]
+errors = [error for _, _, error in connections if error is not None]
+reply_delays = []
+try:
     for index, sock in enumerate(socks):
         try:
             sock.settimeout(remaining(deadline))
+            started = time.monotonic()
             sock.sendall(b"%d\n" % index)
             data = b""
             while not data.endswith(b"\n"):
@@ -56,7 +81,7 @@ try:
                     break
                 data += part
             if data == b"ok %d\n" % index:
-                answered += 1
+                reply_delays.append(time.monotonic() - started)
             else:
                 errors.append("connection %d: %r" % (index, data))
         except OSError as error:
@@ -64,6 +89,8 @@ try:
 finally:
     for sock in socks:
         sock.close()
-print("opened %d answered %d" % (len(socks), answered))
+print("opened %d answered %d" % (len(socks), len(reply_delays)))
+report_delays("TCP connect", connect_delays)
+report_delays("echo response", reply_delays)
 for line in errors[:5]:
     print("# " + line)

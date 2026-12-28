@@ -295,6 +295,118 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(small.works[0]["weight"], 1)
         self.assertFalse(any("will not finish" in line for line in small.lines))
 
+    def stryker_history(self, name, source, statuses, elapsed, budget=None):
+        source_name = "large.ts"
+        path = self.runs / name
+        path.mkdir()
+        store.write_json(path / "plan.json", {
+            "project": "p", "kind": "m", "adapter": "stryker-js", "options": {}, "timeout_seconds": 1800,
+            "selection": {"targets": [source_name],
+                          "split_sources": {source_name: "%d %d" % posix_cksum(source.read_bytes())}},
+        })
+        report = model.new_report({"seconds": elapsed})
+        mutants = [model.new_mutant(str(line), source_name, "m", status, line)
+                   for line, status in enumerate(statuses, 1)]
+        for line, mutant in enumerate(mutants, 1):
+            mutant["location"]["end"] = {"line": line}
+        partial = "Pending" in statuses
+        report["mutation"] = model.new_mutation("stryker-js", mutants, model.PARTIAL if partial else model.COMPLETE,
+                                               "per-mutant", plan_size=len(mutants), reused=0)
+        if budget is not None:
+            rate, remaining = budget
+            report["mutation"].update(seconds_per_mutant_estimate=rate, budget_remaining_seconds=remaining)
+            report["stages"].append(dict(model.new_stage("test", "fail"), cause="mutation_budget_exceeded"))
+        elif partial:
+            report["stages"].append(dict(model.new_stage("test", "fail"), cancelled=True))
+        model.write_report(path / "report.json", report)
+
+    def stryker_plan(self, source, timeout, split="auto", **options):
+        self.profile.timeout_seconds = timeout
+        self.profile.options = {}
+        self.profile.workdir = "."
+        name = "large.ts"
+        with mock.patch("progon.snapshot.snapshot_files", return_value={name: source}):
+            return cli._plan(self.config, self.profile, StrykerJsAdapter(), {"targets": [name]},
+                             dict(options, split=split), [name], None)
+
+    def test_sparse_stryker_sample_does_not_extrapolate_its_whole_elapsed_time_per_mutant(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("complete", source, ["Killed"] * 10, 300)
+        self.stryker_history("recent-partial", source, ["Killed"] + ["Pending"] * 9, 500)
+
+        plan = self.stryker_plan(source, 1800)
+
+        self.assertFalse(plan.grouped)
+        self.assertIn("estimated 13m", plan.lines[0])
+
+    def test_stryker_retry_auto_sizes_parts_with_the_time_remaining_after_setup(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("a-old-refusal", source, ["Pending"] * 10, 1300, budget=(105, 500))
+        self.stryker_history("z-new-refusal", source, ["Pending"] * 10, 800, budget=(105, 1000))
+
+        plan = self.stryker_plan(source, 1800)
+        self.assertEqual(len(plan.selections), 2)
+        self.assertEqual([work["weight"] for work in plan.works], [5, 5])
+        self.assertEqual(self.stryker_plan(source, 1800, split=None).selections, plan.selections)
+        single = self.stryker_plan(source, 1800, split=None, no_split=True)
+        self.assertFalse(single.grouped)
+        self.assertTrue(any(line.startswith("warning:") for line in single.lines))
+        # A larger timeout gets the same observed 800s setup estimate and a larger mutation budget.
+        self.assertFalse(self.stryker_plan(source, 2800).grouped)
+
+    def test_stryker_warns_for_each_part_when_mutation_and_setup_together_exceed_the_timeout(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("budget-refusal", source, ["Pending"] * 10, 800, budget=(105, 1000))
+
+        # Five mutants take 525 s in each part, plus 800 s of setup.
+        plan = self.stryker_plan(source, 1200, split=2)
+
+        self.assertEqual(len(plan.selections), 2)
+        warned_parts = [int(line.split()[2]) for line in plan.lines if line.startswith("warning: part ")]
+        self.assertEqual(warned_parts, [1, 2])
+
+    def test_stryker_reuses_setup_when_the_previous_run_had_no_remaining_budget(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("budget-refusal", source, ["Pending"] * 10, 1800, budget=(0.65, 0))
+
+        # A retry has six seconds beyond setup. Ten subsecond mutants need 6.5 seconds.
+        plan = self.stryker_plan(source, 1806)
+
+        self.assertEqual(len(plan.selections), 2)
+        self.assertEqual([work["weight"] for work in plan.works], [5, 5])
+
+    def test_stryker_auto_leaves_a_changed_file_out_of_the_old_budget_plan(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("budget-refusal", source, ["Pending"] * 10, 800, budget=(105, 1000))
+        source.write_text("x--;\n" * 10)
+
+        plan = self.stryker_plan(source, 1800)
+
+        self.assertFalse(plan.grouped)
+        self.assertEqual(plan.selections[0]["targets"], ["large.ts"])
+
+    def test_stryker_auto_preserves_files_missing_from_the_previous_mutant_plan(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        new = self.root / "new.ts"
+        new.write_text("y++;\n")
+        self.stryker_history("budget-refusal", source, ["Pending"] * 10, 800, budget=(105, 1000))
+        self.profile.timeout_seconds = 1800
+        self.profile.options = {}
+        files = {"large.ts": source, "new.ts": new}
+        targets = list(files)
+
+        with mock.patch("progon.snapshot.snapshot_files", return_value=files):
+            plan = cli._plan(self.config, self.profile, StrykerJsAdapter(), {"targets": targets},
+                             {"split": "auto"}, targets, None)
+
+        self.assertCountEqual([part["targets"] for part in plan.selections], [["large.ts"], ["new.ts"]])
+
     def test_split_takes_a_number_or_auto(self):
         self.assertEqual(cli._parse_run_args(["--split", "auto"]), ({"split": "auto"}, []))
         with self.assertRaises(UsageError):

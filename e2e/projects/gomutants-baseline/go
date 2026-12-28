@@ -3,9 +3,28 @@
 # Go: neither can see the failure that gomutants prints after its baseline call has returned.
 set -eu
 stream=/work/results/gomutants/stream.log
+child_pid=/work/.progon/diagnostic-child.pid
+if [ "${BASELINE_CHILD_PROBE:-}" = yes ] && [ "${1:-}" = test ] && [ ! -f diagnostic-fixture/patch-marker ]; then
+    read -r child < "$child_pid"
+    if { read -r stat < "/proc/$child/stat"; } 2>/dev/null; then
+        case "${stat##*) }" in
+            Z*) ;;
+            *) printf 'baseline comparison found a live diagnostic child\n' >&2; exit 1 ;;
+        esac
+    fi
+    main_record=/work/.progon/diagnostic-main-record
+    if [ ! -f "$main_record" ]; then mv calc/record.saved "$main_record"; fi
+    exec "$REAL_GO" "$@"
+fi
 if [ "${1:-}" = test ] && [ -f "$stream" ] &&
     grep -Eq '^(Measuring baseline[.][.][.])?gomutants: baseline test failed:' "$stream"; then
     "$REAL_GO" "$@" || :
+    if [ "${BASELINE_CHILD_PROBE:-}" = yes ]; then
+        sleep 600 &
+        printf '%s\n' "$!" > "$child_pid"
+        wait "$!"
+        exit $?
+    fi
     exec sleep 600
 fi
 exec "$REAL_GO" "$@"

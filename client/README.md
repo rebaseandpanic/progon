@@ -10,6 +10,7 @@ context on failures, not on raw logs.
 
 ```
 progon <project> <kind> [options] [narrowing...]   # e.g. progon api integ -run TestSearch ./internal/search/
+progon --group --part api unit --part app integration   # independent runs, one group id
 progon <project> <kind> --background               # return at once with a run id
 progon <project> <kind> --baseline-without fix.patch  # also run the selection with the patch reverted
 progon <project> mutation                          # a mutation kind: the diff to the main branch
@@ -184,9 +185,9 @@ A run command also says on stderr, once per command, each agent session variable
    the new ones (measured then and not a survivor, or absent from complete data)
    and apart those with nothing to compare (Pending or an error then, absent from
    incomplete data, no earlier run or no mutation result in it, an identity two
-   mutants share); a group compares all its parts with the previous group of the
+   mutants share); a split group compares all its parts with the previous split group of the
    project and kind whose parts have all ended.
-   For a finished run or group (a part's id: the group's view of that part),
+   For a finished run or split group (a split part's id gives its group's view of that part),
    `--survived` puts each mutant's handle first (the one
    `progon accept` takes), hides the survivors the registry beside the run's
    profile accepts (for a temporary profile in no git working tree, the registry of the
@@ -307,17 +308,23 @@ one score (the group's data is incomplete when a part's is: N and M are sums ove
 the parts that know them, unknown when a part has only a counter), one exit code (the worst part: infrastructure, then timeout, then not
 green). A part that fails is named with its part number and stage, and the group
 is not green. `progon check <project> <kind> --split N` shows the parts without
-contacting a VM. `--split auto` picks N: each part is aimed at 60% of `timeout_seconds`
-at the speed of the slowest of the last 5 finished runs of the same project, kind and basis
-of selection (diff, selected lines, named targets or default) that had no failed stage and measured at
-least one mutant; at most 4 parts and never more than the targets; without such a run at most 2 parts,
-and a run that qualifies for the history ([docs/profiles.md](docs/profiles.md): its weight comparable, its data complete, no stage failed) gives the next estimate its speed. A short run stays one plain run. Splitting only pays when the quota grants the N requests at the
+contacting a VM. `--split auto` uses comparable timing history, including usable progress from interrupted
+runs, and aims each part at 60% of the time available for mutations. Most selections use at most four parts.
+StrykerJS can divide a file by recorded mutant locations and account for setup time from an earlier budget
+refusal. Without a usable estimate, auto chooses at most two parts. A short run stays one plain run.
+Splitting only pays when the quota grants the N requests at the
 same time; when it does not, one run with more workers (`--cpu`,
 `--memory-mib`) is better. Which targets can be split is in
 [docs/profiles.md](docs/profiles.md#splitting-a-mutation-run) ("Splitting a mutation run").
 
+**Independent runs.** `progon --group --part api unit --part app integration` accepts a profile, kind, run options
+and narrowing in each part. Each part uses an ordinary grant and waits for quota independently. One summary lists
+the profile, kind, id, verdict, counters and first failure of each part. The worst part sets the command's exit code.
+Use the group id for `status`, `wait`, `show --failed` or `cancel`, and a part's run id for individual details.
+See [group options](docs/profiles.md#running-several-profiles-or-kinds-together).
+
 **Accepted survivors.** `progon accept <run|group> <handle>... --reason TEXT` accepts survivors of a
-finished run (a group: every part `finished`; a part's id resolves handles in its group) into the registry beside
+finished run or split group (every split part is `finished` and resolves handles in its group) into the registry beside
 the run's profile, `accepted/<project>.json` (a temporary profile in no git working tree: the registry of the
 repository the run snapshotted, `.progon/accepted/<project>.json`, its `.progon/` made when missing), written only inside the git repository of the working directory under
 the lock of its directory. It prints the registry's absolute path and the reminder to commit it. Every argument is
@@ -325,6 +332,8 @@ checked first: any refused one refuses the command, the registry is left as it w
 ([docs/model.md](docs/model.md), "Accepting survivors"). `--drop <handle|entry id>...` drops entries the same
 way: all or none, under the same lock, each entry named once. Handles and the rule for a reason:
 [docs/project-setup.md](docs/project-setup.md#accepting-survivors).
+
+For `--group`, mutation views and acceptance use the part run id and that part's registry.
 
 Raw reports and logs stay in the run directory (`~/.cache/progon/runs/<run>`)
 when a run is not green or `--keep` is given, until the run cache removes them (after 2 days by default:
@@ -420,7 +429,7 @@ reason in its `vms[].sources`, and nothing on stderr), 64 for a wrong argument, 
 | Code | Meaning |
 |---|---|
 | 0 | green: tests ran and none failed |
-| 1 | a negative verdict of the run and nothing else: tests failed, no test was executed, no mutant was measured, mutants of the plan were left unmeasured (`NOT GREEN (incomplete mutants)`), tests were left incomplete, a baseline was not confirmed, or a diff mutation run had nothing to mutate (no run is made) |
+| 1 | tests failed, no test was executed, no mutant was measured, mutants of the plan were left unmeasured (`NOT GREEN (incomplete mutants)`), tests were left incomplete, a baseline was not confirmed, or a diff mutation run had nothing to mutate (a `--group` part still has a report and run id) |
 | 2 | infrastructure failed: server, quota, image, fixture, preparation, baseline revert, collection, a release of the grant that did not finish (stage `release`, the run directory is kept), a broker refusal with `broker_refusal = "fail"` (reason `broker refused <code> <status>: <message>`, and `(<details>)` when the server keeps the refusal's details, e.g. the used, requested and limit CPU and memory of `budget_exceeded`), a runner that did not finish its script (killed in a stage or between two), any container of the request (runner, fixture, one the tests started) that was OOM-killed (not the runner of a mutation run whose tool outlived the kill with complete results: `docs/model.md`, "Stages"), a run with the broker that would be green but whose diagnostics could not be read after the release, a mutation tool a signal ended (whatever its report holds and whatever test failed), or whose exit is unknown, or that exited non-zero with mutants it never ran, and no failed test to say why (a failed initial test run of a tool that exited by itself is exit 1); or the run was cancelled (verdict `CANCELLED`); or an unexpected error in progon itself (`progon: internal error: <type>: <message>`, the traceback with `PROGON_TRACEBACK=1`) |
 | 3 | timeout: the whole run, or a test binary hit the per-test timeout |
 | 64 | usage or configuration error, found before a grant is requested (`progon check` contacts no VM; a run whose local checks passed may first ask the VMs for a newer client, and an installed package a VM refuses stops here, [docs/configuration.md](docs/configuration.md#updating-progon)); also a run's verdict `CONFIGURATION ERROR`: stage `config` (`client_outdated` from a VM, no `ssh` on PATH, the netrc file gone) |

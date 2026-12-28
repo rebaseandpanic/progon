@@ -25,6 +25,28 @@ line = 14
 message = "save: record"
 
 [[row]]
+kind = "busybox"
+args = ["--full", "--baseline-without", "e2e/projects/gomutants-baseline/marker.patch"]
+selection = "./..."
+verdict = "FAILED"
+exit = 1
+versions = ["go", "gomutants"]
+failed = 2
+stages.baseline-diagnostic = "ok"
+stages.baseline = "ok"
+stages.baseline-comparison-diagnostic = "ok"
+baseline = { holds = false, failed_without = 2 }
+[[row.failure]]
+name = "baseline test run"
+suite = "gomutants"
+message = "baseline diagnostic incomplete: the diagnostic process was killed"
+[[row.failure]]
+name = "TestSaveOnce"
+suite = "example.com/mgo/calc"
+line = 14
+message = "save: record"
+
+[[row]]
 kind = "legacy"
 args = ["--full"]
 selection = "./..."
@@ -51,6 +73,28 @@ exit = 1
 versions = ["go", "gomutants"]
 failed = 2
 stages.baseline-diagnostic = "ok"
+[[row.failure]]
+name = "baseline test run"
+suite = "gomutants"
+message = "baseline diagnostic incomplete: the remaining run time expired"
+[[row.failure]]
+name = "TestSaveOnce"
+suite = "example.com/mgo/calc"
+line = 14
+message = "save: record"
+
+[[row]]
+kind = "deadline"
+args = ["--full", "--baseline-without", "e2e/projects/gomutants-baseline/marker.patch"]
+selection = "./..."
+verdict = "FAILED"
+exit = 1
+versions = ["go", "gomutants"]
+failed = 2
+stages.baseline-diagnostic = "ok"
+stages.baseline = "absent"
+baseline = { holds = false }
+summary_lines = ["baseline: not run (the baseline diagnostic used the remaining run budget)"]
 [[row.failure]]
 name = "baseline test run"
 suite = "gomutants"
