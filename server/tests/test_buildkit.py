@@ -234,6 +234,18 @@ class StartTest(BuildkitCase):
                          ("derive_failed", "ERROR: failed to solve: process did not complete successfully"))
         self.assertEqual(self.site.docker.created, [])
 
+    def test_a_successful_derive_without_an_image_refuses_to_start_the_run(self):
+        with mock.patch.object(self.site.docker, "build_image", return_value=None) as build:
+            code, document, _ = self.start()
+
+        build.assert_called_once()
+        tag = build.call_args.args[0]
+        self.assertTrue(tag.startswith("progon-buildkit:"))
+        self.assertEqual((code, document["error"]["code"]), (12, "buildkit_failed"))
+        details = document["error"]["details"]
+        self.assertEqual((details["reason"], details["image"]), ("derive_failed", tag))
+        self.assertEqual(self.site.docker.created, [])
+
     def test_runner_is_told_the_daemon_address_and_the_builder(self):
         self.site.ok(self.start())
         daemon = self.site.docker.inspect_container(self.prefix + "buildkit")
