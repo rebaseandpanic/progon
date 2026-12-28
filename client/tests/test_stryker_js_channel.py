@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from progon import script
-from progon.adapters.base import STATE_FAILED, STATE_OK
+from progon.adapters.base import STATE_FAILED, STATE_OK, Export
 from progon.adapters.stryker_js import BUDGET_REPORT, INCREMENTAL, TIMING_REPORT, StrykerJsAdapter, VERSION_FILE
 
 
@@ -65,7 +65,12 @@ class BudgetAndResumeTest(unittest.TestCase):
         shutil.copyfile(fixture, self.root / "mutation.json")
         for version, timing, expected in (
             ("10.1.1", {"setup": 800, "execution": 525}, (800, 525)),
+            ("10.1.1", {"setup": 0, "execution": 0.5}, (0, 0.5)),
             ("10.1.1", {"setup": 800, "execution": "525"}, (None, None)),
+            ("10.1.1", {"setup": -1, "execution": 525}, (None, None)),
+            ("10.1.1", {"setup": 800, "execution": 0}, (None, None)),
+            ("10.1.1", {"setup": 800, "execution": float("inf")}, (None, None)),
+            ("10.1.1", {"setup": False, "execution": 525}, (None, None)),
             ("11.0.0", {"setup": 800, "execution": 525}, (None, None)),
         ):
             with self.subTest(version=version, timing=timing):
@@ -75,6 +80,19 @@ class BudgetAndResumeTest(unittest.TestCase):
                 self.assertEqual(failures, [])
                 self.assertEqual((mutation.get("mutation_setup_seconds"), mutation.get("mutation_execution_seconds")),
                                  expected)
+
+    def test_completed_report_omits_timing_that_changed_during_collection(self):
+        fixture = Path(__file__).parent / "fixtures/mutation/stryker-js/mutation.json"
+        shutil.copyfile(fixture, self.root / "mutation.json")
+        (self.root / VERSION_FILE).write_text("10.1.1")
+        (self.root / TIMING_REPORT).write_text('{"setup": 800, "execution": 525}')
+        export = Export(sent=True, marker={"changed": ["results/" + self.root.name + "/" + TIMING_REPORT]})
+
+        _, failures, mutation = StrykerJsAdapter().collect(self.root, {}, {"budget_plugins": []}, export)
+
+        self.assertEqual(failures, [])
+        self.assertNotIn("mutation_execution_seconds", mutation)
+        self.assertNotIn("mutation_setup_seconds", mutation)
 
     def test_repartitioned_part_gets_verified_outcomes_inside_its_new_span(self):
         documents = []

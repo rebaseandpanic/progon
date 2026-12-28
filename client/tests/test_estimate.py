@@ -442,13 +442,19 @@ class PlanTest(unittest.TestCase):
     def test_stryker_auto_leaves_a_changed_file_out_of_the_old_budget_plan(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)
-        self.stryker_history("budget-refusal", source, ["Pending"] * 10, 800, budget=(105, 1000))
+        self.stryker_history("z-stale-refusal", source, ["Pending"] * 10, 800, budget=(105, 1000))
         source.write_text("x--;\n" * 10)
 
         plan = self.stryker_plan(source, 1800)
 
         self.assertFalse(plan.grouped)
         self.assertEqual(plan.selections[0]["targets"], ["large.ts"])
+
+        self.stryker_history("a-compatible", source, ["Killed"] * 10, 300)
+        plan = self.stryker_plan(source, 1800)
+        self.assertFalse(plan.grouped)
+        self.assertEqual(plan.works[0]["weight"], 10)
+        self.assertNotIn("setup", plan.lines[0])
 
     def test_stryker_auto_ignores_incompatible_timing_and_census(self):
         source = self.root / "large.ts"
