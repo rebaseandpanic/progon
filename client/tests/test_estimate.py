@@ -430,14 +430,15 @@ class PlanTest(unittest.TestCase):
         source.write_text("x++;\n" * 100)
         self.stryker_history("budget-refusal", source, ["Pending"] * 100, 800, budget=(105, 1000))
 
-        # A retry has 106 seconds left for mutation. One mutant fits, but a hundred
-        # runs would each spend 800 seconds preparing the same project.
-        plan = self.stryker_plan(source, 906)
-
-        self.assertEqual([work["weight"] for work in plan.works], [25, 25, 25, 25])
-        warnings = [line for line in plan.lines if line.startswith("warning:")]
-        self.assertEqual(len(warnings), 4)
-        self.assertTrue(all("raise --timeout" in line for line in warnings))
+        # A retry has 105 or 106 seconds left for mutation. One mutant fits, but a
+        # hundred runs would each spend 800 seconds preparing the same project.
+        for timeout in (905, 906):
+            with self.subTest(timeout=timeout):
+                plan = self.stryker_plan(source, timeout)
+                self.assertEqual([work["weight"] for work in plan.works], [25, 25, 25, 25])
+                warnings = [line for line in plan.lines if line.startswith("warning:")]
+                self.assertEqual(len(warnings), 4)
+                self.assertTrue(all("raise --timeout" in line for line in warnings))
 
     def test_stryker_auto_leaves_a_changed_file_out_of_the_old_budget_plan(self):
         source = self.root / "large.ts"
