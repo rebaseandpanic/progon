@@ -707,19 +707,46 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         self.assertEqual(mutation["reused"], 1)
 
     def test_baseline_reuses_are_attributed_when_fresh_entries_explain_the_completions(self):
-        kept = gm_entry(5, 7, "<", "<=", status="LIVED", type_="A")
-        fresh = gm_entry(5, 7, "<", "<=", type_="B")
         other = gm_entry(6, 1, ">", ">=", status="TIMED OUT", type_="C")
-        console = ["Discovering mutants... 3 found", "Cache: 2 mutant outcomes reused",
-                   gm_line(1, 1, "KILLED", "calc.go:5:7", "<" + GM_ARROW + "<=")]
-        for entries in ([kept, fresh, other], [fresh, kept, other]):
-            with self.subTest(first=entries[0]["type"]):
-                mutation = self.collect(entries, console, given=[kept, other])
+        for original, replacement in (("<", "<="), ('"before"', '"left → right"')):
+            kept = gm_entry(5, 7, original, replacement, status="LIVED", type_="A")
+            fresh = gm_entry(5, 7, original, replacement, type_="B")
+            console = ["Discovering mutants... 3 found", "Cache: 2 mutant outcomes reused",
+                       gm_line(1, 1, "KILLED", "calc.go:5:7", original + GM_ARROW + replacement)]
+            for entries in ([kept, fresh, other], [fresh, kept, other]):
+                with self.subTest(replacement=replacement, first=entries[0]["type"]):
+                    mutation = self.collect(entries, console, given=[kept, other])
 
-                self.assertEqual({m["mutatorName"]: m["status"] for m in mutation["mutants"]},
-                                 {"A": "Survived", "B": "Killed", "C": "Timeout"})
-                self.assertEqual((mutation["reused"], mutation["unlisted"], mutation["ambiguous_console_results"]),
-                                 (2, 0, 0))
+                    self.assertEqual({m["mutatorName"]: m["status"] for m in mutation["mutants"]},
+                                     {"A": "Survived", "B": "Killed", "C": "Timeout"})
+                    self.assertEqual((mutation["reused"], mutation["unlisted"], mutation["ambiguous_console_results"]),
+                                     (2, 0, 0))
+
+    def test_a_complete_group_can_include_an_unchanged_checkpoint(self):
+        old = gm_entry(5, 7, "<", "<=", type_="A")
+        fresh = gm_entry(5, 7, "<", "<=", status="LIVED", type_="B")
+        reused = gm_entry(6, 1, ">", ">=", type_="C")
+        console = ["Discovering mutants... 3 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 2, "KILLED", "calc.go:5:7", "<" + GM_ARROW + "<="),
+                   gm_line(2, 2, "LIVED", "calc.go:5:7", "<" + GM_ARROW + "<=")]
+
+        mutation = self.collect([old, fresh, reused], console, given=[old, reused])
+
+        self.assertEqual([(m["mutatorName"], m["status"]) for m in mutation["mutants"]], [("B", "Survived")])
+        self.assertEqual((mutation["reused"], mutation["unlisted"], mutation["ambiguous_console_results"]), (1, 2, 0))
+
+    def test_a_multiline_edit_can_make_an_exact_completion_ambiguous(self):
+        preview = "<" + GM_ARROW + "<="
+        old = gm_entry(5, 7, preview + "\nnext line", "", type_="A")
+        fresh = gm_entry(5, 7, "<", "<=", type_="B")
+        console = ["Discovering mutants... 2 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 1, "KILLED", "calc.go:5:7", preview)]
+
+        mutation = self.collect([old, fresh], console, given=[old])
+
+        self.assertEqual([(m["mutatorName"], m["status"]) for m in mutation["mutants"]],
+                         [("A", "Killed"), ("B", "Killed")])
+        self.assertEqual(mutation["ambiguous_console_results"], 1)
 
     def test_exact_retry_attributes_an_identical_edit_to_the_fresh_mutator(self):
         kept = gm_entry(5, 7, "<", "<=", status="LIVED", type_="A")
@@ -1622,12 +1649,14 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
         self.assertEqual([(t["name"], t["rawStatus"]) for t in tests], [("baseline test run", "initial-run")])
 
     def test_an_image_without_a_diagnostic_tool_keeps_the_main_failure(self):
+        _, _, no_budget, _, _ = self.run_fragment(timeout_seconds=1)
         for missing in ("timeout", "setsid"):
             with self.subTest(missing=missing):
                 argv, _, status, _, directory = self.run_fragment(missing_tool=missing)
 
                 self.assertIsNone(argv)
                 self.assertTrue(status.startswith("incomplete: "), status)
+                self.assertNotEqual(status, no_budget)
                 tests, _, _ = GomutantsAdapter().collect(directory / "results/gomutants", {}, {})
                 self.assertEqual([(t["name"], t["rawStatus"]) for t in tests], [("baseline test run", "initial-run")])
                 self.assertFalse((directory / "results/gomutants/baseline-rerun.log").exists())
@@ -1684,9 +1713,19 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
                 if at_deadline:
                     self.assertFalse(report["baseline"]["holds"])
                     self.assertEqual(report["baseline"].get("skip_reason"), "diagnostic_budget")
+                    self.assertTrue(report["baseline"]["line"])
                 else:
                     self.assertEqual([t["name"] for t in report["baseline"]["tests_without"]],
                                      ["baseline test run", "TestSaveOnce"])
+
+    @unittest.skipUnless(shutil.which("git") or shutil.which("patch"), "comparison needs git or patch")
+    def test_comparison_starts_when_the_tool_already_reported_its_baseline_failure(self):
+        argv, _, status, _, directory = self.run_fragment(version="gomutants v0.8.0", compare_patch=True)
+
+        self.assertIsNone(argv)
+        self.assertEqual(status, "shown")
+        self.assertFalse((directory / "repo/patched.txt").is_file())
+        self.assertTrue((directory / "results/gomutants-baseline/stream.log").is_file())
 
     @unittest.skipUnless(Path("/proc/self/stat").is_file(), "requires Linux process state")
     @unittest.skipUnless(shutil.which("git") or shutil.which("patch"), "comparison needs git or patch")
