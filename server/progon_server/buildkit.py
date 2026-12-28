@@ -221,25 +221,25 @@ def runner_image(ctx, grant, base, stop=None):
     # A new base (the tag pulled again), runner or range is a new image; an unchanged one is reused.
     digest = hashlib.sha256(("%s\n%s" % (base["Id"], dockerfile)).encode()).hexdigest()[:16]
     tag = "%s:%s" % (DERIVED_REPOSITORY, digest)
+    labels = {DERIVED_LABEL: base["Id"], **imageownership.build_labels(ctx.root)}
     options = {"stop": stop} if stop is not None else {}
     image = ctx.docker.image_inspect(tag, **options)
-    if image is not None:
-        imageownership.note_derived_use(cache, image, ctx.now())
-        return image
-    try:
-        labels = {DERIVED_LABEL: base["Id"], **imageownership.build_labels(ctx.root)}
-        ctx.docker.build_image(tag, dockerfile, labels, DERIVE_SECONDS, **options)
-    except ProgonError as exc:
-        details = {"image": tag, "reason": "derive_failed", "build_error": exc.message}
-        if exc.details.get("stderr"):
-            details["stderr"] = exc.details["stderr"]
-        raise ProgonError("buildkit_failed", "the buildkit daemon's image could not be built", details)
-    image = ctx.docker.image_inspect(tag, **options)
-    if image is None:
-        raise ProgonError("buildkit_failed", "the buildkit daemon's image is absent after its build",
-                          {"image": tag, "reason": "derive_failed"})
-    imageownership.note_derived_use(cache, image, ctx.now(), created=True)
-    grants.record(ctx, grant, "buildkit_image_derived", tag)
+    build_needed = image is None
+    if build_needed:
+        try:
+            ctx.docker.build_image(tag, dockerfile, labels, DERIVE_SECONDS, **options)
+        except ProgonError as exc:
+            details = {"image": tag, "reason": "derive_failed", "build_error": exc.message}
+            if exc.details.get("stderr"):
+                details["stderr"] = exc.details["stderr"]
+            raise ProgonError("buildkit_failed", "the buildkit daemon's image could not be built", details)
+        image = ctx.docker.image_inspect(tag, **options)
+        if image is None:
+            raise ProgonError("buildkit_failed", "the buildkit daemon's image is absent after its build",
+                              {"image": tag, "reason": "derive_failed"})
+    imageownership.note_derived_use(cache, image, ctx.now(), owner_labels=labels)
+    if build_needed:
+        grants.record(ctx, grant, "buildkit_image_derived", tag)
     return image
 
 

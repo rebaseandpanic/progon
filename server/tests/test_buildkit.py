@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon_server import buildkit
+from progon_server import buildkit, config, imageownership, imagestore, store
 from progon_server.errors import ProgonError
 from tests.support import SERVER_TOML, Site, option_values
 
@@ -50,6 +50,78 @@ class BuildkitCase(unittest.TestCase):
 
     def created(self, name):
         return [args for args in self.site.docker.created if option_values(args, "--name") == [self.prefix + name]]
+
+
+class DerivedImageUseTest(BuildkitCase):
+    toml = "image_gc_keep_seconds = 60\n" + BUILDKIT_TOML
+
+    def setUp(self):
+        super().setUp()
+        self.docker = self.site.docker
+        self.docker.info.update(DockerRootDir=str(self.site.root), DriverStatus=[])
+        imagestore.register_root(self.site.image_store, self.site.root)
+        self.ctx = self.site.context(self.site.root, config.load(self.site.root))
+        self.record = store.read_grant(self.site.root, self.gid)
+        self.base = self.docker.image_inspect(BUILDKIT_IMAGE)
+
+    def use(self, stop=None):
+        return buildkit.runner_image(self.ctx, self.record, self.base, stop=stop)
+
+    def built_image(self):
+        [(tag, _, _)] = self.docker.builds
+        image = self.docker.images[tag]
+        image["CreatedEpoch"] = int(self.site.clock.now)
+        return image
+
+    def eligible(self):
+        return self.site.ok(self.site.call("gc", "--dry-run"))["owned_images"]["eligible"]
+
+    def assert_reuse_restores_collection(self, expected_id):
+        self.site.clock.advance(61)
+        self.assertEqual(self.use()["Id"], expected_id)
+        self.assertEqual(len(self.docker.builds), 1)
+        self.site.ok(self.site.call("release", *self.site.cred(self.grant)))
+        self.assertEqual(self.eligible(), 0)
+        self.site.clock.advance(61)
+        self.assertEqual(self.eligible(), 1)
+
+    def test_reuse_recovers_a_mark_when_cancellation_interrupts_the_first_inspection(self):
+        inspect = self.docker.image_inspect
+
+        def inspect_with_cancellation(ref, stop=None):
+            if stop is not None:
+                imagestore.check_stop(stop)
+            return inspect(ref, stop=stop)
+
+        with mock.patch.object(self.docker, "image_inspect", inspect_with_cancellation):
+            with self.assertRaises(imagestore.Stopped) as caught:
+                self.use(stop=lambda: "cancelled" if self.docker.builds else None)
+        self.assertEqual(caught.exception.reason, "cancelled")
+        self.assert_reuse_restores_collection(self.built_image()["Id"])
+
+    def test_reuse_recovers_a_mark_when_the_first_write_could_not_open_the_stamp(self):
+        touch = Path.touch
+
+        def unavailable_stamp(path, *args, **kwargs):
+            if path.parent.name == imageownership.DERIVED_USES:
+                raise PermissionError("image store unavailable")
+            return touch(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "touch", unavailable_stamp):
+            image_id = self.use()["Id"]
+        self.assertEqual(self.built_image()["Id"], image_id)
+        self.assert_reuse_restores_collection(image_id)
+
+    def test_reuse_does_not_make_an_image_for_a_different_base_collectible(self):
+        # A cache hit at the expected tag has labels for a different base and no usage mark in this store.
+        with mock.patch.object(Path, "touch", side_effect=PermissionError("image store unavailable")):
+            self.use()
+        image = self.built_image()
+        image["Config"]["Labels"][buildkit.DERIVED_LABEL] = "sha256:" + "8" * 64
+        self.assertEqual(self.use()["Id"], image["Id"])
+        self.site.ok(self.site.call("release", *self.site.cred(self.grant)))
+        self.site.clock.advance(61)
+        self.assertEqual(self.eligible(), 0)
 
 
 class StartTest(BuildkitCase):

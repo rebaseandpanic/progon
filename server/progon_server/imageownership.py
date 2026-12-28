@@ -171,12 +171,19 @@ def _refresh_references(item, image, previous, before, manifest_ref):
     return updated
 
 
-def note_derived_use(cache, image, now, *, created=False):
+def note_derived_use(cache, image, now, *, owner_labels):
+    """Refresh a derived image's usage stamp, creating it only for the expected root and base."""
     image_id = image.get("Id")
     if cache is not None and isinstance(image_id, str) and IMAGE_ID.fullmatch(image_id):
         stamp = cache.parent / DERIVED_USES / image_id.removeprefix("sha256:")
         with contextlib.suppress(OSError):
-            if created:
+            try:
+                os.utime(stamp, (now, now))
+            except FileNotFoundError:
+                labels = (image.get("Config") or {}).get("Labels")
+                if not isinstance(labels, dict) or any(labels.get(key) != value for key, value in owner_labels.items()):
+                    return
                 store.make_private_dirs(stamp.parent)
-                stamp.touch()
-            os.utime(stamp, (now, now))
+                with contextlib.suppress(FileExistsError):
+                    stamp.touch(exist_ok=False)
+                os.utime(stamp, (now, now))

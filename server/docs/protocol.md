@@ -1881,7 +1881,8 @@ the run container:
   first range the host's `/etc/subuid` and `/etc/subgid` allot to the runner user (by login name or number). A RUN
   step as root is the runner uid on the host; a step's other users are ids of the runner's own ranges. The server
   builds that image with `docker build --network none` when the host has none for this base, runner and ranges,
-  records `buildkit_image_derived`, and reuses it afterwards (a host image like `buildkit_image`, kept). A runner
+  records `buildkit_image_derived`, and reuses it afterwards. Reuse updates the image's collection age and can
+  restore a missing usage mark when the image's root and base labels match this build. A runner
   uid or gid 0, or a range of fewer than 65536 ids, refuses `buildkit_unavailable` (exit 4, `details.reason`
   `runner_is_root` / `no_subordinate_ids`); a failed build is `buildkit_failed` with `details.reason`
   `derive_failed` and the build's stderr. The server does not check that ranges of different accounts

@@ -519,6 +519,8 @@ pass also removes proven dangling grant build steps using retained history and t
 The classic Docker image store can omit the tag timestamp. A named pull with an absent or changed timestamp stays
 because another client could have pulled the same ID and name again. `owned_images.retained_unproven_pull` in `gc`
 and `gc --dry-run` counts images this check alone kept in that pass, when the count is nonzero.
+Reusing a derived BuildKit image can restore a missing usage mark when its labels match the deriving root and
+the expected base image.
 
 Progon inspects the image immediately before unforced removal by ID with `--no-prune`; an external Docker
 client can still lose a single tag it adds between those operations. Operators who need the periodic collector

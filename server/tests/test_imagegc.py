@@ -238,7 +238,8 @@ class ImageGCTest(unittest.TestCase):
         image = {"Id": image_id, "CreatedEpoch": int(self.site.clock.now),
                  "Config": {"Labels": {"progon.image.root": root, "progon.buildkit.base": "base"}}}
         self.docker.images[tag] = image
-        imageownership.note_derived_use(self.cache, image, self.site.clock.now, created=True)
+        imageownership.note_derived_use(self.cache, image, self.site.clock.now,
+                                        owner_labels={"progon.image.root": root, "progon.buildkit.base": "base"})
         bound = imagestore.Store(self.site.image_store, self.docker.info["ID"])
         key = "a" * 64
         bound.write_record(key, {"key": key, "image_id": "sha256:" + "d" * 64, "builder": image_id})
