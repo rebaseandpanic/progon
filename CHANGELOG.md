@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.37.0 - 2026-12-28
 
 - Added: `--group` runs independent profiles and kinds with per-part filters and quota waits, one compact summary and the worst exit code. (progon-93)
 - Fixed: StrykerJS automatic splits use the setup time from a previous budget refusal and weigh partial timings by how much they measured. (progon-612)
@@ -600,12 +600,16 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.24.0 - 2026-12-28
 
 - Fixed: image folder uploads reserve disk in windows shared across files, reducing Docker inventory calls on busy servers. (progon-590)
 - Added: periodic age and disk-pressure eviction for Docker images the server can prove it owns, with an operator dry-run mode. (progon-22.5)
 - Fixed: image steps keep a completed backing measurement when its final operation finishes after the local inventory deadline. (progon-597)
 - Fixed: the mapped-port relay keeps opening other listeners when it cannot create or register one socket, and retries the failed listener on the next sync. (progon-619)
+
+#### Upgrade notes
+
+- Enable systemd user lingering for the server's SSH user so the GC timer can run after logout. The installer enables a timer per root. Set `image_gc_mode = "dry-run"` to report image candidates without removing them. (progon-22.5)
 
 ### 0.23.0 - 2026-12-28
 
