@@ -38,6 +38,7 @@ import fnmatch
 import json
 import posixpath
 import re
+from collections import Counter
 from pathlib import Path
 
 from .. import model, state
@@ -67,6 +68,7 @@ CONFIG_NAMES = tuple("%s.%s" % (stem, ext) for stem in ("stryker.conf", ".stryke
                                                          ".stryker.config") for ext in ("json", "js", "mjs", "cjs"))
 DEFAULT_EVENTS = "reports/mutation/events"  # eventReporter.baseDir's default, relative to the working directory
 EVENT_RE = re.compile(r"^(\d+)-(\w+)\.json$")
+SOURCE_MISMATCH = "split-source-mismatch.txt"
 
 
 def _bool_option(value, fail, key):
@@ -124,7 +126,63 @@ def _target_weights(targets, profile, files):
     return units[::-1]
 
 
+def _literal_ranges(patterns, local):
+    """Canonical ranges for literal, workdir-relative targets. Leave ordered glob selections to Stryker."""
+    ranges = {}
+    for pattern in patterns:
+        path, suffix = targets_module.split_span(pattern)
+        if path not in local or pattern.startswith("!") or any(c in path for c in "*?[]{}!,"):
+            return None
+        span = targets_module.LINE_RANGE_RE.fullmatch(suffix)
+        count = len(targets_module.text_lines(local[path].read_bytes()))
+        first, last = map(int, span.groups()) if span else (1, count)
+        if not 1 <= first <= last <= count:
+            if count or span:
+                return None
+        else:
+            ranges.setdefault(path, []).append((first, last))
+    return {path: targets_module.merge_ranges(spans) for path, spans in ranges.items()}
+
+
+def _observed_lines(history, local, checksums):
+    """For each covered line use the newest plan that selected it, including lines with zero mutants."""
+    weights, crossing = {}, {}
+    for patterns, counts, previous in history:
+        selected = _literal_ranges(patterns, local)
+        for path, spans in (selected or {}).items():
+            if checksums.get(path) != previous.get(path) or path not in checksums:
+                continue
+            lines = weights.setdefault(path, {})
+            measured = Counter()
+            for (file, first, last), count in counts.items():
+                if file == path and any(a <= first <= last <= b for a, b in spans):
+                    measured[first] += count
+                    crossing.setdefault(path, set()).update(range(first + 1, last + 1))
+            for first, last in spans:
+                for line in range(first, last + 1):
+                    lines.setdefault(line, measured[line])
+    return weights, crossing
+
+
+def _line_parts(ranges, weights, capacity, crossing):
+    """Cut contiguous spans near capacity while keeping every selected line in exactly one range."""
+    units = []
+    for path, spans in ranges.items():
+        for first, last in spans:
+            start, total = first, 0
+            for line in range(first, last + 1):
+                amount = weights[path][line] if weights else 1
+                if total and amount and total + amount > capacity and line not in crossing.get(path, ()):
+                    units.append(("%s:%d-%d" % (path, start, line - 1), total))
+                    start, total = line, 0
+                total += amount
+            units.append(("%s:%d-%d" % (path, start, last), total))
+    return units
+
+
 class StrykerJsAdapter(MutationAdapter):
+    resume_across_parts = True
+
     def early_oom_phase(self, phase, activity, quiet):
         if "DryRunExecutor Starting initial test run" in (activity or ""):
             return "initial test run"
@@ -181,7 +239,51 @@ class StrykerJsAdapter(MutationAdapter):
     def shared_target(self, target):
         return target.startswith("!")
 
+    def refine_split(self, profile, selection, files, runs_dir, wanted, rate, runs):
+        """Return smaller units for a concrete file or range whose weight would make a part too large."""
+        import math
+        from .. import estimate
+        from .stryker_net import posix_cksum
+
+        local = {name: Path(path) for name, path in targets_module.under_workdir(files, profile).items()}
+        try:
+            ranges = _literal_ranges(selection["targets"], local)
+            if not ranges:
+                return None
+            history, mutant_rate, samples = estimate.line_history(runs_dir, profile, self.name)
+            checksums = {name: "%d %d" % posix_cksum(local[name].read_bytes()) for name in ranges}
+            observed, crossing = _observed_lines(history, local, checksums)
+        except OSError:
+            return None
+        selected = [(name, first, last) for name, spans in ranges.items() for first, last in spans]
+        lines = sum(last - first + 1 for _, first, last in selected)
+        if not all(line in observed.get(name, {}) for name, first, last in selected for line in range(first, last + 1)):
+            return None
+        count = sum(observed[name][line] for name, first, last in selected for line in range(first, last + 1))
+        if not count:
+            return None
+        rate, runs = mutant_rate, samples
+        if wanted is None and rate is None:
+            return None
+        if isinstance(wanted, int):
+            parts = wanted
+        elif rate is None:
+            parts = estimate.AUTO_PARTS_WITHOUT_ESTIMATE
+        else:
+            need = count * rate / (profile.timeout_seconds * estimate.AUTO_FILL)
+            parts = max(1, math.ceil(min(lines, need)))
+        # A part can contain several smaller ranges. More units than parts let the partition balance dense
+        # intervals against other files with a few mutants each.
+        capacity = max(1, count // parts)
+        units = _line_parts(ranges, observed, capacity, crossing)
+        if not units:
+            return None
+        selection["split_sources_expected"] = checksums
+        return units, rate, runs, "mutants"
+
     def part_selection(self, selection, targets):
+        if any(t not in selection["targets"] for t in targets):
+            return dict(selection, targets=targets)  # refine_split already resolved literal ranges in order
         return dict(selection, targets=[t for t in selection["targets"] if t in targets or self.shared_target(t)])
 
     def environment(self, profile, ctx):
@@ -230,6 +332,17 @@ class StrykerJsAdapter(MutationAdapter):
         expected = {name: ("%d %d" % posix_cksum(path.read_bytes())) if path.is_file() else "absent"
                     for name, path in ((n, Path(src) / prefix / n) for n in names)}
         selection["events"] = {"refused": refused, "dir": None if refused else directory, "configs": expected}
+        files = {path: Path(src) / prefix / path for target in selection.get("targets") or []
+                 if (path := targets_module.split_span(target)[0]) and not path.startswith(("/", "..", "!"))
+                 and (Path(src) / prefix / path).is_file()}
+        if files and _literal_ranges(selection["targets"], files):
+            selection["split_sources"] = {name: "%d %d" % posix_cksum(p.read_bytes()) for name, p in files.items()}
+        planned = selection.pop("split_sources_expected", {})
+        current = selection.get("split_sources") or {}
+        if planned and any(planned.get(path) != current.get(path) for path in files):
+            raise UsageError("stryker-js: a source changed after split planning, run again")
+        if planned:
+            selection["split_sources_required"] = True
         return {}
 
     def export_paths(self, profile, selection, ctx):
@@ -292,6 +405,69 @@ class StrykerJsAdapter(MutationAdapter):
         data = json.loads(path.read_text(encoding="utf-8"))
         return STATE_OK if any(file["mutants"] for file in data["files"].values()) else STATE_FAILED
 
+    def combine_resume(self, directories, target, selection, max_bytes):
+        """Seed a repartitioned run with checkpoint records fully within its own selection."""
+        selected = [(target.startswith("!"), *targets_module.split_span(target.lstrip("!")))
+                    for target in selection["targets"]]
+        document, files, conflicting, mixed_sources = None, {}, set(), set()
+        for directory in directories:
+            try:
+                data = json.loads((directory / INCREMENTAL).read_text(encoding="utf-8"))
+                if not isinstance(data["files"], dict):
+                    continue
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            if document is None:
+                document = dict(data, files={})
+            if (document.get("schemaVersion") != data.get("schemaVersion")
+                    or document.get("testFiles") != data.get("testFiles")):
+                continue
+            for path, file in data["files"].items():
+                if not isinstance(file, dict) or not isinstance(file.get("mutants"), list):
+                    continue
+                name = path.removeprefix(REPO_PREFIX)
+                previous, entries = files.setdefault(name, (file, {}))
+                if previous.get("source") != file.get("source"):
+                    mixed_sources.add(name)
+                    continue
+                for mutant in file["mutants"]:
+                    if not isinstance(mutant, dict) or _shape_problem(mutant):
+                        continue
+                    location = mutant.get("location") or {}
+                    start, end = location.get("start") or {}, location.get("end") or {}
+                    first, last = start.get("line"), end.get("line")
+                    if not (type(first) is int and type(last) is int and 0 < first <= last):
+                        continue
+                    if type(start.get("column")) is not int or type(end.get("column")) is not int:
+                        continue
+                    allowed = not selected
+                    for exclude, pattern, suffix in selected:
+                        span = targets_module.LINE_RANGE_RE.fullmatch(suffix)
+                        if (targets_module.glob_match(pattern, name) and
+                                (not span or int(span[1]) <= first <= last <= int(span[2]))):
+                            allowed = not exclude
+                    if not allowed:
+                        continue
+                    key = (first, start.get("column"), last, end.get("column"),
+                           mutant.get("mutatorName"), mutant.get("replacement"))
+                    if key in entries and entries[key]["status"] != mutant["status"]:
+                        conflicting.add((name, key))
+                    entries.setdefault(key, mutant)
+        if document is None:
+            return []
+        for name, (entry, mutants) in files.items():
+            picked = [value for key, value in mutants.items() if (name, key) not in conflicting]
+            if picked and name not in mixed_sources:
+                document["files"][name] = dict(entry, mutants=picked)
+        if not document["files"]:
+            return []
+        content = json.dumps(document).encode()
+        if max_bytes is not None and len(content) > max_bytes:
+            return []
+        target.mkdir(parents=True, exist_ok=True)
+        (target / INCREMENTAL).write_bytes(content)
+        return [INCREMENTAL]
+
     def prune_state(self, name, path):
         return prune_json(path, prune_mte_report) if name == INCREMENTAL else 0
 
@@ -316,6 +492,13 @@ class StrykerJsAdapter(MutationAdapter):
             argv += ["--mutate", ",".join(selection["targets"])]
         argv += profile.options["args"]
         lines = ['mkdir -p "%s"' % ctx.report_dir] + events_lines(selection, ctx)
+        for path, expected in (selection.get("split_sources") or {}).items():
+            lines.append("if [ \"$(cksum < %s | awk '{ print $1, $2 }')\" != %s ]; then printf '%%s\\n' %s >> %s; fi"
+                         % (quote([path]), quote([expected]), quote([path]),
+                            quote([ctx.report_dir + "/" + SOURCE_MISMATCH])))
+        if selection.get("split_sources_required"):
+            lines.append("if [ -s %s ]; then printf '1\\n' > %s; exit 0; fi"
+                         % (quote([ctx.report_dir + "/" + SOURCE_MISMATCH]), quote([ctx.exit_file])))
         if isolated:
             lines.append("rm -f %s" % quote([isolated]))
         return "\n".join(lines + [
@@ -333,6 +516,12 @@ class StrykerJsAdapter(MutationAdapter):
 
     def collect(self, report_dir, options, selection, export=None):
         report_dir = Path(report_dir)
+        mismatch = (report_dir / SOURCE_MISMATCH).is_file()
+        if mismatch and (selection or {}).get("split_sources_required"):
+            stage = model.new_stage("test", "fail", "prepare changed a source whose mutant spans were used to split",
+                                    report_dir / SOURCE_MISMATCH)
+            stage["cause"] = "mutation_split_source_changed"
+            return [], [stage], None
         stream = read_stream(report_dir / STREAM)
         tests = initial_failures(stream)
         problems = []
@@ -347,6 +536,8 @@ class StrykerJsAdapter(MutationAdapter):
             # a record of no id is a mutant of the plan not listed (unlisted: not measured), one of an id but not
             # readable its result lost
             result = {"tool": "stryker-js", "mutants": mutants}
+            if mismatch:
+                result["work_comparable"] = False
             if unreadable:
                 result.update(unreadable=unreadable, unlisted=nameless, completeness=model.PARTIAL,
                               incomplete_reason=unreadable_reason(unreadable))
@@ -381,6 +572,8 @@ class StrykerJsAdapter(MutationAdapter):
             result["incomplete_reason"] = "; ".join(tool_error(stream) + problems
                                                     + [result.get("incomplete_reason") or ""]).strip("; ")
         if result is not None:
+            if mismatch:
+                result["work_comparable"] = False
             with_reuse(result, selection, options, stream)
         return tests, [], result
 
@@ -739,6 +932,9 @@ def _event_mutant(mutant, strip, shift, status, pending_reason=None):
     item = model.new_mutant(mutant.get("id"), name, mutant.get("mutatorName") or "?", status, line + shift,
                             None if column is None else column + shift, mutant.get("replacement"),
                             mutant.get("statusReason"), pending_reason=pending_reason)
+    end = (mutant.get("location") or {}).get("end") or {}
+    if type(end.get("line")) is int and end["line"] >= line:
+        item["location"]["end"] = {"line": end["line"] + shift}
     return item
 
 

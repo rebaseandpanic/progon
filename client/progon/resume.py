@@ -6,6 +6,7 @@ import os
 import shutil
 import stat
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 from . import state, store
@@ -19,14 +20,14 @@ def _encoded(value):
     return json.dumps(value, sort_keys=True, default=str).encode()
 
 
-def source_key(src, profile, selection, narrowing):
+def source_keys(src, profile, selection, narrowing, scope):
     """Hash the snapshot being sent, including dirty files, modes and generated selection inputs."""
     settings = {
         "adapter": profile.adapter, "workdir": profile.workdir, "options": profile.options, "prepare": profile.prepare,
         "env": profile.env, "narrowing": narrowing, "image": profile.image,
         "fixtures": [vars(fixture) for fixture in profile.fixture], "network": profile.network,
     }
-    digest = hashlib.sha256(_encoded([1, settings, selection]))
+    digest = hashlib.sha256(_encoded([2, settings]))
     for root, dirs, files in os.walk(src):
         dirs.sort()
         for name in sorted(files + [name for name in dirs if (Path(root) / name).is_symlink()]):
@@ -38,27 +39,53 @@ def source_key(src, profile, selection, narrowing):
                 with path.open("rb") as handle:
                     content = hashlib.file_digest(handle, "sha256").hexdigest()
             digest.update(_encoded([path.relative_to(src).as_posix(), mode, content]))
-    return digest.hexdigest()
+    def key(chosen):
+        chosen = {name: value for name, value in chosen.items() if name in ("mode", "targets", "lines", "since")}
+        match = digest.copy()
+        match.update(_encoded(chosen))
+        return match.hexdigest()
+
+    return key(selection), key(scope) if scope is not None else None
 
 
-def restore(run_dir, plan, image, target, secret=None, max_bytes=None):
+def restore(run_dir, plan, image, target, secret=None, max_bytes=None, adapter=None):
     """Find a retained partial whose source, command, selection and actual image all match."""
     retry = plan["resume"]
     if retry["fresh"] or not image:
         return []
     key = [retry["source"], image]
+    scope = [retry["scope"], image] if retry.get("scope") else None
     candidates = []
     for path in run_dir.parent.iterdir():
         if path == run_dir or not (path / "results" / DIRECTORY).is_dir():
             continue
         try:
             kept = store.read_json(path / "report.json")["meta"]["resume"]
-            if kept["key"] == key:
-                candidates.append((kept["measured"], path))
+            exact = kept["key"] == key
+            if type(kept["measured"]) is int and (exact or (scope is not None and kept.get("scope") == scope)):
+                candidates.append((exact, kept["measured"], path))
         except (OSError, ValueError, KeyError, TypeError):
             continue
-    for _, path in sorted(candidates, reverse=True):
-        names = state.restore(path / "results" / DIRECTORY, retry["files"], target, secret, max_bytes)
+    candidates.sort(reverse=True)
+    if scope is not None and any(not exact for exact, _, _ in candidates):
+        def copies():
+            for _, _, path in candidates:
+                try:
+                    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+                        if state.restore(path / "results" / DIRECTORY, retry["files"], tmp, secret, max_bytes):
+                            yield Path(tmp)
+                except (FileNotFoundError, state.TooLarge):
+                    continue
+        with closing(copies()) as inputs:
+            if names := adapter.combine_resume(inputs, target, plan["selection"], max_bytes):
+                return names
+    for exact, _, path in candidates:
+        if not exact:
+            continue
+        try:
+            names = state.restore(path / "results" / DIRECTORY, retry["files"], target, secret, max_bytes)
+        except FileNotFoundError:
+            continue
         if names:
             return names
     return []
@@ -96,3 +123,5 @@ def keep(report, run_dir, plan, adapter, outcome):
                 names.append(name)
         if state.save(tmp, names, results / DIRECTORY):
             report["meta"]["resume"] = {"key": [retry["source"], image], "measured": len(mutants)}
+            if retry.get("scope"):
+                report["meta"]["resume"]["scope"] = [retry["scope"], image]

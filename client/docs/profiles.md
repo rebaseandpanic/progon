@@ -1884,7 +1884,8 @@ mutant is listed with `--errors`. Raise `memory_mib`, or narrow the run (`--spli
 
 After a timeout or cancel, repeating the same mutation selection can reuse outcomes from the interrupted run.
 This works for gomutants' cache, StrykerJS's partial incremental report and Cosmic Ray's session. The source
-snapshot, selection, test settings and resolved runner image must match. A surviving mutant from that snapshot
+snapshot, selection, test settings and resolved runner image must match. A StrykerJS group can reuse matching
+outcomes when the same selection is repartitioned. A surviving mutant from that snapshot
 can also be reused. A missing or unreadable checkpoint leaves the affected mutants to be measured again.
 `--fresh` ignores the checkpoint, and `incremental = false` disables the feature. Checkpoints follow the
 retention of raw run results. mutmut and Stryker.NET have no interrupted-run resume support in progon.
@@ -2043,8 +2044,12 @@ split part preserves that order. A Stryker.NET glob with a character span weighs
 product file.
 `--split auto` counts the parts by each
 pattern's own weight, the work the parts run apart, and says the estimate of the parts it plans. A mutmut pattern of some of a function's mutant numbers
-(`x_f__mutmut_3`, `x_f__mutmut_[2-9]`) weighs the whole function but keeps its run out of the history. Each
-part is aimed at 60% of `timeout_seconds`; at most 4 parts, never more than units. One part left means one
+(`x_f__mutmut_3`, `x_f__mutmut_[2-9]`) weighs the whole function but keeps its run out of the history.
+Each part is aimed at 60% of `timeout_seconds`. Most selections use at most four parts. With located StrykerJS
+mutants on unchanged files, progon counts mutants within each selected range and may use more parts.
+It can divide a single file into contiguous line ranges while keeping a recorded mutant's entire span in
+one range. A region whose mutant spans overlap across every possible cut stays together.
+One part left means one
 plain run. Without such a run, at most 2 parts, said so.
 Each run keeps the weight of its units in its `plan.json` (`work`) for the next estimate; a run with a unit whose weight was not known (`comparable: false`) is not used for it. A run (or
 a part) estimated beyond `timeout_seconds` is warned about before it starts, with the limit

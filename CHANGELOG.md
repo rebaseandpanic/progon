@@ -10,6 +10,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 - Added: repeat an interrupted mutation run to reuse verified outcomes for the same source, selection, command and runner image. (progon-283)
 - Fixed: `--split auto` estimates mutation speed from usable partial progress, including timed-out and cancelled runs. (progon-283)
+- Added: StrykerJS can divide a single file by the recorded mutant spans and reuse checkpointed outcomes when the parts change. (progon-283)
 - Fixed: bounded cache cleanup reclaims expired raw results even when blocked standalone retirements consume the remaining time and no group is due. (progon-593)
 - Fixed: live Playwright progress publishes complete failure lists while tests run and when retries clear all failures. (progon-592)
 - Fixed: interrupted gomutants baseline runs report exact retests with conflicting cached outcomes as pending. Truncated previews leave outcomes unlisted when they make a retest or reuse ambiguous. (progon-591)

@@ -31,6 +31,7 @@ import math
 import os
 import stat
 import sys
+from collections import Counter
 from pathlib import Path
 
 from . import model, store, targets
@@ -212,6 +213,47 @@ def speed(runs_dir, project, kind, basis):
     return (max(row["rate"] for row in recent), len(recent)) if recent else (None, 0)
 
 
+def line_history(runs_dir, profile, tool):
+    """The newest usable location plans and their slowest measured seconds per mutant."""
+    root = Path(runs_dir)
+    if not root.is_dir():
+        return [], None, 0
+    locations, rates = [], []
+    for path in sorted(root.iterdir(), reverse=True):
+        try:
+            plan = store.read_json(path / "plan.json")
+            if (plan.get("project"), plan.get("kind"), plan.get("adapter")) != (profile.project, profile.kind, tool):
+                continue
+            if plan.get("options") is not None and plan["options"] != profile.options:
+                continue
+            report = model.read_report(path / "report.json")
+            mutation = report.get("mutation") or {}
+            mutants = [m for m in model.outcomes(mutation.get("mutants") or []) if m["status"] != "Ignored"]
+            if (not mutants or mutation.get("plan_size", len(mutants)) not in (None, len(mutants))
+                    or mutation.get("unreadable") or mutation.get("unlisted")
+                    or mutation.get("work_comparable") is False):
+                continue
+            selection = plan.get("selection") or {}
+            targets = selection.get("targets") or []
+            checksums = selection.get("split_sources")
+            if not targets or not checksums:
+                continue
+            counts = Counter((m["file"], m["location"]["start"]["line"], m["location"]["end"]["line"]) for m in mutants)
+            if any(path == "?" or not first or last < first for path, first, last in counts):
+                continue
+            locations.append((targets, counts, checksums))
+            weighted = _weight_measured(report, plan, {"weight": len(mutants)})
+            seconds = report["meta"].get("seconds")
+            rate = seconds / weighted if weighted and seconds else None
+            if rate is not None and math.isfinite(rate) and rate > 0:
+                rates.append(rate)
+            if len(locations) == HISTORY:
+                break
+        except (OSError, ValueError, KeyError, TypeError, ArithmeticError, RecursionError):
+            continue
+    return locations, max(rates, default=None), len(rates)
+
+
 def duration(seconds):
     if not math.isfinite(seconds):
         return "more than the representable range"
@@ -219,17 +261,17 @@ def duration(seconds):
     return "%dh %02dm" % divmod(minutes, 60) if minutes >= 60 else "%dm" % minutes
 
 
-def parts_for(units, rate, timeout_seconds, covers=None):
+def parts_for(units, rate, timeout_seconds, covers=None, *, max_parts=AUTO_MAX_PARTS):
     """(number of parts, explanation) for `--split auto`. The count is from the units' own weights, the work the parts
     run apart (what two units share runs in each part that has one of them); the figures said are those of the parts
     it plans (group.partition), each weighing what it runs (weight_of), and the warning says when the largest of them
     is estimated over the timeout."""
     from .group import partition
     total = sum(weight for _, weight in units)
-    most = min(len(units), AUTO_MAX_PARTS)
+    most = min(len(units), max_parts)
     if rate is None:
         count = min(len(units), AUTO_PARTS_WITHOUT_ESTIMATE)
-        return count, ("no earlier finished run of this kind with the same selection to estimate from; %d part(s)"
+        return count, ("no earlier finished run or usable partial progress of this kind to estimate from; %d part(s)"
                        % count)
     need = rate * total / (timeout_seconds * AUTO_FILL)
     count = max(1, math.ceil(min(most, need)))

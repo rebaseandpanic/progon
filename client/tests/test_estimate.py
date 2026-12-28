@@ -10,6 +10,8 @@ from unittest import mock
 
 from progon import cli, estimate, model, store
 from progon.adapters.gomutants import GomutantsAdapter
+from progon.adapters.stryker_js import StrykerJsAdapter
+from progon.adapters.stryker_net import posix_cksum
 from progon.errors import UsageError
 from progon.summary import unmeasured_reason, summary_lines
 
@@ -232,6 +234,45 @@ class PlanTest(unittest.TestCase):
         options, narrowing = cli._parse_run_args(list(args))
         selection = GomutantsAdapter().parse_narrowing(narrowing, self.profile)
         return cli._plan(self.config, self.profile, GomutantsAdapter(), selection, options, narrowing, None)
+
+    def test_stryker_splits_one_file_by_mutants_without_cutting_a_mutants_span(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 12)
+        name = "large.ts"
+        path = self.runs / "previous"
+        path.mkdir()
+        self.profile.timeout_seconds = 120
+        self.profile.options = {}
+        selection = {"targets": [name], "split_sources": {name: "%d %d" % posix_cksum(source.read_bytes())}}
+        store.write_json(path / "plan.json", {"project": "p", "kind": "m", "adapter": "stryker-js",
+                                              "options": {}, "selection": selection})
+        report = model.new_report({"seconds": 200})
+        stage = model.new_stage("test", "fail", "timeout")
+        stage["timeout"] = True
+        report["stages"].append(stage)
+        mutants = []
+        for i, (start, end) in enumerate(((1, 1), (2, 2), (3, 5), (4, 4), (6, 6), (8, 8), (11, 11), (12, 12))):
+            mutant = model.new_mutant(str(i), name, "m", "Killed" if i < 4 else "Pending", start)
+            mutant["location"]["end"] = {"line": end}
+            mutants.append(mutant)
+        report["mutation"] = model.new_mutation("stryker-js", mutants, model.PARTIAL, "per-mutant",
+                                                plan_size=8, reused=0)
+        model.write_report(path / "report.json", report)
+        with mock.patch("progon.snapshot.snapshot_files", return_value={name: source}):
+            adapter = StrykerJsAdapter()
+            plan = cli._plan(self.config, self.profile, adapter, {"targets": [name]}, {"split": "auto"}, [name], None)
+            narrowed = name + ":8-10"
+            small = cli._plan(self.config, self.profile, adapter, {"targets": [narrowed]},
+                              {"split": "auto"}, [narrowed], None)
+        self.assertEqual(len(plan.selections), 6)
+        self.assertEqual(sorted(work["weight"] for work in plan.works), [1, 1, 1, 1, 2, 2])
+        selected = [target for part in plan.selections for target in part["targets"]]
+        self.assertIn(name + ":3-5", selected)
+        self.assertEqual(sorted(selected), [name + ":" + span for span in
+                         ("1-1", "11-11", "12-12", "2-2", "3-5", "6-7", "8-10")])
+        self.assertFalse(small.grouped)
+        self.assertEqual(small.works[0]["weight"], 1)
+        self.assertFalse(any("will not finish" in line for line in small.lines))
 
     def test_split_takes_a_number_or_auto(self):
         self.assertEqual(cli._parse_run_args(["--split", "auto"]), ({"split": "auto"}, []))

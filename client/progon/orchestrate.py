@@ -127,7 +127,9 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
             image_folders = dict(description.document(), dir=str(stored))
         retry = None
         if retry_files:
-            retry = {"source": resume.source_key(src, profile, selection, run_options.get("narrowing", ())),
+            resume_scope = run_options.get("resume_scope") if adapter.resume_across_parts else None
+            exact, scope = resume.source_keys(src, profile, selection, run_options.get("narrowing", ()), resume_scope)
+            retry = {"source": exact, "scope": scope,
                      "files": retry_files, "fresh": bool(run_options.get("fresh")),
                      "room": profile.max_snapshot_mib * 1024 * 1024 - retention.dir_bytes(src)}
         state_files = state.files(adapter, profile, selection)
@@ -1307,7 +1309,7 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
                 with tempfile.TemporaryDirectory(dir=run_dir) as tmp:
                     restored = resume.restore(
                         run_dir, plan, runner["image"], Path(tmp) / state.RESUME_DIR,
-                        secret_of(resume_secret, "run.netrc_file"), left)
+                        secret_of(resume_secret, "run.netrc_file"), left, get_adapter(plan["adapter"]))
                     if restored:
                         (Path(tmp) / state.RESUME_DIR).rename(tooling / state.RESUME_DIR)
                         plan["selection"]["resume_restored"] = True

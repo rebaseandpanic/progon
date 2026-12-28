@@ -1529,6 +1529,8 @@ def native_plan(adapter, results):
     if adapter == "cosmic-ray":
         path = results / "cosmic-ray" / "cosmic-ray-session.sqlite"
         if not path.is_file():
+            path = results / "progon" / "state" / "cosmic-ray-state" / path.name
+        if not path.is_file():
             return None
         import sqlite3
         connection = sqlite3.connect("file:%s?mode=ro" % path, uri=True)

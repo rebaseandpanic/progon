@@ -311,6 +311,8 @@ class Adapter:
         """Native state entries that the adapter can safely recover from an interrupted run."""
         return []
 
+    resume_across_parts = False
+
     def filter_resume(self, name, path, mutants):
         """Restrict the exported copy of a resume entry to the measured mutants supplied by the core."""
         return STATE_FAILED

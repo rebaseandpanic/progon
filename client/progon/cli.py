@@ -337,26 +337,37 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
         # what the tool mutates by default is not known: no weight, no estimate
         units, unknown, covers = None, set(), {}
     rate, runs = estimate.speed(config.runs_dir, profile.project, profile.kind, basis)
+    max_parts = estimate.AUTO_MAX_PARTS
+    refine = getattr(adapter, "refine_split", None)
+    if units and refine is not None and not options.get("baseline_without"):
+        refined = refine(profile, selection, files, config.runs_dir, wanted, rate, runs)
+        if refined:
+            units, rate, runs, refined_basis = refined
+            basis = refined_basis or basis
+            unknown, covers = set(), {}
+            max_parts = len(units)
     if wanted is None:
         works = [estimate.work_of(units, basis, unknown, covers) if units else None]
         if units and len(units) > 1 and rate is not None and rate * works[0]["weight"] > profile.timeout_seconds \
                 and not options.get("no_split") and not options.get("baseline_without"):
             # it will not fit: divided as `--split auto` would, said in one line
-            count, text = estimate.parts_for(units, rate, profile.timeout_seconds, covers)
+            count, text = estimate.parts_for(units, rate, profile.timeout_seconds, covers, max_parts=max_parts)
             _parts_wait(profile, options)
             line = "split into %d parts: the estimate exceeds the timeout (%s); --no-split runs it as one" % (count, text)
             plan = _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs,
                                [line])
             plan.auto = True
             return plan
+        selection.pop("split_sources_expected", None)
         return _Plan([selection], works, False, estimate.warnings(works, rate, runs, profile, ["the run"]))
     lines = []
     count = wanted
     if wanted == "auto":
-        count, text = estimate.parts_for(units, rate, profile.timeout_seconds, covers)
+        count, text = estimate.parts_for(units, rate, profile.timeout_seconds, covers, max_parts=max_parts)
         lines.append("split auto: %s" % (("%d part(s), " % count if count > 1 else "one run, ") + text
                                          if rate is not None else text))
         if count == 1:
+            selection.pop("split_sources_expected", None)
             works = [estimate.work_of(units, basis, unknown, covers)]
             return _Plan([selection], works, False, lines + estimate.warnings(works, rate, runs, profile, ["the run"]))
     return _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs, lines)
@@ -396,6 +407,8 @@ def cmd_run(config, project, kind, args):
     for line in ([mode] if mode else []) + plan.lines:
         _emit(line)
     _clean_cache(config)
+    if adapter.kind == "mutation" and adapter.resume_across_parts:
+        options["resume_scope"] = dict(selection)
     if plan.grouped:
         return _run_split(config, profile, adapter, plan.selections, plan.works, options, stop_cancels=plan.auto)
     selection = plan.selections[0]
