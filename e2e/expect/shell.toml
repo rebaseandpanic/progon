@@ -24,8 +24,8 @@
 #   one by the image's id shows the id, as Docker 29 shows them; `docker compose up -d` twice, both succeeding, keeps the
 #   container the first started. Four points pass.
 # relay: relay/parallel.sh starts a container of python:latest that publishes port 8000 and, with port_relay, opens
-#   a burst of 320 TCP connections to `<gateway>:<mapped port>` from the runner. Both points pass (the port is
-#   published and its gateway known; all 320 are answered). A broker refusal would stop the run.
+#   a burst of 320 TCP connections to `<gateway>:<mapped port>` from the runner. The two points check that the
+#   published port and its gateway are known and all 320 connections are answered. A broker refusal stops the run.
 # links: links/check.sh reads through links/file-link -> data/value.txt, links/dir-link -> data and links/chain ->
 #   dir-link/sub/inner.txt, each a link in the run, with the contents links/data has: six points pass.
 project = "shell"
