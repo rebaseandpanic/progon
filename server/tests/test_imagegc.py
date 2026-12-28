@@ -237,6 +237,18 @@ class ImageGCTest(unittest.TestCase):
         self.assertIsNotNone(self.docker.image_inspect(damaged))
         self.assertIsNone(self.docker.image_inspect(owned))
 
+    def test_only_dry_run_counts_an_owned_image_while_eviction_is_locked(self):
+        image_id = self.put("example.test/owned:old", "1")
+        self.site.clock.advance(61)
+
+        with imagestore.hold(self.site.image_store / "evict.lock", shared=False):
+            self.assertEqual(self.gc(), {"eligible": 0, "removed": 0, "skipped": "busy"})
+            self.assertEqual(self.gc("--dry-run"), {"eligible": 1, "removed": 0})
+            self.assertIsNotNone(self.docker.image_inspect(image_id))
+
+        self.assertEqual(self.gc(), {"eligible": 1, "removed": 1})
+        self.assertIsNone(self.docker.image_inspect(image_id))
+
     def test_a_native_pull_records_new_content_only_even_without_a_docker_tag_timestamp(self):
         native = FakeNative()
         native.images = self.docker.images
