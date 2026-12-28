@@ -55,4 +55,5 @@ exit = 2
 versions = ["node", "@stryker-mutator/core 10.1.1"]
 completeness = "partial"
 measured = 0
+plan_native = true
 pending_reasons = { "not reached" = { min = 1 } }

@@ -1563,7 +1563,10 @@ def native_plan(adapter, results):
         root = results / ".progon-export" / "repo"
         plans = sorted(root.rglob("*-onMutationTestingPlanReady.json")) if root.is_dir() else []
         if not plans:
-            return None
+            budget = results / "stryker-js" / "mutation-budget.json"
+            if not budget.is_file():
+                return None
+            return sum(m["status"] != "Ignored" for m in json.loads(_read(budget))["mutants"])
         entries = json.loads(plans[0].read_text(encoding="utf-8"))["mutantPlans"]
         return sum(1 for entry in entries if (entry.get("mutant") or {}).get("status") != "Ignored")
     if adapter == "mutmut":
@@ -1663,6 +1666,11 @@ def native_mutants(adapter, results, targets=()):
     if adapter in ("stryker-js", "stryker-net"):
         if adapter == "stryker-js":
             path = results / "stryker-js" / "mutation.json"
+            budget = path.with_name("mutation-budget.json")
+            if not path.is_file() and budget.is_file():
+                return [("%s %s:%d:%d" % (m["id"], _repo_path(m["fileName"]), m["location"]["start"]["line"] + 1,
+                                          m["location"]["start"]["column"] + 1), m["status"])
+                        for m in json.loads(_read(budget))["mutants"]]
         else:
             # Stryker.NET writes it as reports/<name>.json under its output directory (in a folder named after the
             # time in older layouts), chosen as the adapter chooses it: the name the run's config gave the reports
