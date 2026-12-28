@@ -1,6 +1,110 @@
 {
   "entries": [
     {
+      "date": "2026-12-28T18:12:11Z",
+      "digest": "sha256:ca1f968bf58ef3794617eb1a5fc69eb1766d2fe9014f1e1e5437614508c6ec3d",
+      "fingerprint": {
+        "file": "progon_server/broker/relay.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:49a95919f6010c3fdc0edc0fef6766c9dffd23dfb4920fcea7bd6cb59412dee7",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Relay"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "            listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 3,
+            "whole_lines": true
+          },
+          "replacement": "            listener = socket.socket(socket.AF_INET, )",
+          "scope": "progon_server.broker.relay.xǁRelayǁ_listen",
+          "tree": "progon_server/broker/relay.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/broker/relay.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rca1f968bf58ef3794617eb1a5fc69eb1766d2fe9014f1e1e5437614508c6ec3d",
+      "readable": {
+        "file": "progon_server/broker/relay.py",
+        "line": 172,
+        "mutator": "mutmut",
+        "replacement": "            listener = socket.socket(socket.AF_INET, )",
+        "source": "            listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)"
+      },
+      "reason": "For a new IPv4 socket with no inherited descriptor, Python defaults the omitted type to SOCK_STREAM, exactly the type this listener requests.",
+      "run": "server-mutation-20261228-160929-ed7a"
+    },
+    {
+      "date": "2026-12-28T18:12:12Z",
+      "digest": "sha256:3c5ee157cbe8ade46b8e77e9daf285884424bd2c03b65ddbe7fb8d6be8465330",
+      "fingerprint": {
+        "file": "progon_server/broker/relay.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:49a95919f6010c3fdc0edc0fef6766c9dffd23dfb4920fcea7bd6cb59412dee7",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Relay"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 4,
+            "whole_lines": true
+          },
+          "replacement": "            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 2)",
+          "scope": "progon_server.broker.relay.xǁRelayǁ_listen",
+          "tree": "progon_server/broker/relay.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/broker/relay.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r3c5ee157cbe8ade46b8e77e9daf285884424bd2c03b65ddbe7fb8d6be8465330",
+      "readable": {
+        "file": "progon_server/broker/relay.py",
+        "line": 173,
+        "mutator": "mutmut",
+        "replacement": "            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 2)",
+        "source": "            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)"
+      },
+      "reason": "On Linux SO_REUSEADDR converts its integer argument to a boolean, so both 1 and 2 enable the same reuse flag.",
+      "run": "server-mutation-20261228-160929-ed7a"
+    },
+    {
       "date": "2026-12-28T09:49:04Z",
       "digest": "sha256:ff1831e179d9a94167dbc9a01eefe63a29d53e148addaed413cb52d5df330232",
       "fingerprint": {
