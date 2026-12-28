@@ -170,6 +170,56 @@ class ImageGCTest(unittest.TestCase):
         self.assertEqual(self.gc("--dry-run"), {"eligible": 1, "removed": 0})
         self.assertIsNotNone(self.docker.image_inspect(image_id))
 
+    def test_a_same_id_refresh_makes_only_proven_manifests_eligible_for_collection(self):
+        native = FakeNative()
+        native.images = self.docker.images
+        native.eviction_docker = self.docker
+        offer = self.site.grant()
+        grant = store.read_grant(self.site.root, offer["grant_id"])
+        cases = ("owned", "foreign-before", "foreign-after", "unreported", "no-timestamp", "retagged")
+
+        for case, digit in zip(cases, "123456", strict=True):
+            repo = "example.test/" + case
+            ref = repo + ":old"
+            foreign = repo + "@sha256:" + "f" * 64
+            new_digest = repo + "@sha256:" + "e" * 64
+            native.registry[ref] = (digit, "d")
+
+            def stamp():
+                native.images[ref]["Metadata"] = {"LastTagTime": store.iso(self.site.clock.now)}
+
+            native.after_pull = None if case == "no-timestamp" else stamp
+            preparation.pull(self.site.root, grant, ref, native=native, now=self.site.clock)
+            if case == "foreign-before":
+                native.images[ref]["RepoDigests"].append(foreign)
+            if case == "retagged":
+                native.images[ref]["Metadata"]["LastTagTime"] = store.iso(self.site.clock.now + 1)
+
+            def after_refresh():
+                stamp()
+                digests = native.images[ref]["RepoDigests"]
+                if case == "foreign-before":
+                    digests.remove(foreign)
+                if case == "foreign-after":
+                    digests.append(foreign)
+                if case == "unreported":
+                    digests[digests.index(new_digest)] = foreign
+
+            native.after_pull = after_refresh
+            native.registry[ref] = (digit, "e")
+            self.site.clock.advance(10)
+            preparation.pull(self.site.root, grant, ref, native=native, check_seconds=0, now=self.site.clock)
+            image = native.images[ref]
+            for name in image["RepoDigests"]:
+                self.docker.images[name] = image
+
+        self.site.ok(self.site.call("release", *self.site.cred(offer)))
+        self.site.clock.advance(600)
+        self.assertEqual(self.gc("--dry-run"), {"eligible": 1, "removed": 0})
+        attempts_before = len(self.docker.removed_by_id)
+        self.assertEqual(self.gc()["eligible"], 1)
+        self.assertEqual(self.docker.removed_by_id[attempts_before:], ["sha256:" + "1" * 64])
+
     def test_an_unusable_image_store_does_not_break_pull_or_grant_gc(self):
         grant_id = self.site.grant()["grant_id"]
         grant = store.read_grant(self.site.root, grant_id)

@@ -507,8 +507,10 @@ host, enable lingering for the SSH user as in §2 and re-run the installer if th
 identify its timer from the service's command and run `systemctl --user disable --now <unit>.timer`. Set
 `PROGON_INSTALL_GC_TIMER=0` on future installs to skip setting it up again.
 
-A pull keeps its original image ID and digest. Progon records ownership only when it observes a new ID from
-its pull, with the exact repository references and Docker's tag timestamp when available. Build outputs carry
+A pull keeps its original image ID and digest. Progon first records ownership when it observes a new ID from
+its pull, with the exact repository references and Docker's tag timestamp when available. When refreshing the same
+image, Progon can extend this record with the digest reported by its pull if the previous references and timestamp
+match its ownership proof. Build outputs carry
 a root label. Classic grant-private builds also carry a grant label. The periodic collector checks age and
 available space on the Docker image filesystem, starting with the
 oldest eligible image. It defers a turn while a registered root has a live or closing grant. Images used by

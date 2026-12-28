@@ -127,7 +127,7 @@ def note_pull(cache, root, image, reference, digest, before, now):
                                           "references": sorted(names), "pulled_at": now, "last_used": now})
 
 
-def note_use(cache, image, now, previous=None):
+def note_use(cache, image, now, *, previous=None, before=None, manifest_ref=None):
     image_id = image.get("Id")
     if cache is None or not isinstance(image_id, str) or not IMAGE_ID.fullmatch(image_id):
         return
@@ -140,14 +140,35 @@ def note_use(cache, image, now, previous=None):
             if item is None:
                 return
             changed = now > item["last_used"]
-            names = references(image) if previous is not None else None
-            if (previous is not None and previous.get("Id") == image_id and names is not None
-                    and names <= set(item["references"]) and last_tag_time(previous) == item.get("last_tag_time")):
-                changed = changed or last_tag_time(image) != item.get("last_tag_time")
-                item["last_tag_time"] = last_tag_time(image)
+            if previous is not None and before is not None:
+                changed = _refresh_references(item, image, previous, before, manifest_ref) or changed
             if changed:
                 item["last_used"] = max(item["last_used"], now)
                 store.write_json(record, item)
+
+
+def _refresh_references(item, image, previous, before, manifest_ref):
+    """Carry proven names through a pull of the same image, including the manifest that pull reported."""
+    daemon, ids = before
+    image_id = image["Id"]
+    tag_time = item.get("last_tag_time")
+    if (item.get("daemon") != daemon or previous.get("Id") != image_id or image_id not in ids
+            or tag_time is None or last_tag_time(previous) != tag_time):
+        return False
+    old_names, names = references(previous), references(image)
+    current_time = last_tag_time(image)
+    if not old_names or not names or not current_time or not old_names <= set(item["references"]):
+        return False
+    if names - old_names:
+        try:
+            if manifest_ref is None or names - old_names != {dockerfile.normalize_reference(manifest_ref)}:
+                return False
+        except ValueError:
+            return False
+    updated = current_time != tag_time or names != set(item["references"])
+    if updated:
+        item.update(references=sorted(names), last_tag_time=current_time)
+    return updated
 
 
 def note_derived_use(cache, image, now, *, created=False):

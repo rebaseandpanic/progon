@@ -1169,7 +1169,9 @@ The installer schedules `gc --detached` for each root every ten minutes (see [in
 reports periodic image eviction in `owned_images{eligible, removed, retained_unproven_pull?, skipped?, error?, partial?}`.
 The optional `retained_unproven_pull` counts otherwise eligible named pulls with an absent or changed Docker tag
 timestamp, in both ordinary and dry-run reports. Pulls can be eligible only after the server records the new image
-ID, references, and tag timestamp of its own pull. The
+ID, references, and tag timestamp of its own pull. A floating-tag refresh that keeps the image ID can add the
+manifest it reports to that record when the prior references and timestamp prove ownership. The collector can
+consider one tag and multiple proven digests from its repository. The
 collector also considers labelled build outputs with a matching key record or derived BuildKit tag. Docker
 checks references and container use before removal, and the collector defers while any registered root has a live
 grant. `gc --dry-run` reports the periodic plan and the legacy dangling-image inventory candidates without
