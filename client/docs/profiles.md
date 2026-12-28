@@ -1889,8 +1889,9 @@ snapshot, selection, test settings and resolved runner image must match. An impl
 Cosmic Ray run keeps its previous partition when an interrupted part saved a checkpoint. Use `--split auto`
 to plan the parts again. A StrykerJS group can reuse matching outcomes when the same selection is repartitioned.
 An exact retry can carry verified Survived outcomes. A missing or unreadable checkpoint leaves the affected
-mutants to be measured again. If a group timed out, was cancelled or failed a mutation budget check, its
-completed parts can also supply checkpoints to retries with matching selections.
+mutants to be measured again. StrykerJS also remeasures mutants whose results only reached the event stream
+before the run stopped. If a group timed out, was cancelled or failed a mutation budget check, its completed
+parts can also supply checkpoints to retries with matching selections.
 `--fresh` ignores the checkpoint, and `incremental = false` disables the feature. Checkpoints follow the
 retention of raw run results. mutmut and Stryker.NET have no interrupted-run resume support in progon.
 
