@@ -638,6 +638,160 @@ class ReleaseTest(unittest.TestCase):
         events = [event["code"] for event in self.site.stored(self.grant)["events"]]
         self.assertNotIn("image_list_failed", events)
 
+    def test_gc_retries_failed_legacy_image_discovery(self):
+        final, grant_step, _ = self.grant_build()
+        side = "sha256:" + "8" * 64
+        self.site.docker.images[side] = {"Id": side, "Config": {"Labels": {"progon.grant": self.gid}}}
+        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=final)
+        with mock.patch.object(self.site.docker, "list_dangling_images",
+                               side_effect=ProgonError("docker_unavailable", "inventory timed out")) as inventory:
+            self.site.ok(self.site.call("release", *self.cred))
+            self.assertNotIn(grant_step, self.site.docker.images)
+            discovery_fence = self.site.root / "state" / "grant-image-recovery.lock"
+            with failing_open(lambda path: path == str(discovery_fence), error=errno.EIO):
+                self.site.ok(self.site.call("gc"))
+            self.site.ok(self.site.call("gc"))
+            self.site.ok(self.site.call("gc"))
+            self.assertEqual(inventory.call_count, 2)
+        events = [event for event in self.site.stored(self.grant)["events"] if event["kind"] == "image_list_failed"]
+        self.assertEqual([(event["code"], event["message"]) for event in events],
+                         [("image_list_failed", "inventory timed out")] * 2)
+        self.assertIn(side, self.site.docker.images)
+        self.site.clock.advance(300)
+        self.site.ok(self.site.call("gc"))
+        self.assertNotIn(side, self.site.docker.images)
+        self.assertNotIn("images_left", self.site.stored(self.grant))
+
+    def test_gc_processes_known_images_while_legacy_discovery_is_unavailable(self):
+        imagestore.bind(config.load(self.site.root), self.site.docker)
+        final, grant_step, _ = self.grant_build()
+        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=final)
+        fence = self.site.image_store / "builds.lock"
+        with imagestore.hold(fence, shared=True):
+            self.site.ok(self.site.call("release", *self.cred))
+        self.assertIn(grant_step, self.site.docker.images)
+
+        def unavailable(_):
+            with imagestore.attempt(fence, shared=False) as free:
+                self.assertTrue(free)
+            raise ProgonError("docker_unavailable", "inventory timed out")
+
+        with mock.patch.object(self.site.docker, "dangling_image_summaries", side_effect=unavailable):
+            self.site.ok(self.site.call("gc"))
+        self.assertNotIn(grant_step, self.site.docker.images)
+        self.assertFalse(self.site.stored(self.grant)["images_left"]["discovery"]["listed"])
+
+    def test_failed_image_listing_preserves_ancestors_of_peer_images_across_gc_passes(self):
+        for defer_release in (False, True):
+            with self.subTest(defer_release=defer_release):
+                site = Site(self)
+                grant = site.grant()
+                gid = grant["grant_id"]
+                imagestore.bind(config.load(site.root), site.docker)
+                peer = Site(self, toml=site.toml)
+                peer.docker = site.docker
+                peer.ok(peer.call("gc"))
+                site.docker.parent_with_child_refused = False
+                base, child = ("sha256:" + digit * 64 for digit in "67")
+                labels = {"progon.grant": gid}
+                site.docker.images[base] = {"Id": base, "Config": {"Labels": labels}}
+                site.docker.images[child] = {"Id": child, "Parent": base, "Config": {"Labels": labels}}
+                write_job(site.root, "a" * 24, gid, state="succeeded", kind="build", image_id=child)
+                buildcache.write(peer.root, {child: {"parent": base, "used_at": peer.clock.now}})
+
+                fence = (imagestore.hold(site.image_store / "builds.lock", shared=True)
+                         if defer_release else contextlib.nullcontext())
+                with mock.patch.object(site.docker, "list_dangling_images",
+                                       side_effect=ProgonError("docker_unavailable", "inventory timed out")):
+                    with fence:
+                        site.ok(site.call("release", *site.cred(grant)))
+                    for _ in range(2):
+                        site.ok(site.call("gc"))
+                self.assertIn(base, site.docker.images)
+                self.assertNotIn(base, buildcache.read(site.root))
+                self.assertEqual(site.docker.removed_by_id, [])
+
+    def test_gc_recovers_an_orphaned_classic_label_step_from_retained_history(self):
+        imagestore.bind(config.load(self.site.root), self.site.docker)
+        peer = Site(self, toml=self.site.toml)
+        peer.docker = self.site.docker
+        peer.ok(peer.call("gc"))
+        start = self.site.clock.now
+        self.site.clock.advance(4)
+        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", grant_steps=[],
+                  started_at=store.iso(start), finished_at=store.iso(start + 3))
+        self.site.ok(self.site.call("release", *self.cred))
+        store.delete_grant(self.site.root, self.gid)
+        broken, recovered, spoofed, other, too_late, shared, named, wrong_owner, at_end, update_only = (
+            "sha256:" + digit * 64 for digit in "3456789cde")
+        for image_id in (broken, recovered, spoofed, other, too_late, shared, named, wrong_owner, at_end, update_only):
+            gid = {other: "f" * 32, update_only: "e" * 32}.get(image_id, self.gid)
+            command = (f"/bin/sh -c #(nop)  LABEL progon.grant={gid}"
+                       if image_id != spoofed else "/bin/sh -c echo unrelated")
+            labels = {"progon.grant": gid}
+            if image_id == wrong_owner:
+                labels["progon.owner"] = "bob"
+            offset = {recovered: 0, at_end: 4, too_late: 5}.get(image_id, 3)
+            self.site.docker.images[image_id] = {"Id": image_id, "Config": {"Labels": labels},
+                                               "CreatedEpoch": int(start + offset),
+                                               "CreatedBy": command}
+        self.site.docker.images["external:test"] = self.site.docker.images[named]
+        buildcache.write(peer.root, {shared: {"parent": None, "used_at": peer.clock.now}})
+
+        [record] = history_lines(self.site.root, self.gid, "grant")
+        self.assertEqual(record["preparation_seconds"], {"build": 3})
+        with history.writer(self.site.root, wait=True) as writer:
+            writer.append(dict(record, grant_id="e" * 32, kind="update", fseq=2), self.site.clock.now)
+        self.site.clock.advance(3600)
+        inspect_command = self.site.docker.image_creation_command
+        find_protected = release._peer_images
+        remove_image = self.site.docker.remove_image
+
+        def image_command(image_id):
+            if image_id == broken:
+                raise ProgonError("docker_error", "image history unavailable")
+            return inspect_command(image_id)
+
+        def peer_images(*args, **kwargs):
+            self.site.clock.advance(3)
+            return find_protected(*args, **kwargs)
+
+        def slow_removal(image_id):
+            removed = remove_image(image_id)
+            self.site.clock.advance(3)
+            return removed
+
+        with mock.patch.object(self.site.docker, "image_creation_command", side_effect=image_command) as commands:
+            fence = self.site.image_store / "builds.lock"
+            with imagestore.hold(fence, shared=True):
+                self.site.ok(self.site.call("gc"))
+                with failing_open(lambda path: path == str(fence), error=errno.EIO):
+                    self.site.ok(self.site.call("gc"))
+            self.assertIn(recovered, self.site.docker.images)
+            recovery_lock = self.site.root / "state" / "grant-image-recovery.lock"
+            with imagestore.hold(recovery_lock, shared=True):
+                self.site.ok(self.site.call("gc"))
+            self.assertIn(recovered, self.site.docker.images)
+            with preparation.preparation_lock(self.site.root, None, 0):
+                self.site.ok(self.site.call("gc"))
+            self.assertIn(recovered, self.site.docker.images)
+            with mock.patch.object(release, "_peer_images",
+                                   side_effect=ProgonError("docker_unavailable", "image ownership unavailable")):
+                self.site.ok(self.site.call("gc"))
+            self.assertIn(recovered, self.site.docker.images)
+            with mock.patch.object(release, "_peer_images", side_effect=peer_images), \
+                    mock.patch.object(self.site.docker, "remove_image", side_effect=slow_removal):
+                self.site.ok(self.site.call("gc"))
+            self.assertEqual(self.site.docker.removed_by_id, [recovered])
+            self.assertIn(at_end, self.site.docker.images)
+            self.site.ok(self.site.call("gc"))
+        self.assertEqual(self.site.docker.removed_by_id, [recovered, at_end])
+        self.assertNotIn(recovered, self.site.docker.images)
+        self.assertNotIn(at_end, self.site.docker.images)
+        self.assertTrue({broken, spoofed, other, too_late, shared, named, wrong_owner, update_only}
+                        <= self.site.docker.images.keys())
+        self.assertFalse({wrong_owner, update_only} & {call.args[0] for call in commands.call_args_list})
+
     def test_a_step_of_another_grants_build_that_names_this_grant_stays_the_roots_cache(self):
         # its Dockerfile labelled it through a variable; the listing by label names it with the grant's own
         final, grant_step, _ = self.grant_build()
@@ -2681,6 +2835,44 @@ class GcHistoryTest(unittest.TestCase):
                 else:
                     self.assertIn({"grant_id": gid, "code": "history_fsync_failed"}, result["history"]["errors"])
                     self.assertIsNotNone(site.stored(grant))
+
+    def test_gc_keeps_a_legacy_grant_if_a_possible_base_month_is_retained_and_missing(self):
+        for marked_expired in (False, True):
+            with self.subTest(marked_expired=marked_expired):
+                site = Site(self)
+                site.clock.now = store.epoch("2026-11-30T23:59:55Z")
+                grant = self.unit_grant(site, "request-1")
+                gid = grant["grant_id"]
+                site.ok(site.call("release", *site.cred(grant)))
+                [initial] = history_lines(site.root, gid, "grant")
+                # A legacy sync after midnight wrote the initial row in December.
+                site.clock.advance(10)
+                with history.writer(site.root, wait=True) as writer:
+                    writer.append(dict(initial, at=store.iso(site.clock())), site.clock())
+                site.clock.now = store.epoch("2027-01-01T00:00:00Z")
+                site.ok(site.call("report", *site.cred(grant), "--verdict", "GREEN", "--waited-seconds", "1",
+                                  "--base", "alice"))
+                record = site.stored(grant)
+                record["history_mark"]["files"] = ["2026-11", "2027-01"] if marked_expired else ["2027-01"]
+                store.write_grant(site.root, record)
+
+                site.clock.now = store.epoch("2027-06-01T00:00:00Z")
+                self.assertEqual(history.prune(site.root, site.clock(), 6), ["2026-11"])
+                base = history.month_path(site.root, "2026-12")
+                base.rename(base.with_suffix(".missing"))
+                with mock.patch.object(history, "read_meta", return_value=None):
+                    with self.assertRaises(history.HistoryUnavailable) as caught:
+                        history.DurabilityCheck(site.root, site.clock(), 6).verify(record)
+                self.assertEqual(caught.exception.code, "history_fsync_failed")
+
+                result = self.gc(site)
+
+                self.assertIn({"grant_id": gid, "code": "history_fsync_failed"}, result["history"]["errors"])
+                self.assertIsNotNone(site.stored(grant))
+                site.clock.now = store.epoch("2027-07-01T00:00:00Z")
+                result = self.gc(site)
+                self.assertIn({"grant_id": gid, "action": "deleted"}, result["removed"])
+                self.assertIsNone(site.stored(grant))
 
     def test_gc_accepts_an_embedded_outcome_pruned_with_its_unmarked_base_row(self):
         cases = (("current outcome", 0, True), ("legacy outcome", 1, True), ("legacy outcome", 0, False),

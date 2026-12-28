@@ -153,6 +153,10 @@ end. `drain --status` runs a gc pass and prints `live_grants` (with `grants`: id
 volume or workdir. A VM with two roots (production and staging) is empty when both say so. The drain survives
 restarts (`state/drain.json`); `status` shows it as `draining`. Leave no VM drained: `undrain` is the last step.
 
+`drain --no-wait` acknowledges the recorded drain and starts garbage collection in the background. Use
+`drain --status` to check whether the root is empty and see pending cleanups. If a drain gets no reply, inspect
+the `draining` field of `status --owner TOKEN` before assuming either outcome.
+
 `drain --owner TOKEN` gives the drain an owner (any token you choose; `scripts/rollout.sh` makes one per walk): a
 `drain` or `undrain` that does not name the same owner is refused with `drain_owned` and the drain stays, so
 nobody lifts or takes over a drain by mistake; `drain --status` shows `owner`. `undrain --owner TOKEN` lifts it;

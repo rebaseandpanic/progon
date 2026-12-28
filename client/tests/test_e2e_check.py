@@ -2134,6 +2134,8 @@ class TopRootTransport:
         reply = self.replies[(host, argv[2])]
         if isinstance(reply, list):
             reply = reply.pop(0) if len(reply) > 1 else reply[0]
+        if isinstance(reply, Exception):
+            raise reply
         return reply
 
 
@@ -2346,6 +2348,32 @@ class TopRootTest(unittest.TestCase):
                                            types.SimpleNamespace(write=lambda *_: None), self.root,
                                            lambda seconds: now.__setitem__(0, now[0] + seconds), lambda: now[0])
                 self.assertEqual(not problems, accepted)
+
+    def test_drain_uses_no_wait_only_when_the_vm_advertises_it(self):
+        replies = {
+            ("u@h1", "status"): top_reply(features=["pool_status", "wait_announce", "drain_no_wait"]),
+            ("u@h2", "status"): top_reply(),
+            **{(host, "drain"): top_reply() for host in self.HOSTS},
+        }
+        transport = TopRootTransport({host: {} for host in self.HOSTS}, replies)
+        servers = self.servers(transport)
+        check.check_top_target(servers, transport, "/srv/staging", ["/srv/progon"], "e2e-top-x")
+        check._drain_all(servers, "e2e-top-x")
+        drains = [(host, args) for host, command, args in transport.calls if command == "drain"]
+        common = ["--owner", "e2e-top-x", "--reason", "e2e top"]
+        self.assertEqual(drains, [("u@h1", [*common, "--no-wait"]), ("u@h2", common)])
+
+    def test_drain_timeout_gives_a_status_command_for_the_unconfirmed_vm(self):
+        import subprocess
+
+        transport = TopRootTransport({}, {("u@h1", "drain"): subprocess.TimeoutExpired("ssh", 60)})
+        with self.assertRaises(check.SetError) as raised:
+            check._drain_all(self.servers(transport), "e2e-top-x")
+        message = str(raised.exception)
+        self.assertIn("drain state is unknown", message)
+        self.assertIn("ssh u@h1 'python3 /srv/staging/bin/progon-server.pyz status --protocol 1 --owner e2e-top-x'",
+                      message)
+        self.assertEqual(len(transport.calls), 1)
 
     def test_receiving_a_grant_after_its_deadline_does_not_pass(self):
         for elapsed, accepted in ((300, True), (301, False)):

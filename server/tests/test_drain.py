@@ -73,6 +73,27 @@ class DrainTest(unittest.TestCase):
         self.assertTrue(report["empty"])
         self.assertEqual(self.site.stored(grant)["state"], "expired")
 
+    def test_no_wait_confirms_the_drain_and_leaves_expiry_to_the_detached_pass(self):
+        grant = self.site.grant()
+        self.site.clock.advance(901)
+        self.site.spawned = []
+
+        report = self.drain("--owner", "walk-a", "--no-wait")
+
+        self.assertTrue(report["draining"])
+        self.assertEqual(report["owner"], "walk-a")
+        self.assertNotIn("empty", report)
+        self.assertEqual(self.site.spawned, [self.site.root])
+        self.assertEqual(self.site.stored(grant)["state"], "offered")
+        self.assertTrue(self.drain("--status")["empty"])
+        self.assertEqual(self.site.stored(grant)["state"], "expired")
+
+    def test_no_wait_cannot_be_combined_with_status(self):
+        code, document, _ = self.site.call("drain", "--status", "--no-wait")
+        self.assertEqual((code, document["error"]["code"]), (2, "invalid_arguments"))
+        self.assertEqual(document["error"]["details"]["field"], "no_wait")
+        self.assertFalse(self.drain("--status")["draining"])
+
     def test_a_grant_whose_cleanup_is_pending_keeps_the_vm_from_being_empty(self):
         grant = self.site.grant()
         self.site.ok(self.site.call("release", *self.site.cred(grant)))

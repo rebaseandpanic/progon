@@ -33,9 +33,9 @@ STARTED_STATES = ("running", "exited")
 # the `results` archive carries under `.progon-export/`; `repository`, the key of `acquire` itself, which a client
 # learns from `status` (or `hello`) before it asks; `pool_status`, the reply of `status` carries `now`, `host` and
 # `grants`; `wait_announce`, `status` takes the `--wait-*` arguments and carries `waiting` and `waiting_incomplete`;
-# `stats_week`, `stats` takes `--week`.
+# `stats_week`, `stats` takes `--week`; `drain_no_wait`, `drain` takes `--no-wait`.
 FEATURES = ("export_paths", "token_stdin", "report", "stats", "repository", "pool_status", "wait_announce",
-            "stats_week")
+            "stats_week", "drain_no_wait")
 MIB = admission.MIB
 MIN_MEMORY_MIB = 6
 MIN_DISK_MIB = 1
@@ -200,7 +200,7 @@ def _acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, 
                                           "could not verify the Docker image store binding")
         _note_refusal(ctx, failure, owner, project, requested)
         raise failure from None
-    ledger_deadline = ctx.monotonic() + ADMISSION_LEDGER_RETRY_SECONDS
+    ledger_deadline = None
     while True:
         try:
             with store.global_lock(ctx.root):
@@ -222,10 +222,12 @@ def _acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, 
                         # (_secure), which claims what the grant needs of the evictable space or refuses again.
                     # Every reserve is written under ledger.lock, the free space measured again there (_secure): a
                     # write into the source store is reserved under the same lock and never overtakes it.
+                    if ledger_deadline is None:
+                        ledger_deadline = ctx.monotonic() + ADMISSION_LEDGER_RETRY_SECONDS
                     return _create(ctx, owner, project, task, requested, key_hash, fingerprint, image_build,
                                    sample, grants, ledger_path, bound, repository, ledger_deadline)
         except ProgonError as exc:
-            retry_left = ledger_deadline - ctx.monotonic()
+            retry_left = ledger_deadline - ctx.monotonic() if ledger_deadline is not None else 0
             if (exc.code == "insufficient_capacity" and (exc.details or {}).get("cause") == "disk_ledger_busy"
                     and retry_left > 0):
                 # Another root can finish eviction while this root admits replays or receives a drain request.

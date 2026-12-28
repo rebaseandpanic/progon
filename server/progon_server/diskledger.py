@@ -318,6 +318,22 @@ def source_claims(store_dir):
     return _live(Path(store_dir) / SOURCE_CLAIMS)
 
 
+def may_have_source_byte_claim(store_dir, root, gid, fs):
+    """Local check before verifying the binding. Unreadable records still require verification."""
+    path = source_claim_path(store_dir, root, gid)
+    document = _read(path)
+    if document is not None:
+        return (document["fs"] == fs and _count(document, "bytes") > 0
+                and store.marker_may_be_there(document["marker_path"]))
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
 def source_write_begin(store_dir, root, gid, op, fs, write_bytes, write_inodes, pid, start_ticks):
     """Write the record of a write into the source store about to be made (under `ledger.lock`); returns its path, for
     `source_write_end` once the write is made. A failed write raises."""

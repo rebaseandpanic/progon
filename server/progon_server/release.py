@@ -30,8 +30,8 @@ import stat
 import sys
 from pathlib import Path
 
-from . import (buildcache, diskledger, grants, history, hostimage, imagestage, preparation, sourceops, sourceroom,
-               sourcestore, store, tree, waits)
+from . import (buildcache, diskledger, grants, history, hostimage, imagestage, imagestore, preparation, sourceops,
+               sourceroom, sourcestore, stats, store, tree, waits)
 from .broker.context import image_namespace
 from .errors import ProgonError, from_component
 
@@ -331,8 +331,8 @@ def _remove_images(ctx, grant, label):
     of images takes longer than the command's time). A build that left no complete record of its steps (a server
     before it, a quiet build, a walk the daemon did not answer) is walked down from its result before the untag, and
     the dangling heads with the grant's label are listed as well. Peer-owned images and their ancestors are held
-    back during removal. The listing's cost depends on the daemon's inventory; a failure is recorded as a diagnostics event
-    (`image_list_failed`) and does not leave the grant pending.
+    back during removal. A failed listing records `image_list_failed` and leaves discovery in `images_left` for GC,
+    while the grant itself can finish.
 
     Children go before their parents: an image is removed only once no other image of the grant still has it as its
     `Parent`, and the ancestors of an image of the grant that stays (named meanwhile, or another owner's) stay with
@@ -395,6 +395,7 @@ def _legacy_steps(ctx, grant, label, own, protected):
             return _merged(own, [image_id for image_id in listed if image_id not in protected])
     except (OSError, ValueError, ProgonError) as exc:
         grants.record(ctx, grant, "image_list_failed", str(exc)[:80], "image_list_failed")
+        return None
     return own
 
 
@@ -433,9 +434,14 @@ def _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected, c
             tags_left.append(tag)
             waiting_for.update(under)  # what a refused image was built on waits with it
             grants.record(ctx, grant, "image_remove_failed", tag[:80], "image_remove_failed")
+    discovery_pending = False
     if not known:
         check()
-        own = _legacy_steps(ctx, grant, label, own, cached.keys())
+        listed = _legacy_steps(ctx, grant, label, own, cached.keys())
+        if listed is None:
+            discovery_pending = True
+        else:
+            own = listed
     done, kept, refused, parents = set(), set(), {}, {}
     owned, permanent = set(), set()
     live, waiting = {}, set()  # `waiting`: the grant's own images that only a tag of its own, refused above, names
@@ -502,9 +508,11 @@ def _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected, c
     retryable = (owned & peer_ancestors) - _with_ancestors(permanent, parents)
     pending = retryable | ((live.keys() | below) - held)
     images_left = [i for i in own if i in pending and i not in done]
-    if tags_left or images_left:
+    if tags_left or images_left or discovery_pending:
         grant["images_left"] = {"tags": tags_left, "images": {i: parents.get(i) for i in images_left},
                                 "incomplete": not known}
+        if discovery_pending:
+            grant["images_left"]["discovery"] = {"candidates": images_left, "listed": False}
         if peer_ancestors:
             grant["images_left"]["parents"] = parents
         if tags_left:
@@ -714,27 +722,27 @@ def _retry_images(ctx, grant, left, enough, protected):
         return False
     left["images"] = {image_id: parent for image_id, parent in images.items()
                       if image_id in peer_ancestors and image_id not in kept}
+    if "discovery" in left:
+        left["discovery"]["candidates"] = list(left["images"])
+        left["discovery"].pop("checked", None)
     retry.clear()
-    return not left["images"]
+    return not left["images"] and "discovery" not in left
 
 
 def _discover_deferred_images(ctx, grant, left, enough, protected):
-    """Complete deferred discovery before any candidates are adopted as owned images."""
+    """Check known candidates while the retry of an incomplete listing is pending."""
     discovery = left["discovery"] = dict(left["discovery"])
-    if not discovery.get("listed"):
-        if enough():
-            raise _ImageRetryBudget
-        label = "%s=%s" % (grants.LABEL_GRANT, grant["grant_id"])
-        discovery["candidates"] = _legacy_steps(ctx, grant, label, discovery["candidates"], ())
-        discovery["listed"] = True
     inventory = discovery["checked"] = dict(discovery.get("checked") or {})
     for image_id in discovery["candidates"]:
         if image_id not in inventory:
             if enough():
                 raise _ImageRetryBudget
             inventory[image_id] = _deferred_image(ctx, grant, image_id)
-    left["parents"], left["images"] = _deferred_images(inventory, protected, buildcache.read(ctx.root).keys())
-    del left["discovery"]
+    parents, left["images"] = _deferred_images(inventory, protected, buildcache.read(ctx.root).keys())
+    # Keep links from peer-held children already examined in a previous pass.
+    left["parents"] = {**(left.get("parents") or {}), **parents}
+    if discovery.get("listed"):
+        del left["discovery"]
 
 
 def _merged(*lists):
@@ -828,16 +836,21 @@ def _job_images(job, *, strict=False):
             raise ValueError("invalid preparation image ID")
 
 
-def _peer_images(ctx, checkpoint=None):
-    from . import imagestore
-    path, _ = diskledger.verified_store(ctx.config, ctx.docker)
+def _peer_images(ctx, checkpoint=None, *, recovery_store=None):
+    path, bound = diskledger.verified_store(ctx.config, ctx.docker)
+    if recovery_store is not None and (bound is None or recovery_store.daemon_id != bound.daemon_id
+                                       or recovery_store.path != bound.path):
+        raise ProgonError("docker_unavailable", "the image recovery inventory belongs to another image store")
     images = set()
     if path is not None:
         own_root = Path(ctx.root).resolve()
         if checkpoint is not None:
             checkpoint()
-        for root in imagestore.registered_roots(path):
-            if root != own_root:
+        roots = imagestore.registered_roots(path)
+        if recovery_store is not None and own_root not in roots:
+            raise ProgonError("docker_unavailable", "the root is not registered for image recovery")
+        for root in roots:
+            if recovery_store is not None or root != own_root:
                 if checkpoint is not None:
                     checkpoint()
                 images.update(buildcache.read(root, strict=True))
@@ -1121,11 +1134,174 @@ def gc(ctx):
             errors.setdefault(None, exc.code)
     except Exception as exc:  # the months wait for the next pass; the grants' results stand
         errors.setdefault(None, _as_error(exc).code)
+    image_store = _gc_image_store(ctx, now)
+    source_store = _gc_source_store(ctx)
+    if left:
+        with contextlib.suppress(OSError, ValueError, ProgonError):
+            _refresh_legacy_image_lists(ctx, now, left)
+    cache = _gc_build_cache(ctx, now, left)
+    if image_store.get("removed") is not None:
+        with contextlib.suppress(OSError, ValueError, ProgonError, preparation.PreparationError, _ImageRetryBudget):
+            path = store.state_dir(ctx.root) / "grant-image-recovery.lock"
+            with imagestore.attempt(path, shared=False) as free:
+                if free:
+                    _recover_grant_images(ctx, now)
     return {"removed": removed, "pending": pending,
             "history": {"errors": [{"grant_id": gid, "code": code} for gid, code in errors.items()],
                         "removed_months": removed_months},
-            "image_store": _gc_image_store(ctx, now), "source_store": _gc_source_store(ctx),
-            "build_cache": _gc_build_cache(ctx, now, left)}
+            "image_store": image_store, "source_store": source_store, "build_cache": cache}
+
+
+_IMAGE_RECOVERY_INTERVAL = 3600  # one host-wide inventory per root per hour, outside every builder lock
+_IMAGE_LIST_RETRY_INTERVAL = 300
+
+
+def _dangling_grant_images(ctx):
+    for image in ctx.docker.dangling_image_summaries(grants.LABEL_GRANT):
+        labels = image.get("Labels") if isinstance(image, dict) else None
+        if not isinstance(labels, dict):
+            continue
+        gid, image_id = labels.get(grants.LABEL_GRANT), image.get("Id")
+        if store.valid_grant_id(gid) and isinstance(image_id, str) and IMAGE_ID.fullmatch(image_id):
+            yield gid, image_id, labels, image.get("Created")
+
+
+def _refresh_legacy_image_lists(ctx, now, grants_left):
+    """Retry the missing inventories together, without holding the preparation or shared builder lock."""
+    path = store.state_dir(ctx.root) / "grant-image-recovery.lock"
+    with imagestore.attempt(path, shared=False) as free:
+        if not free:
+            return
+        due = []
+        for gid in grants_left:
+            with contextlib.suppress(OSError, ValueError, ProgonError):
+                grant = store.read_grant(ctx.root, gid)
+                discovery = ((grant or {}).get("images_left") or {}).get("discovery")
+                if discovery is not None and not discovery.get("listed") and now >= discovery.get("retry_at", 0):
+                    due.append(gid)
+        if not due:
+            return
+        found = {gid: [] for gid in due}
+        failure = None
+        try:
+            for gid, image_id, _, _ in _dangling_grant_images(ctx):
+                if gid in found:
+                    found[gid].append(image_id)
+        except (OSError, ValueError, ProgonError) as exc:
+            failure = str(exc)[:80]
+        for gid in due:
+            with contextlib.suppress(OSError, ValueError, ProgonError), store.grant_lock(ctx.root, gid):
+                grant = store.read_grant(ctx.root, gid)
+                left = (grant or {}).get("images_left") or {}
+                discovery = left.get("discovery")
+                if discovery is None or discovery.get("listed"):
+                    continue
+                if failure is not None:
+                    discovery["retry_at"] = now + _IMAGE_LIST_RETRY_INTERVAL
+                    grants.record(ctx, grant, "image_list_failed", failure, "image_list_failed")
+                else:
+                    discovery.update(candidates=_merged(discovery["candidates"], found[gid]), listed=True)
+                    discovery.pop("retry_at", None)
+                    discovery.pop("checked", None)
+                    left.pop("retry", None)
+                store.write_grant(ctx.root, grant)
+
+
+def _recover_grant_images(ctx, now):
+    """Recover classic label steps lost by old cleanup. Keep the scan cursor across short GC turns."""
+    cursor = store.state_dir(ctx.root) / "grant-image-recovery.json"
+    saved = {}
+    with contextlib.suppress(FileNotFoundError, ValueError):
+        saved = json.loads(cursor.read_text())
+    if not isinstance(saved, dict):
+        saved = {}
+    todo = saved.get("images") or []
+    if not isinstance(todo, list) or not all(
+            isinstance(item, list) and len(item) == 3 and all(isinstance(part, str) for part in item)
+            and IMAGE_ID.fullmatch(item[0]) and store.valid_grant_id(item[1]) for item in todo):
+        todo = []
+    scanned = saved.get("scanned_at", 0)
+    if not todo and isinstance(scanned, (int, float)) and 0 <= now - scanned < _IMAGE_RECOVERY_INTERVAL:
+        return
+    _, bound = diskledger.verified_store(ctx.config, ctx.docker)
+    if bound is None:
+        return  # the builder fence and ownership records must describe this daemon
+    if not todo or saved.get("daemon") != bound.daemon_id:
+        scanned = now
+        store.write_json(cursor, {"scanned_at": scanned, "daemon": bound.daemon_id, "images": []})
+        todo = _grant_image_candidates(ctx, now)
+        if todo:
+            store.write_json(cursor, {"scanned_at": scanned, "daemon": bound.daemon_id, "images": todo})
+    until = ctx.monotonic() + buildcache.GC_SECONDS
+
+    def check():
+        if ctx.monotonic() >= until:
+            raise _ImageRetryBudget
+
+    ready = {}
+    examined = 0
+    for image_id, gid, owner in todo[:buildcache.GC_AT_ONCE]:
+        if ctx.monotonic() >= until:
+            break
+        with contextlib.suppress(OSError, ValueError, ProgonError):
+            grant = store.read_grant(ctx.root, gid)
+            if grant is None or (grants.is_terminal(grant) and not grant.get("cleanup_pending")
+                                 and not grant.get("images_left") and grant["owner"] == owner):
+                # The step's command is immutable for its full id. Check this outside the build fences.
+                command = ctx.docker.image_creation_command(image_id)
+                if command in (f"/bin/sh -c #(nop)  LABEL progon.grant={gid}",
+                               f"/bin/sh -c #(nop)  LABEL progon.owner={owner}"):
+                    ready[examined] = (image_id, gid, owner)
+        examined += 1
+    consumed = min(ready, default=examined)
+    try:
+        if ready:
+            with preparation.preparation_lock(ctx.root, None, 0):
+                # Recovery requires this verified store's fence even when a lock read fails.
+                with imagestore.attempt(bound.path / "builds.lock", shared=False) as free:
+                    if not free:
+                        return
+                    protected = _peer_images(ctx, recovery_store=bound)
+                    until = ctx.monotonic() + buildcache.GC_SECONDS
+                    for index, (image_id, gid, owner) in ready.items():
+                        consumed = index
+                        if image_id not in protected:
+                            with contextlib.suppress(OSError, ValueError, ProgonError):
+                                check()
+                                state, _ = _grant_image(ctx, {"grant_id": gid, "owner": owner}, image_id)
+                                if state == "live":
+                                    check()
+                                    ctx.docker.remove_image(image_id)
+                    consumed = examined
+    finally:
+        if consumed:
+            store.write_json(cursor, {"scanned_at": scanned, "daemon": bound.daemon_id, "images": todo[consumed:]})
+
+
+def _grant_image_candidates(ctx, now):
+    """A reserved label alone is insufficient. Narrow the inventory to builds of this root's closed grants."""
+    first = history.retention_start(now, ctx.config.history_months)
+    lines, _, _, _ = history.read_months(ctx.root, history.month_of(first), history.month_of(now))
+    with_base = {line["grant_id"] for line in lines
+                 if line.get("kind") == "grant" and store.valid_grant_id(line.get("grant_id"))}
+    finished = {grant["grant_id"]: grant for grant in stats.merge(ctx.root, [], lines)
+                if grant["grant_id"] in with_base and grant.get("end") and grant.get("cleanup_pending") is False
+                and "build" in (grant.get("preparation_seconds") or {})}
+    if not finished:
+        return []
+    candidates = []
+    for gid, image_id, labels, created in _dangling_grant_images(ctx):
+        grant = finished.get(gid)
+        if grant is None:
+            continue
+        owner = grant["owner"]
+        acquired = stats.moment_of(grant.get("acquired_at"))
+        ended = stats.moment_of(grant.get("ended_at"))
+        if (isinstance(owner, str) and owner and labels.get(grants.LABEL_OWNER) in (None, owner)
+                and type(created) is int and acquired is not None and ended is not None
+                and acquired <= created <= ended):
+            candidates.append((image_id, gid, owner))
+    return candidates
 
 
 def _sweep_stages(ctx):

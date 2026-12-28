@@ -342,7 +342,7 @@ class Room:
     `evicted` counts the image store's data only. `source`, when given, is called as source(fs, path, required_bytes,
     evicting) before the image store's data is evicted: what the source
     store keeps there that no pin holds goes first (sourceroom.free_for_image_step). `promise`, when given, is called
-    as promise(fs, path, line_bytes, evicting) before a step that names no size of its own (`extra` 0: a build, a pull, an
+    as promise(fs, path, line_bytes, evicting) before a step that names no size of its own (`extra` absent: a build, a pull, an
     import, which then write under the watch): what the grant was promised from the source store there is made free
     (sourceroom.promise_for_image_step). `lives(pid, start_ticks)` says whether the writer of a write into the source
     store, which the line counts, still lives. `refused(code, details)`, when given, is called with every refusal
@@ -385,19 +385,35 @@ class Room:
         if not discount or have >= required + discount:
             return required
 
-        deadline = self.monotonic() + WATCH_SECONDS
-
-        def stop_inventory():
-            return stop() or ("inventory_timeout" if self.monotonic() >= deadline else None)
-
-        try:
-            backing = evictable(self.bound, self.docker, self.device, fs, stop=stop_inventory, sleep=self.sleep,
-                                image_directory=self.image_directory)
-        except (OSError, ValueError, ProgonError, imagestore.Stopped, imageoci.LayoutError):
-            backing = 0
+        backing = self._measure_backing(fs, stop)
         return required + min(discount, max(0, claims - backing))
 
-    def require(self, fs_name, path, extra=0, code="image_insufficient_disk", publish=True):
+    def _measure_backing(self, fs, stop):
+        """Retry one transient inventory failure before falling back to zero verified backing."""
+        for _ in range(2):
+            if stop():
+                break
+            deadline = self.monotonic() + WATCH_SECONDS
+
+            def stop_inventory():
+                return stop() or ("inventory_timeout" if self.monotonic() >= deadline else None)
+
+            try:
+                backing = evictable(self.bound, self.docker, self.device, fs, stop=stop_inventory, sleep=self.sleep,
+                                    image_directory=self.image_directory)
+                imagestore.check_stop(stop_inventory)
+                return backing
+            except imagestore.Stopped as exc:
+                if exc.reason != "inventory_timeout":
+                    break
+            except ProgonError as exc:
+                if exc.code not in ("docker_unavailable", "docker_error"):
+                    break
+            except (OSError, ValueError, imageoci.LayoutError):
+                break
+        return 0
+
+    def require(self, fs_name, path, extra=None, code="image_insufficient_disk", publish=True):
         """Have the line plus `extra` bytes free on the filesystem of `path`, evicting there when short (the source
         store's contents no pin holds first, then the image store's data); else `code` with details {fs,
         available_bytes, required_bytes, evictable_bytes}. The snapshot is written after an eviction and, with
@@ -405,15 +421,22 @@ class Room:
         `publish=False` and calls `publish()` once at its end."""
         fs = self.device(path)
         free = lambda: available(self.statvfs, path)  # noqa: E731
-        # Plan the source eviction before taking either image-store lock.
-        required = self._required(fs, free(), extra, self.stop)
-        if self.promise is not None and not extra and not self.stop():
-            self.promise(fs, path, required, self.evicting)
-        if self.source is not None and free() < required and not self.stop():
-            self.source(fs, path, required, self.evicting)
-        with self.bound.ledger_lock(stop=self.stop, sleep=self.sleep):
+        unknown_size = extra is None
+        extra = 0 if unknown_size else extra
+        # If even the discounted line cannot fit, source eviction may start before waiting for the ledger.
+        needs_check = unknown_size or (self.source is not None and free() < self.line(path) + extra)
+        if needs_check:
+            required = self._required(fs, free(), extra, self.stop)
+            if unknown_size and self.promise is not None and not self.stop():
+                self.promise(fs, path, required, self.evicting)
             have = free()
-            required = self._required(fs, have, extra, self.stop)
+        else:
+            have, required = self._preflight(fs, free, extra)
+        if have < required and self.source is not None and not self.stop():
+            self.source(fs, path, required, self.evicting)
+            needs_check = True
+        if needs_check:
+            have, required = self._preflight(fs, free, extra)
         short = have < required
         if short:
             report = _empty()
@@ -436,6 +459,12 @@ class Room:
                                           "evictable_bytes": evictable(
                                               self.bound, self.docker, self.device, fs, stop=self.stop,
                                               sleep=self.sleep, image_directory=self.image_directory)}))
+
+    def _preflight(self, fs, free, extra):
+        """Check the current backing under the ledger lock, without evicting under it."""
+        with self.bound.ledger_lock(stop=self.stop, sleep=self.sleep):
+            have = free()
+            return have, self._required(fs, have, extra, self.stop)
 
     def refusal(self, error):
         """`error` once `refused(code, details)` noted it, when given."""

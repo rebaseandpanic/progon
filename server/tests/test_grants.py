@@ -805,6 +805,24 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                                  [grant["grant_id"]])
                 self.assertEqual(refusal_lines(site.root), [])
 
+    def test_waiting_for_the_root_lock_does_not_spend_the_first_ledger_wait(self):
+        site = self.make_site(6144)
+        self.bind(site)
+        global_lock = store.global_lock
+
+        @contextlib.contextmanager
+        def queued_root_lock(root):
+            with global_lock(root):
+                site.clock.advance(15)
+                yield
+
+        with mock.patch.object(store, "global_lock", queued_root_lock):
+            (code, document), waits = self.under_held_ledger_lock(
+                site, lambda: site.acquire(key="root-then-ledger", disk="512"))
+
+        self.assertEqual((code, waits), (0, [1.0]), document)
+        self.assertEqual(site.stored(document)["state"], "offered")
+
     def test_acquire_does_not_sample_the_host_again_when_backoff_uses_the_remaining_time(self):
         from progon_server import imagestore
 

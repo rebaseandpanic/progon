@@ -25,6 +25,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: gomutants cache recovery detects a positive reuse count even when every checkpoint entry appears to have been retested. (progon-573)
 - Fixed: gomutants cache recovery leaves shared-preview outcomes unlisted when an interrupted checkpoint cannot establish the latest result for an edit. (progon-574)
 - Added: gomutants cache recovery records how many console completions could not be matched to a distinct edit or a fully evidenced group. (progon-584)
+- Fixed: the `--top-root` acceptance run uses a fast drain when supported and shows how to check the drain state after a timeout. (progon-589)
 
 ### 0.35.0 - 2026-12-26
 
@@ -590,6 +591,14 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 ### Unreleased
 
 - Fixed: the mapped-port relay caps each kernel accept backlog at 256 entries or the grant's relay connection limit, whichever is smaller. (progon-394)
+- Added: `drain --no-wait` acknowledges a drain before garbage collection finishes. (progon-589)
+- Fixed: image steps retry a transient inventory failure before requiring extra free space for peer reserves. (progon-575)
+- Fixed: image steps with no source byte claim skip the Docker lookup used to verify that claim. (progon-578)
+- Fixed: a waiting OCI copy checks the disk watch without holding the index lock the watch may need. (progon-579)
+- Fixed: folder uploads avoid a duplicate image inventory before writing a file that fits. (progon-577)
+- Fixed: history cleanup keeps a legacy grant when its unmarked base row may be in a missing retained month. (progon-580)
+- Fixed: the first wait for the disk ledger retains its budget after admission queues for the root's state lock. (progon-576)
+- Fixed: garbage collection retries failed grant image discovery and recovers abandoned classic builder label steps confirmed by retained grant history. (progon-596)
 
 ### 0.22.3 - 2026-12-26
 

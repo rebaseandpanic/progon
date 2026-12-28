@@ -397,6 +397,10 @@ def promise_for_image_step(ctx, gid, stop=imagestore.never):
     def realize(fs, path, line_bytes, evicting):
         if not store_on(ctx, fs):
             return
+        # Acquire publishes the grant's claim before the grant, and later steps can only decrease it.
+        local = diskledger.store_path(ctx.config)
+        if local is None or not diskledger.may_have_source_byte_claim(local, ctx.root, gid, fs):
+            return
         ledger = _ledger(ctx, require_binding=True)
         if ledger is None:
             return

@@ -130,6 +130,28 @@ class Docker:
             args += ["--filter", "label=" + label]
         return sorted(set(self._ids(args)))
 
+    def dangling_image_summaries(self, label):
+        """One daemon inventory for detached GC, outside the preparation and builder locks."""
+        filters = {"dangling": ["true"], "label": [label]}
+        return self._image_query("/images/json?" + urllib.parse.urlencode({"filters": json.dumps(filters)}))
+
+    def image_creation_command(self, image_id):
+        layers = self._image_query("/images/" + urllib.parse.quote(image_id, safe="") + "/history", missing_ok=True)
+        return layers[0].get("CreatedBy") if layers and isinstance(layers[0], dict) else None
+
+    def _image_query(self, path, *, missing_ok=False):
+        try:
+            result = DockerClient().json("GET", path)
+        except OSError as exc:
+            raise ProgonError("docker_unavailable", "the daemon cannot be reached: %s" % exc) from None
+        except DockerError as exc:
+            if missing_ok and exc.status == 404:
+                return []
+            raise ProgonError("docker_error", "the daemon refused the image query") from exc
+        if not isinstance(result, list):
+            raise ProgonError("docker_error", "the daemon returned no image list")
+        return result
+
     def image_disk_usage(self, stop=None):
         """{tag: (image id, unique bytes)} from one disk-usage request. API v1.48 still returns Images with RepoTags,
         Size and SharedSize. An unknown SharedSize counts as none shared."""

@@ -800,6 +800,38 @@ class StepsTest(DiskCase):
             self.assertEqual(caught.exception.details["required_bytes"], have + 3000)
         self.assertEqual(self.keys_left(), [key])
 
+    def test_image_step_recovers_when_claim_backing_is_temporarily_unmeasurable(self):
+        self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        path = self.docker.info["DockerRootDir"]
+        room = self.room(self.free(DOCKER_FS)() - 3999)
+        image_disk_usage = self.docker.image_disk_usage
+
+        for operation in ("preflight", "watch"):
+            for failure in ("timeout", "docker_unavailable", "docker_error"):
+                with self.subTest(operation=operation, failure=failure):
+                    transient = True
+
+                    def delayed_usage(stop=None):
+                        nonlocal transient
+                        if not transient:
+                            return image_disk_usage()
+                        transient = False
+                        if failure == "timeout":
+                            self.clock[0] += imagedisk.WATCH_SECONDS
+                            imagestore.check_stop(stop)
+                        raise ProgonError(failure, "inventory unavailable")
+
+                    with mock.patch.object(self.docker, "image_disk_usage", side_effect=delayed_usage):
+                        if operation == "preflight":
+                            room.require("docker", path, publish=False)
+                        else:
+                            watch = room.watch(imagestore.never, [("docker", path)])
+                            self.assertIsNone(watch())
+
     def test_watch_requires_the_full_reserve_when_claim_backing_cannot_be_measured(self):
         self.key(1, 3000, 100)
         peer = self.roots[1]
@@ -819,8 +851,9 @@ class StepsTest(DiskCase):
                 imagestore.check_stop(stop)
             return image_disk_usage()
 
-        with mock.patch.object(self.docker, "image_disk_usage", side_effect=delayed_usage):
+        with mock.patch.object(self.docker, "image_disk_usage", side_effect=delayed_usage) as usage:
             self.assertEqual(watch(), imagedisk.DISK_FULL)
+        self.assertEqual(usage.call_count, 2)
         self.assertEqual(room.disk_full("app").details["required_bytes"], have + 1)
 
     def test_watch_preserves_cancellation_that_arrives_during_the_backing_inventory(self):
@@ -899,6 +932,67 @@ class StepsTest(DiskCase):
 
             room = self.room(self.free(DOCKER_FS)() - 2000, sleep=wait)
             self.assertIsNone(room.watch(stop, [("docker", path)])())
+
+    def test_oci_copy_can_check_backing_after_waiting_for_the_index_lock(self):
+        backing = self.external("peer", 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, STORE_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 3000)
+        self.frees[STORE_FS] = lambda: CAPACITY - 2000
+        incoming = Image(self.base, "incoming", [b"new layer"])
+        root = imageoci.root_name("ext", incoming.digest)
+
+        with contextlib.ExitStack() as writer:
+            def wait(seconds):
+                self.clock[0] += max(seconds, imagedisk.WATCH_SECONDS)
+                writer.close()
+
+            room = self.room(CAPACITY - 4000, sleep=wait)
+            watch = room.watch(imagestore.never, [("image_store", self.bound.path)])
+            self.assertIsNone(watch())
+            writer.enter_context(self.bound.oci_lock())
+            imageoci.add(self.bound, incoming.path, root, stop=watch, sleep=wait)
+
+        self.assertTrue(imageoci.complete(self.bound, root))
+        self.assertTrue(imageoci.complete(self.bound, imageoci.root_name("ext", backing)))
+
+    def test_a_file_that_fits_measures_claim_backing_once(self):
+        self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        path = self.docker.info["DockerRootDir"]
+        room = self.room(self.free(DOCKER_FS)() - 2000, source=lambda *_: self.fail("the file already fits"))
+
+        with mock.patch.object(self.docker, "image_disk_usage", wraps=self.docker.image_disk_usage) as inventory:
+            for index, size in enumerate((0, 1, 1000), 1):
+                with self.subTest(size=size):
+                    room.require("docker", path, size, publish=False)
+                    self.assertEqual(inventory.call_count, index)
+
+    def test_file_preflight_rechecks_backing_after_source_eviction(self):
+        _, image = self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        path = self.docker.info["DockerRootDir"]
+        free = self.free(DOCKER_FS)()
+        have = free
+        self.frees[DOCKER_FS] = lambda: have
+
+        def evict_source(*_):
+            nonlocal have
+            have = free + 1000  # enough only while the peer's claim still has backing
+            self.use(peer, gid, inputs=[image])
+
+        room = self.room(free - 500, source=evict_source)
+        with self.assertRaises(ProgonError) as caught:
+            room.require("docker", path, 1, publish=False)
+        self.assertEqual(caught.exception.code, "image_insufficient_disk")
+        self.assertEqual(caught.exception.details["required_bytes"], free + 3501)
 
     def test_preflight_counts_claim_backing_on_the_configured_docker_image_directory(self):
         path = str(self.roots[0] / "docker-images")
