@@ -1405,9 +1405,9 @@ Notes per tool:
   failure, then runs the same go test again in `baseline-diagnostic` and follows its output in
   `results/gomutants/baseline-rerun.log`. It asks for Go test JSON events to show progress as tests run and also
   accepts plain output. The diagnostic uses the image's `timeout` and `setsid` utilities and only the remaining run
-  time, with time reserved for stopping and recording the outcome. It stops any remaining children before the
-  comparison can start. If either utility is missing, the report marks the diagnostic incomplete. A deadline or
-  stall in this stage keeps `FAILED` (exit 1).
+  time, with time reserved for stopping and recording the outcome. It stops remaining processes in the diagnostic's
+  process group before the comparison can start. If either utility is missing, the report marks the diagnostic
+  incomplete. A deadline or stall in this stage keeps `FAILED` (exit 1).
   The report says when the diagnostic is incomplete and lists failures already captured. The message also says
   when the rerun passed (the
   failure did not repeat), failed without a test progon can name (its last lines), or was skipped and why: with
