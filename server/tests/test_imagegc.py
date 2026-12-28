@@ -1,6 +1,8 @@
 """Periodic image eviction through the operator command and a fake Docker daemon."""
 
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 from progon_server import imageownership, imagestage, imagestore, preparation, store
@@ -280,6 +282,82 @@ class ImageGCTest(unittest.TestCase):
 
         self.site.clock.advance(61)
         self.assertEqual(self.gc("--dry-run"), {"eligible": 1, "removed": 0})
+
+    def test_overlapping_pull_records_preserve_newer_use_and_proven_references(self):
+        daemon = self.docker.info["ID"]
+        now = self.site.clock.now
+        hold, write = imagestore.hold, store.write_json
+
+        for update, digit in (("use", "1"), ("claim", "2")):
+            with self.subTest(update=update):
+                repo = "example.test/" + update
+                ref, digest = repo + ":old", repo + "@sha256:" + "d" * 64
+                image_id = self.put(ref, digit)
+                previous = self.docker.image_inspect(ref)
+                image = dict(previous, RepoDigests=[digest], Metadata={"LastTagTime": store.iso(now + 20)})
+                path = self.cache / (digit * 64 + ".json")
+                owner = imageownership.read(path)["root"]
+                writing = threading.Event()
+                overlapping = threading.Event()
+                finished = threading.Event()
+
+                def wait_for_newer_use():
+                    overlapping.set()
+                    self.assertTrue(finished.wait(10))
+
+                def wait_for_lock(path, shared):
+                    return hold(path, shared, sleep=lambda _: wait_for_newer_use())
+
+                def write_usage(path, record):
+                    if record["last_used"] == now + 20:
+                        writing.set()
+                        self.assertTrue(overlapping.wait(10))
+                    else:
+                        wait_for_newer_use()
+                    write(path, record)
+
+                with mock.patch.object(imagestore, "hold", new=wait_for_lock), \
+                        mock.patch.object(store, "write_json", new=write_usage), ThreadPoolExecutor(2) as pool:
+                    newer = pool.submit(imageownership.note_use, self.cache, image, now + 20, previous=previous,
+                                        before=(daemon, {image_id}), manifest_ref=digest)
+                    newer.add_done_callback(lambda _: finished.set())
+                    self.assertTrue(writing.wait(10))
+                    if update == "use":
+                        older = pool.submit(imageownership.note_use, self.cache, previous, now + 10)
+                    else:
+                        older = pool.submit(imageownership.note_pull, self.cache, self.site.root / "peer",
+                                            image, ref, digest, (daemon, set()), now + 10)
+                    newer.result()
+                    older.result()
+
+                record = imageownership.read(path)
+                self.assertEqual((record["last_used"], record["root"]), (now + 20, owner))
+                self.assertCountEqual(record["references"], [ref, digest])
+
+    def test_a_failed_usage_write_does_not_change_the_pull_reply(self):
+        native = FakeNative()
+        native.images = self.docker.images
+        native.eviction_docker = self.docker
+        offer = self.site.grant()
+        grant = store.read_grant(self.site.root, offer["grant_id"])
+        ref = "example.test/owned@sha256:" + "a" * 64
+        image_id = self.put(ref, "1")
+        self.docker.images[ref].update(Os="linux", Architecture="amd64")
+        path = self.cache / ("1" * 64 + ".json")
+        old_use = self.site.clock.now
+        self.site.clock.advance(61)
+        write = store.write_json
+
+        def unavailable_record(target, item):
+            if target == path:
+                raise OSError("ownership record cannot be written")
+            return write(target, item)
+
+        with mock.patch.object(store, "write_json", new=unavailable_record):
+            result = preparation.pull(self.site.root, grant, ref, native=native, now=self.site.clock,
+                                      record_cache_hit=False)
+        self.assertEqual((result["image_id"], result["pulled"], result["repo_digest"]), (image_id, False, ref))
+        self.assertEqual(imageownership.read(path)["last_used"], old_use)
 
     def test_a_same_id_refresh_makes_only_proven_manifests_eligible_for_collection(self):
         native = FakeNative()
