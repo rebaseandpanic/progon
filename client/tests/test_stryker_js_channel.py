@@ -156,7 +156,9 @@ class EventsRunnerTest(unittest.TestCase):
         for name in ("repo", "results/progon", "W", "bin"):
             (directory / name).mkdir(parents=True)
         (directory / "bin" / "node").write_text("#!/bin/sh\nprintf '%s\\n' \"$STUB_VERSION\"\n")
-        (directory / "bin" / "npx").write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$STUB_ARGS\"\necho stub-ran\n")
+        (directory / "bin" / "npx").write_text(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$STUB_ARGS\"\n"
+            "printf '%s\\n' \"${PROGON_STRYKER_TIMING:-}\" > \"$STUB_TIMING\"\necho stub-ran\n")
         for name in ("node", "npx"):
             (directory / "bin" / name).chmod(0o755)
         (directory / "bin" / "custom-stryker").symlink_to("npx")
@@ -186,11 +188,13 @@ class EventsRunnerTest(unittest.TestCase):
         text = "\n".join(["set -u", "P=%s" % paths.progon, "W=%s" % paths.scratch, "progon_progress() { cat; }"]
                          + script.PROGON_TOOL + ["cd %s" % paths.repo, fragment])
         env = dict(os.environ, PATH="%s:%s" % (directory / "bin", os.environ.get("PATH", "")), HOME=str(directory),
-                   STUB_VERSION=version, STUB_ARGS=str(directory / "args"))
+                   STUB_VERSION=version, STUB_ARGS=str(directory / "args"), STUB_TIMING=str(directory / "timing-env"))
+        env.pop("PROGON_STRYKER_TIMING", None)
         subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=60)
         report = directory / "results" / "stryker-js"
         self.stream = (report / "stream.log").read_text() if (report / "stream.log").is_file() else ""
         self.argv = (directory / "args").read_text().splitlines()
+        self.timing_path = (directory / "timing-env").read_text().strip()
         return self.argv[self.argv.index("--reporters") + 1], (report / "progon-channel.txt").read_text().strip()
 
     def test_budget_reporter_preserves_the_projects_plugin_options(self):
@@ -218,6 +222,8 @@ class EventsRunnerTest(unittest.TestCase):
                 if "command" in options:
                     self.assertEqual(self.argv[0], "project-arg")
                 self.assertEqual(plugin.is_file(), budget)
+                self.assertEqual(self.timing_path, str(self.repo.parent / "results/stryker-js/mutation-timing.json")
+                                 if budget else "")
 
     def test_reporters_of_the_profile_run_the_tool_without_the_recorder_and_say_why(self):
         reporters, channel = self.run_fragment(args=["--reporters=clear-text"],

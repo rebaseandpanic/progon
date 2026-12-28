@@ -343,7 +343,7 @@ class PlanTest(unittest.TestCase):
     def test_sparse_stryker_sample_does_not_extrapolate_its_whole_elapsed_time_per_mutant(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)
-        self.stryker_history("complete", source, ["Killed"] * 10, 300)
+        self.stryker_history("complete", source, ["Killed"] * 10, 2000, test_seconds=300)
         self.stryker_history("recent-partial", source, ["Killed"] + ["Pending"] * 9, 500)
 
         plan = self.stryker_plan(source, 1800)
