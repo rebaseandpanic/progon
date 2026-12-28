@@ -193,6 +193,83 @@ class AccessTest(RelayTest):
         self.assertEqual(bytes(received), payload)
 
 
+class ListenerFailureTest(RelayTest):
+    def publish_two_ports(self):
+        other = EchoServer()
+        self.addCleanup(other.close)
+        container = next(iter(self.docker.containers.values()))
+        container["NetworkSettings"]["Ports"]["5432/tcp"].append(
+            {"HostIp": "127.0.0.1", "HostPort": str(other.port)})
+        return sorted((self.echo.port, other.port))
+
+    def assert_listener_warning(self, logs, port, error):
+        self.assertEqual(len(logs.records), 1)
+        fields = logs.records[0].getMessage().split()
+        self.assertIn(f"address={GATEWAY}", fields)
+        self.assertIn(f"port={port}", fields)
+        self.assertIn(f"errno={error}", fields)
+
+    def test_a_port_in_use_does_not_prevent_another_listener_from_opening(self):
+        blocked, healthy = self.publish_two_ports()
+        with socket.socket() as claimed:
+            claimed.bind((GATEWAY, blocked))
+            with self.assertLogs(relay_module.log, level="WARNING") as logs:
+                self.relay.sync()
+            self.assert_listener_warning(logs, blocked, errno.EADDRINUSE)
+            with self.assertRaises(ConnectionRefusedError):
+                self.connect_from(GRANT_PEER, blocked)
+            self.assertEqual(self.echoed(self.connect_from(GRANT_PEER, healthy)), b"ping")
+
+        self.relay.sync()
+        self.assertEqual(self.echoed(self.connect_from(GRANT_PEER, blocked)), b"ping")
+
+    def test_a_socket_open_failure_leaves_other_ports_available_and_can_be_retried(self):
+        blocked, healthy = self.publish_two_ports()
+        open_socket = socket.socket
+        first = True
+
+        def sometimes_open_socket(*args):
+            nonlocal first
+            if first:
+                first = False
+                raise OSError(errno.EMFILE, "too many open files")
+            return open_socket(*args)
+
+        with self.assertLogs(relay_module.log, level="WARNING") as logs, \
+                unittest.mock.patch.object(relay_module.socket, "socket", side_effect=sometimes_open_socket):
+            self.relay.sync()
+        self.assert_listener_warning(logs, blocked, errno.EMFILE)
+        self.assertEqual(self.echoed(self.connect_from(GRANT_PEER, healthy)), b"ping")
+        with self.assertRaises(ConnectionRefusedError):
+            self.connect_from(GRANT_PEER, blocked)
+
+        self.relay.sync()
+        self.assertEqual(self.echoed(self.connect_from(GRANT_PEER, blocked)), b"ping")
+
+    def test_a_listener_that_cannot_be_registered_is_retried(self):
+        blocked, healthy = self.publish_two_ports()
+        register = self.relay.selector.register
+        first = True
+
+        def sometimes_register(*args):
+            nonlocal first
+            if first:
+                first = False
+                raise OSError(errno.ENOMEM, "selector out of memory")
+            return register(*args)
+
+        with self.assertLogs(relay_module.log, level="WARNING") as logs, \
+                unittest.mock.patch.object(self.relay.selector, "register", side_effect=sometimes_register):
+            self.relay.sync()
+        self.assert_listener_warning(logs, blocked, errno.ENOMEM)
+        with self.assertRaises(ConnectionRefusedError):
+            self.connect_from(GRANT_PEER, blocked)
+        self.assertEqual(self.echoed(self.connect_from(GRANT_PEER, healthy)), b"ping")
+
+        self.relay.sync()
+        self.assertEqual(self.echoed(self.connect_from(GRANT_PEER, blocked)), b"ping")
+
+
 class ParallelLoadTest(RelayTest):
     """progon-389: the run's parallel load goes through, held open at once, far beyond the old limit."""
 

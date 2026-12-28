@@ -856,6 +856,36 @@ class StepsTest(DiskCase):
         self.assertEqual(usage.call_count, 2)
         self.assertEqual(room.disk_full("app").details["required_bytes"], have + 1)
 
+    def test_a_completed_backing_inventory_counts_after_its_local_deadline(self):
+        from progon_server import tree
+
+        self.context(1, 4000, 100)
+        # Ignore non-context entries both before and after the real context in scan order.
+        (self.bound.path / "contexts" / ".scratch").mkdir()
+        (self.bound.path / "contexts" / "incoming").mkdir()
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, STORE_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 3000)
+        path = self.bound.path
+        room = self.room(self.free(STORE_FS)() - 1500)
+
+        def slow_directory_bytes(path):
+            # The last directory scan completes after the local deadline and returns all of its bytes.
+            self.clock[0] += imagedisk.WATCH_SECONDS
+            return directory_bytes(path)
+
+        with mock.patch.object(tree, "directory_bytes", side_effect=slow_directory_bytes):
+            watch = room.watch(imagestore.never, [("store", path)])
+            self.assertIsNone(watch())
+            room.require("store", path, publish=False)
+
+            # Here another context really remains to be scanned. Neither attempt completes its inventory.
+            self.context(2, 4000, 100)
+            room = self.room(self.free(STORE_FS)() - 1500)
+            watch = room.watch(imagestore.never, [("store", path)])
+            self.assertEqual(watch(), imagedisk.DISK_FULL)
+
     def test_watch_preserves_cancellation_that_arrives_during_the_backing_inventory(self):
         self.key(1, 3000, 100)
         peer = self.roots[1]

@@ -169,9 +169,11 @@ def candidates(bound, docker, device, info=None, stop=imagestore.never, sleep=ti
                                        if isinstance(pair, list) and pair]})
     contexts = bound.path / "contexts"
     for entry in sorted(contexts.iterdir()) if contexts.is_dir() else []:
-        imagestore.check_stop(stop)
         tree = imagecontext.TREE_PREFIX + entry.name
-        if entry.is_dir() and imagecontext.valid_tree(tree):
+        if not imagecontext.valid_tree(tree):
+            continue
+        imagestore.check_stop(stop)
+        if entry.is_dir():
             from .tree import directory_bytes
             found.append({"kind": CONTEXT, "name": tree, "fs": store_fs, "estimate_bytes": directory_bytes(entry),
                           "used": _mtime(imagecontext.meta_path(bound, tree)), "image_id": None, "projects": []})
@@ -401,7 +403,8 @@ class Room:
             try:
                 backing = evictable(self.bound, self.docker, self.device, fs, stop=stop_inventory, sleep=self.sleep,
                                     image_directory=self.image_directory)
-                imagestore.check_stop(stop_inventory)
+                # The local deadline bounds an unfinished inventory. Keep a complete result unless externally stopped.
+                imagestore.check_stop(stop)
                 return backing
             except imagestore.Stopped as exc:
                 if exc.reason != "inventory_timeout":
