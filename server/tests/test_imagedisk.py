@@ -197,6 +197,32 @@ class InventoryTest(DiskCase):
         self.assertEqual(report["count"], 0)
         self.assertEqual(self.docker.image_inspect(tag)["Id"], replacement_id)
 
+    def test_inventory_measures_a_context_when_the_docker_filesystem_is_unknown(self):
+        self.key(1, 5000, 100)
+        tree = self.context(2, 300, 70)
+        held = directory_bytes(imagecontext.content_path(self.bound, tree))
+
+        with mock.patch.object(self.docker, "image_disk_usage", side_effect=ProgonError("docker_unavailable", "")):
+            document = imagedisk.snapshot(self.bound, self.docker, imagedisk.device, 0, info={})
+        dev = imagedisk.device(self.bound.path)
+        self.assertEqual(document["filesystems"], [{"st_dev": dev, "evictable_bytes": held}])
+
+    def test_inventory_counts_a_healthy_key_after_a_record_with_no_matching_tag(self):
+        stale, _ = self.key(1, 6000, 100)
+        self.docker.images.pop(imagestore.image_reference(stale))
+        self.key(2, 5000, 100, shared=1000)
+
+        self.assertEqual(imagedisk.evictable(self.bound, self.docker, self.device, DOCKER_FS), 4000)
+
+    def test_eviction_reads_valid_projects_beside_malformed_entries(self):
+        key, _ = self.key(1, 4000, 100)
+        record = self.bound.read_record(key)
+        record["projects"] = [[], "unrelated", [PROJECT, "app"]]
+        self.bound.write_record(key, record)
+
+        report = self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)
+        self.assertEqual((report["count"], report["keys"]), (1, [key]))
+
     def test_inventory_excludes_blobs_claimed_by_a_live_writer(self):
         image = self.neighbour(key_of(1), [b"shared layer"])
 
@@ -247,6 +273,15 @@ class OrderTest(DiskCase):
         self.assertTrue(report["enough"])
         event = imagedisk.event(report)
         self.assertEqual((event["estimate_bytes"], event["freed_bytes"]), (1000, 4000))
+
+    def test_a_neighbour_without_a_record_goes_before_one_used_at_the_epoch(self):
+        recorded, _ = self.key(1, 4000, 0)
+        orphan = key_of(2)
+        self.neighbour(recorded, [b"recorded neighbour"])
+        self.neighbour(orphan, [b"neighbour without a key record"])
+
+        self.assertEqual(self.evict(STORE_FS, self.free(STORE_FS)() + 1)["count"], 1)
+        self.assertEqual(self.neighbour_roots(), ["key:" + recorded])
 
     def test_only_key_images_oci_roots_and_contexts_go_never_other_images_of_the_daemon(self):
         self.docker.images["fixture:1"] = {"Id": "sha256:" + "c" * 64, "Size": 9000, "Config": {"Labels": {}}}
