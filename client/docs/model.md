@@ -348,6 +348,9 @@ made and its result is not known: an unreadable or contradictory record, a loss 
 channel), `memory` or `signal` (its tests died for memory, or of a signal the tool did not send for its own timeout,
 and the adapter has evidence bound to that attempt).
 
+For gomutants, when fresh checkpoints account for all but some console completions of an identical edit,
+the remaining completions are pending with `statusReason` naming their uncheckpointed outcome.
+
 ### Partial results
 
 A run that died among its mutants keeps what the tool wrote on the way. The mutation part says how much that is:

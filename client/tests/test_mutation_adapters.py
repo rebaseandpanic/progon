@@ -932,6 +932,26 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
                 self.assertEqual(mutation["mutants"], [])
                 self.assertEqual((mutation["unlisted"], mutation["ambiguous_console_results"]), (2, 2))
 
+    def test_identical_completions_leave_the_uncheckpointed_status_in_either_order(self):
+        killed = gm_entry(5, 7, "<", "<=", type_="A")
+        timed_out = gm_entry(5, 7, "<", "<=", status="TIMED OUT", type_="B")
+        for entries, outcomes, expected in (
+                ([killed], ["LIVED", "KILLED"], {"A": "Killed"}),
+                ([killed, timed_out], ["LIVED", "KILLED", "TIMED OUT"], {"A": "Killed", "B": "Timeout"}),
+        ):
+            for order in (outcomes, outcomes[::-1]):
+                with self.subTest(order=order):
+                    console = [gm_line(n, len(order), status, "calc.go:5:7", "<" + GM_ARROW + "<=")
+                               for n, status in enumerate(order, 1)]
+
+                    mutation = self.collect(entries, console)
+
+                    self.assertEqual({m["mutatorName"]: m["status"] for m in mutation["mutants"]},
+                                     expected | {"?": "Pending"})
+                    pending, = [m for m in mutation["mutants"] if m["status"] == "Pending"]
+                    self.assertEqual(pending["pendingReason"], "result lost")
+                    self.assertIn("LIVED", pending["statusReason"])
+
     def test_an_unflushed_group_can_also_leave_the_reused_edit_unknown(self):
         given = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
                  gm_entry(5, 7, "select {\n  second()", "b", "TIMED OUT", "B"),
