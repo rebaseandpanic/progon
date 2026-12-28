@@ -2886,13 +2886,13 @@ class GomutantsCacheFlowTest(RunFlowCase):
         entry = {"rel_file": "a.go", "line": 5, "col": 7, "original": "<", "replacement": "<=",
                  "status": "KILLED", "type": "A"}
         cache = json.dumps({"entries": [entry]}).encode()
-        for count, error in ((None, "count_missing"), (0, "count_mismatch")):
+        for count, planned, error in ((None, 2, "count_missing"), (0, 2, "count_mismatch"), (2, 4, "count_mismatch")):
             with self.subTest(count=count):
                 self.setUp()
                 restored = self.run_dir / "src/.progon-run/state/gomutants-cache.json"
                 restored.parent.mkdir(parents=True)
                 restored.write_bytes(cache)
-                console = ["Discovering mutants... 2 found", "  [1/2] KILLED a.go:6:1 > → >= (1ms)"]
+                console = [f"Discovering mutants... {planned} found", "  [1/2] KILLED a.go:6:1 > → >= (1ms)"]
                 if count is not None:
                     console.insert(1, f"Cache: {count} mutant outcomes reused")
                 files = {"gomutants/stream.log": "\n".join(console).encode() + b"\n",
@@ -2909,7 +2909,7 @@ class GomutantsCacheFlowTest(RunFlowCase):
 
                 mutation = report["mutation"]
                 self.assertEqual((mutation["completeness"], mutation["done"], mutation["plan_size"]), ("counter", 1, 2))
-                self.assertEqual((mutation.get("cache_reuse_error"), mutation["reused"]), (error, count))
+                self.assertEqual((mutation.get("cache_reuse_error"), mutation["reused"]), (error, None))
 
 
 MUTMUT_META = Path(__file__).parent / "fixtures" / "mutation" / "mutmut-meta-partial" / "acts-3.9.0"

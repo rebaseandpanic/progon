@@ -885,10 +885,10 @@ def _recover_mutation_counter(report, run_dir, adapter, outcome):
                 counted = (done, total)
                 reason = "the results did not arrive whole; counts are from the last live read"
     if counted is not None:
-        # Replace the measurement data with the live counter while keeping the adapter's recovery evidence.
+        # A recovered counter has its own measurement basis. Keep the adapter's diagnostic evidence separately.
         counter = model.new_mutation(
             adapter.name, [], model.COUNTER, "counter", plan_size=counted[1], done=counted[0],
-            incomplete_reason=reason, notes=previous.get("notes"), reused=previous.get("reused"),
+            incomplete_reason=reason, notes=previous.get("notes"),
             bound_kernel_oom=previous.get("bound_kernel_oom") or 0, unbound_signal=previous.get("unbound_signal"),
             unreadable=previous.get("unreadable") or 0)
         report["mutation"] = previous | counter
