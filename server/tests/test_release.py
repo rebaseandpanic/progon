@@ -766,15 +766,20 @@ class ReleaseTest(unittest.TestCase):
         peer.docker = self.site.docker
         peer.ok(peer.call("gc"))
         start = self.leave_recoverable_build_history()
-        broken, recovered, spoofed, other, too_late, shared, named, wrong_owner, at_end, update_only = (
-            "sha256:" + digit * 64 for digit in "3456789cde")
-        for image_id in (broken, recovered, spoofed, other, too_late, shared, named, wrong_owner, at_end, update_only):
+        broken, recovered, spoofed, other, too_late, shared, named, wrong_owner, at_end, update_only, wrong_root = (
+            "sha256:" + digit * 64 for digit in "3456789cdef")
+        for image_id in (broken, recovered, spoofed, other, too_late, shared, named, wrong_owner, at_end, update_only,
+                         wrong_root):
             gid = {other: "f" * 32, update_only: "e" * 32}.get(image_id, self.gid)
             command = (f"/bin/sh -c #(nop)  LABEL progon.grant={gid}"
                        if image_id != spoofed else "/bin/sh -c echo unrelated")
             labels = {"progon.grant": gid}
             if image_id == wrong_owner:
                 labels["progon.owner"] = "bob"
+            if image_id in (recovered, wrong_root):
+                root_hash = imagestage.root_hash(self.site.root if image_id == recovered else peer.root)
+                labels["progon.image.root"] = root_hash
+                command = f"/bin/sh -c #(nop)  LABEL progon.image.root={root_hash}"
             offset = {recovered: 0, at_end: 4, too_late: 5}.get(image_id, 3)
             self.site.docker.images[image_id] = {"Id": image_id, "Config": {"Labels": labels},
                                                "CreatedEpoch": int(start + offset),
@@ -832,9 +837,9 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.site.docker.removed_by_id, [recovered, at_end])
         self.assertNotIn(recovered, self.site.docker.images)
         self.assertNotIn(at_end, self.site.docker.images)
-        self.assertTrue({broken, spoofed, other, too_late, shared, named, wrong_owner, update_only}
+        self.assertTrue({broken, spoofed, other, too_late, shared, named, wrong_owner, update_only, wrong_root}
                         <= self.site.docker.images.keys())
-        self.assertFalse({wrong_owner, update_only} & {call.args[0] for call in commands.call_args_list})
+        self.assertFalse({wrong_owner, update_only, wrong_root} & {call.args[0] for call in commands.call_args_list})
 
     def test_gc_recovers_a_queue_larger_than_one_turn_over_multiple_passes(self):
         site = self.site

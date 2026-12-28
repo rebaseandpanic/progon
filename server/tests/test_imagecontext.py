@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon_server import imagecontext, imagedisk, imagestore, store
+from progon_server import diskledger, imagecontext, imagedisk, imagestore, store
 from progon_server.errors import ProgonError
 from tests.support import FakeClock, FakeDocker, failing_open
 from tests.test_imageready import CountingDocker
@@ -216,24 +216,31 @@ class DiskWriteTest(Case):
 
 
 class GrantRoomTest(Case):
-    """With a grant's room (imagedisk.Room) each file is checked against the grant's line, and the image store's
-    snapshot of what is evictable (protocol §4 "Disk reserves") is written once for the folder, not for each file."""
+    """A folder reserves write room across multiple files, including when a peer's reserve needs backing."""
 
-    def test_a_folder_of_many_files_writes_the_snapshot_once_and_asks_docker_once(self):
+    def test_a_folder_of_many_files_measures_the_backing_for_a_peer_claim_once(self):
         key = "1" * 64
         image_id = "sha256:" + "2" * 64
         self.store.write_record(key, {"key": key, "image_id": image_id, "projects": []})
         fake = FakeDocker(FakeClock())
-        fake.images[imagestore.image_reference(key)] = {"Id": image_id, "Size": 128}
+        claim = 16 * 1024 * 1024
+        fake.images[imagestore.image_reference(key)] = {"Id": image_id, "Size": claim}
+        peer = self.dir / "peer"
+        peer_gid = "b" * 32
+        marker = store.open_path(peer, peer_gid)
+        marker.parent.mkdir(parents=True)
+        marker.touch()
+        diskledger.publish(self.store.path, peer, peer_gid, claim, fs=1)
+        diskledger.claim(self.store.path, peer, peer_gid, 1, claim)
         docker = CountingDocker(fake)
-        room = imagedisk.Room(self.store, docker, "a" * 32, "demo", 0, statvfs=lambda _path: PLENTY,
+        room = imagedisk.Room(self.store, docker, "a" * 32, "demo", 0, statvfs=lambda _path: Room(3000, 4096),
                               device=lambda _path: 1, clock=lambda: 1_000_000)
         files = dict({"src/f%03d" % n: b"file %d" % n for n in range(200)}, Dockerfile=DOCKERFILE)
         data = archive(*(member(name, body) for name, body in sorted(files.items())))
         tree = imagecontext.tree_of({name: (0o644, hashlib.sha256(body).hexdigest())
                                      for name, body in files.items()}, {})
-        self.assertEqual(self.receive(data, tree, room=room), {"tree": tree, "stored": True})
-        self.assertEqual(docker.calls, ["daemon_info", "image_disk_usage"])  # one snapshot, no per-key inspect
+        self.assertEqual(self.receive(data, tree, room=room, root=self.dir), {"tree": tree, "stored": True})
+        self.assertEqual(docker.calls.count("image_disk_usage"), 2)  # one reservation and one published snapshot
         self.assertEqual(imagedisk.read_inventory(self.store.path)["measured_at"], store.iso(1_000_000))
 
 

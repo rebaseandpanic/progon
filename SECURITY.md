@@ -102,8 +102,9 @@ trusted users, not a determined attacker with a shell on the VM.
   push under it is refused (`reserved_name`), so a run can neither see another
   project's image by its name nor replace, rename or remove a key image. A
   grant reaches its own run image by its id only, and no list, inspect or saved
-  archive names the repository; the image's config carries only the label
-  `progon.image.format=1` of progon, never the key, folder or project. Limits:
+  archive names the repository. The image config carries `progon.image.format=1` and
+  `progon.image.root`, a hash of the installation root. The key, folder, project
+  and originating grant stay in server state. Limits:
   another project's key image is hidden by name and id, but its content is not
   secret from a run on the same VM: a broker build's `FROM` reads the daemon's
   local images, as it does the VM's cache; a run of an older server on the same

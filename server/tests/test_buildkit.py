@@ -134,7 +134,8 @@ class StartTest(BuildkitCase):
         self.assertEqual(option_values(arguments, "--user"), ["4321:4322"])
         [(tag, dockerfile, labels)] = self.site.docker.builds
         self.assertTrue(tag.startswith("progon-buildkit:"))
-        self.assertEqual(labels, {"progon.buildkit.base": "sha256:" + "9" * 64})
+        self.assertEqual(labels["progon.buildkit.base"], "sha256:" + "9" * 64)
+        self.assertRegex(labels["progon.image.root"], r"^[0-9a-f]{16}$")
         lines = dockerfile.splitlines()
         self.assertEqual((lines[0], lines[1], lines[-1]), ("FROM " + BUILDKIT_IMAGE, "USER 0:0", "USER 4321:4322"))
         script = json.loads(lines[2][len("RUN "):])[2]
@@ -150,8 +151,8 @@ class StartTest(BuildkitCase):
         self.site.docker.images[BUILDKIT_IMAGE] = {"Id": "sha256:" + "8" * 64, "Config": {"Env": []}}
         third = self.site.grant(key="request-3", cpu="3", memory="2560")
         self.site.ok(self.site.start(third, cpu=2, memory_mib=2048, broker=True, network="grant", buildkit=BUILDKIT))
-        self.assertEqual([labels for _, _, labels in self.site.docker.builds],
-                         [{"progon.buildkit.base": "sha256:" + "9" * 64}, {"progon.buildkit.base": "sha256:" + "8" * 64}])
+        self.assertEqual([labels["progon.buildkit.base"] for _, _, labels in self.site.docker.builds],
+                         ["sha256:" + "9" * 64, "sha256:" + "8" * 64])
 
     def test_a_failed_derive_is_reported_and_no_run_starts(self):
         self.site.docker.build_stderr = "ERROR: failed to solve: process did not complete successfully"

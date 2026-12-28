@@ -24,6 +24,10 @@ DEFAULTS = {
     "context_keep_seconds": 7 * 24 * 3600,
     # seconds gc keeps an image of the root's build cache after its last use (protocol §2 "Build cache")
     "build_cache_keep_seconds": 7 * 24 * 3600,
+    "image_gc_keep_seconds": 7 * 24 * 3600,
+    "image_gc_min_free_mib": 15 * 1024,
+    "image_gc_budget_seconds": 5,
+    "image_gc_mode": "enforce",
     # the source store (protocol §2 "Source store"): whether this root uses it, the most bytes a client may send of
     # the contents the store lacks before it sends the archive instead, how long gc keeps a content after its last use,
     # and the bytes gc keeps the store below (0: no cap)
@@ -65,6 +69,10 @@ class Config:
     docker_image_dir: str | None = None
     context_keep_seconds: int = 7 * 24 * 3600
     build_cache_keep_seconds: int = 7 * 24 * 3600
+    image_gc_keep_seconds: int = 7 * 24 * 3600
+    image_gc_min_free_mib: int = 15 * 1024
+    image_gc_budget_seconds: int = 5
+    image_gc_mode: str = "enforce"
     source_store_enabled: bool = False
     # Optional: the source store directory, shared by every root of the server's user (protocol §2); absent: the
     # default below the server user's home (sourcestore.configured_path)
@@ -112,6 +120,9 @@ def parse(document, path="server.toml"):
         memory_mib=_integer(reserve_table, "memory_mib", path, "reserve.", minimum=0),
         disk_mib=_integer(reserve_table, "disk_mib", path, "reserve.", minimum=0),
     )
+    image_gc_mode = _value(document, "image_gc_mode", path, "")
+    if image_gc_mode not in ("enforce", "dry-run"):
+        raise _invalid(path, "image_gc_mode", "must be enforce or dry-run")
     return Config(
         reserve=reserve,
         activation_seconds=_integer(document, "activation_seconds", path, minimum=1),
@@ -130,6 +141,10 @@ def parse(document, path="server.toml"):
         docker_image_dir=_absolute_path(document, "docker_image_dir", path) if "docker_image_dir" in document else None,
         context_keep_seconds=_integer(document, "context_keep_seconds", path, minimum=0),
         build_cache_keep_seconds=_integer(document, "build_cache_keep_seconds", path, minimum=0),
+        image_gc_keep_seconds=_integer(document, "image_gc_keep_seconds", path, minimum=0),
+        image_gc_min_free_mib=_integer(document, "image_gc_min_free_mib", path, minimum=0),
+        image_gc_budget_seconds=_integer(document, "image_gc_budget_seconds", path, minimum=0),
+        image_gc_mode=image_gc_mode,
         source_store_enabled=_boolean(document, "source_store_enabled", path),
         source_store=_absolute_path(document, "source_store", path) if "source_store" in document else None,
         source_fallback_bytes=_integer(document, "source_fallback_bytes", path, minimum=0),

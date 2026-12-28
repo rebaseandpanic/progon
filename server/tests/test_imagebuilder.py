@@ -309,6 +309,9 @@ class AttemptTest(Builder):
             builder = arguments[-3]
             self.assertIn(builder, [info["Id"] for tag, info in self.site.docker.images.items()
                                     if tag.startswith("progon-buildkit:")])
+            record = self.store().read_record(attempt["key"])
+            self.assertEqual(record["root"], imagestage.root_hash(self.site.root))
+            self.assertEqual(record["builder"], builder)
             self.assertEqual(arguments[-2:], ["--addr", "tcp://127.0.0.1:1234"])
             mounts = attempt["mounts"]
             self.assertEqual(sorted(mounts), ["/in/context", "/in/dockerfile", "/in/oci", "/in/policy.json", "/out"])

@@ -58,7 +58,7 @@ ROLE = "image-build"
 SUFFIX = "imgbuild"  # the attempt's container and network: pg-<12>-imgbuild
 LABEL_ATTEMPT = "progon.image.attempt"
 LABEL_KEYHASH = "progon.image.keyhash"
-FORMAT_LABEL = "progon.image.format=1"  # the one label an image's config gets from progon
+FORMAT_LABEL = "progon.image.format=1"
 PLATFORM = "linux/amd64"
 ADDRESS = "tcp://127.0.0.1:%d" % buildkit.PORT
 READY_SECONDS = 30
@@ -319,19 +319,22 @@ def _check_stop(job):
 
 # ---- the build -------------------------------------------------------------------------------------------------------
 
-def buildctl_command(inputs, temporary):
+def buildctl_command(inputs, temporary, labels=None):
     oci_layout = ["--oci-layout", "%s=%s" % (imageinputs.LAYOUT, LAYOUT_DIR)] if inputs.contexts else []
+    ownership = [argument for key, value in (labels or {}).items() for argument in ("--opt", f"label:{key}={value}")]
     return ["buildctl", "--addr", ADDRESS, "build", "--frontend", "dockerfile.v0",
             "--local", "context=" + CONTEXT_DIR, "--local", "dockerfile=" + DOCKERFILE_DIR,
             *oci_layout,
             "--source-policy-file", POLICY_FILE,
-            "--opt", "platform=" + PLATFORM, "--opt", "label:" + FORMAT_LABEL,
+            "--opt", "platform=" + PLATFORM, "--opt", "label:" + FORMAT_LABEL, *ownership,
             *inputs.options(),
             "--progress", "rawjson",
             "--output", "type=docker,dest=%s/%s,name=%s" % (OUT_DIR, ARCHIVE, temporary)]
 
 
 def _run(ctx, job, cid, inputs, temporary, attempt):
+    from .imageownership import build_labels
+
     started_steps = False
 
     def progress(step, steps):
@@ -352,7 +355,8 @@ def _run(ctx, job, cid, inputs, temporary, attempt):
             reasons.append(reason)
         return reason
     user = "%d:%d" % (os.getuid(), os.getgid())
-    code = ctx.docker.exec_stream(cid, user, buildctl_command(inputs, temporary), stream.feed, stopped)
+    labels = build_labels(ctx.root)
+    code = ctx.docker.exec_stream(cid, user, buildctl_command(inputs, temporary, labels), stream.feed, stopped)
     stream.close()
     if code is None:
         raise Stopped(reasons[-1])
@@ -547,6 +551,7 @@ def _import(ctx, job, archive, temporary, started, attempt):
             # A directory sync can fail after the record has been renamed into place.
             rollback.callback(_discard, job.store.record_path(job.key))
             job.store.write_record(job.key, {"key": job.key, "image_id": image_id,
+                                             "root": imagestage.root_hash(ctx.root), "builder": job.builder,
                                              "projects": [[job.project, job.folder]], "built_at": now,
                                              "used_at": now, "build_seconds": int(ctx.monotonic() - started)})
             job.log(("built: %s as %s\n" % (job.key, image_id)).encode())

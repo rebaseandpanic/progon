@@ -25,6 +25,8 @@
 # runner_uid/runner_gid of SERVER_TOML must be the uid/gid of the ssh user on HOST (the server owns the
 # runs; a runner with another id cannot write /work): the script refuses a mismatch, so a server.toml of
 # another VM is not installed by mistake. PROGON_INSTALL_OTHER_RUNNER=1 allows a deliberate other id.
+# Enables a systemd user timer for this root when the user manager is available. Set PROGON_INSTALL_GC_TIMER=0
+# to skip timer setup. A timer setup failure is reported separately from the server installation.
 # The ssh environment (agent socket) is the caller's.
 set -eu
 
@@ -172,3 +174,40 @@ python3 "$root/bin/progon-server.pyz" hello --protocol 1
 python3 "$root/bin/progon-server.pyz" status --protocol 1 --owner progon-install
 EOF
 uploaded=
+
+# An unattended timer uses the same server user and the same detached GC entry point as acquire.
+if [ "${PROGON_INSTALL_GC_TIMER:-1}" = 1 ]; then
+    ssh -o BatchMode=yes "$host" sh -s -- "$root" <<'EOF' || \
+        echo "could not enable the user GC timer for $root; see server/docs/install.md" >&2
+set -eu
+root=$1
+systemctl --user show --property=Version --value >/dev/null
+name=$(python3 -c 'import hashlib, os, sys; print("progon-gc-" + hashlib.sha256(os.fsencode(os.path.realpath(sys.argv[1]))).hexdigest()[:16])' "$root")
+units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
+mkdir -p "$units"
+cat > "$units/$name.service" <<UNIT
+[Unit]
+Description=Progon garbage collection for $root
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env python3 $root/bin/progon-server.pyz gc --protocol 1 --root $root --detached
+UNIT
+cat > "$units/$name.timer" <<UNIT
+[Unit]
+Description=Periodic Progon garbage collection for $root
+
+[Timer]
+OnCalendar=*:0/10
+RandomizedDelaySec=30s
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl --user daemon-reload
+systemctl --user enable --now "$name.timer"
+if [ "$(loginctl show-user "$(id -u)" --property=Linger --value 2>/dev/null)" != yes ]; then
+    echo "enable user lingering for the GC timer to run after logout: sudo loginctl enable-linger $(id -un)" >&2
+fi
+EOF
+fi

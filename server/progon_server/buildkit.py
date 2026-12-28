@@ -34,7 +34,7 @@ import json
 import pwd
 import time
 
-from . import grants, hostimage, store
+from . import grants, hostimage, imageownership, store
 from .errors import ProgonError
 
 ROLE = "buildkit"
@@ -205,6 +205,8 @@ def derived_dockerfile(ref, uid, gid, subuid, subgid):
 
 def runner_image(ctx, grant, base, stop=None):
     """The daemon's image derived from `base` (protocol §6): built once per host, base and runner ids, then reused."""
+    cache = imageownership.cache_path(ctx.root)
+    imageownership.note_use(cache, base, ctx.now())
     uid, gid = ctx.config.runner_uid, ctx.config.runner_gid
     if uid == 0 or gid == 0:
         raise ProgonError("buildkit_unavailable", "buildkitd does not run as root: runner_uid and runner_gid "
@@ -222,9 +224,11 @@ def runner_image(ctx, grant, base, stop=None):
     options = {"stop": stop} if stop is not None else {}
     image = ctx.docker.image_inspect(tag, **options)
     if image is not None:
+        imageownership.note_derived_use(cache, image, ctx.now())
         return image
     try:
-        ctx.docker.build_image(tag, dockerfile, {DERIVED_LABEL: base["Id"]}, DERIVE_SECONDS, **options)
+        labels = {DERIVED_LABEL: base["Id"], **imageownership.build_labels(ctx.root)}
+        ctx.docker.build_image(tag, dockerfile, labels, DERIVE_SECONDS, **options)
     except ProgonError as exc:
         details = {"image": tag, "reason": "derive_failed", "build_error": exc.message}
         if exc.details.get("stderr"):
@@ -234,6 +238,7 @@ def runner_image(ctx, grant, base, stop=None):
     if image is None:
         raise ProgonError("buildkit_failed", "the buildkit daemon's image is absent after its build",
                           {"image": tag, "reason": "derive_failed"})
+    imageownership.note_derived_use(cache, image, ctx.now(), created=True)
     grants.record(ctx, grant, "buildkit_image_derived", tag)
     return image
 

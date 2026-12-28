@@ -152,6 +152,17 @@ class FakeDocker:
         return sorted({info["Id"] for info in self.images.values()
                        if _labels_match((info.get("Config") or {}).get("Labels"), label)})
 
+    def image_ids(self, stop=None):
+        self._read_every_image()
+        return {image["Id"] for image in self.images.values()}
+
+    def labelled_image_summaries(self, label, stop):
+        return [dict(image, Labels=(image.get("Config") or {}).get("Labels"), Created=image.get("CreatedEpoch"))
+                for image_id in self.list_images(label) if (image := self.image_inspect(image_id)) is not None]
+
+    def container_image_ids(self, stop=None):
+        return {container.get("Image") for container in self.containers.values()}
+
     def pull(self, ref, platform, timeout):
         self.pulls.append((ref, platform))
         if self.pull_stderr is not None:
@@ -208,7 +219,7 @@ class FakeDocker:
     def after_dangling_list(self):
         """A hook for tests: runs right after a dangling list, before anything is removed."""
 
-    def remove_image(self, image_id):
+    def remove_image(self, image_id, stop=None):
         """`docker image rm <id>`, unforced, as the daemon does it: refused while several references name the image,
         and a single reference goes with the image; refused too while a container uses it, or an image has it as its
         `Parent` (unless `parent_with_child_refused` is False)."""
