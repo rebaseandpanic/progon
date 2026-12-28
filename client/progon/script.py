@@ -2,8 +2,9 @@
 
 The script is plain POSIX sh with `set -u` and no bash, zsh or GNU-only
 features. It records each stage in `progon/stages.tsv` under /work/results:
-`stage<TAB>start|ok|fail<TAB>exit<TAB>epoch-seconds`, and the current stage
-in `progon/phase.txt`. `progon/activity.txt` holds one line on what the
+`stage<TAB>start|ok|fail|done|stopped|skipped<TAB>detail<TAB>epoch-seconds`.
+The detail is the exit code for a finished stage or a reason for a skipped one.
+The current stage is in `progon/phase.txt`. `progon/activity.txt` holds one line on what the
 current stage is doing (the last line of its log while a step runs, or the
 state of a fixture's readiness wait); it is emptied when a stage begins. `progon/memory.tsv` is the journal of the
 runner's cgroup memory (MEMORY_LINES), `progon/cpu.tsv` the journal of its CPU (CPU_LINES). Fixtures are started
@@ -414,8 +415,8 @@ FIXTURE_STOP_SECONDS = 2
 # budget ($progon_stop_end). The session is read from /proc (a runner is a Linux container; without /proc only the
 # direct children are signalled). A KILL of the runner itself ends it with none of this.
 STOP_LINES = [
-    "# `progon_signal_group SIG` (TERM, KILL, 0): SIG to every live process of the runner's session but the runner;",
-    "# true when there was one.",
+    "# `progon_signal_group SIG` (TERM, KILL, 0): signal the runner's session and any active diagnostic session;",
+    "# exclude the runner itself. True when a process was found.",
     "progon_signal_group() {",
     '  { read -r progon_stat < "/proc/$$/stat"; } 2>/dev/null || return 1',
     '  set -- "$1" ${progon_stat##*) }',
@@ -425,7 +426,8 @@ STOP_LINES = [
     '    [ "$progon_p" = "$$" ] && continue',
     '    { read -r progon_stat < "$progon_dir/stat"; } 2>/dev/null || continue',
     "    set -- ${progon_stat##*) }",
-    '    [ "$1" != Z ] && [ "$4" = "$progon_sid" ] || continue',
+    '    [ "$1" != Z ] || continue',
+    '    [ "$4" = "$progon_sid" ] || [ "$4" = "${progon_diagnostic_pid:-}" ] || continue',
     '    kill "-$progon_sig" "$progon_p" 2>/dev/null && progon_hit=0',
     "  done",
     '  return "$progon_hit"',
@@ -503,23 +505,31 @@ def _baseline_diagnostic_runner(timeout_seconds):
     """Run a diagnostic inside the original run budget, reserving time for the status and the runner's cleanup."""
     return [
         "progon_diagnostic_deadline=$(( $(date +%%s) + %d - %d ))" % (timeout_seconds, STOP_BUDGET_SECONDS),
+        "progon_diagnostic_attempted=no",
         "progon_baseline_diagnostic() {",
+        "  progon_diagnostic_attempted=yes",
         '  progon_diag_log=$1; progon_diag_status=$2; shift 2',
         '  if [ "$PROGON_STAGE" = baseline ]; then stage_begin %s; else stage_begin %s; fi'
         % (COMPARISON_DIAGNOSTIC, BASELINE_DIAGNOSTIC),
         '  progon_diag_left=$(( progon_diagnostic_deadline - $(date +%s) ))',
         '  progon_diag_result="incomplete: the run had no time left for diagnostics"',
         '  if [ "$progon_diag_left" -gt 0 ]; then',
-        '    if command -v timeout >/dev/null 2>&1; then',
+        '    if ! command -v timeout >/dev/null 2>&1; then',
+        '      progon_diag_result="incomplete: the image does not have the timeout utility"',
+        '    elif ! command -v setsid >/dev/null 2>&1; then',
+        '      progon_diag_result="incomplete: the image does not have the setsid utility"',
+        '    else',
         '      printf "incomplete: interrupted before it finished\\n" > "$progon_diag_status"',
         '      activity_watch "$PROGON_STAGE" "$progon_diag_log" %s &' % loop_output("activity"),
         "      progon_watcher=$!",
-        # Stop the process group, including test binaries and compiler children.
-        '      timeout -s KILL "$progon_diag_left" "$@" > "$progon_diag_log" 2>&1 &',
-        '      progon_child=$!',
+        # A PID-only timeout leaves compiler and test children in the diagnostic's group. The non-interactive
+        # shell starts setsid outside a new process group, so setsid execs timeout with PID and PGID both $!.
+        '      setsid timeout -s KILL "$progon_diag_left" "$@" > "$progon_diag_log" 2>&1 &',
+        '      progon_child=$! progon_diagnostic_pid=$!',
         '      progon_wait "$progon_child"',
         '      progon_diag_exit=$?',
-        '      progon_child=',
+        '      kill -KILL "-$progon_diagnostic_pid" 2>/dev/null',
+        '      progon_child= progon_diagnostic_pid=',
         '      kill -KILL "$progon_watcher" 2>/dev/null',
         '      progon_watcher=',
         '      case "$progon_diag_exit" in',
@@ -530,8 +540,6 @@ def _baseline_diagnostic_runner(timeout_seconds):
         '        125|126|127) progon_diag_result="incomplete: could not start the bounded diagnostic" ;;',
         '        *) progon_diag_result="exit $progon_diag_exit" ;;',
         '      esac',
-        '    else',
-        '      progon_diag_result="incomplete: the image does not have the timeout utility"',
         '    fi',
         '  fi',
         '  printf "%s\\n" "$progon_diag_result" > "$progon_diag_status"',
@@ -818,8 +826,15 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
 
     if baseline_patch:
         base_ctx = test_context(profile, report_dir + "-baseline", paths, "test-exit-baseline")
+        lines.append("")
+        if diagnostic:
+            lines += [
+                'if [ "$progon_diagnostic_attempted" = yes ] &&',
+                '    [ "$(date +%s)" -ge "$progon_diagnostic_deadline" ]; then',
+                "  printf 'baseline\\tskipped\\tdiagnostic_budget\\t%s\\n' \"$(date +%s)\" >> \"$P/stages.tsv\"",
+                "else",
+            ]
         lines += [
-            "",
             "stage_begin baseline",
             "cd %s || stage_fail 1" % q(paths.repo),
             "if command -v git >/dev/null 2>&1; then",
@@ -845,6 +860,8 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
             "progon_journal_line phase baseline end",
         ]
         lines += adapter.baseline_diagnostic_fragment(profile, selection, base_ctx)
+        if diagnostic:
+            lines.append("fi")
 
     lines += ["", "printf '%s\\n' > \"$P/phase.txt\"" % PHASE_DONE,
               'case "$test_exit" in 0) exit 0 ;; unknown) exit %d ;; *) exit 1 ;; esac' % STAGE_FAILED_EXIT, ""]

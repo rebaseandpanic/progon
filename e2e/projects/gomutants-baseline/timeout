@@ -1,0 +1,8 @@
+#!/bin/sh
+# Fire the real BusyBox timeout while enough time still remains to exercise the comparison.
+if [ "${BASELINE_CHILD_PROBE:-}" = yes ] && [ -f diagnostic-fixture/patch-marker ] && [ "${1:-}" = -s ]; then
+    signal=$2
+    shift 3
+    exec busybox timeout -s "$signal" 20 "$@"
+fi
+exec "$REAL_TIMEOUT" "$@"

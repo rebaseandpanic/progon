@@ -3049,7 +3049,7 @@ def _report_set(results, config, out, whole, files):
 def _prepare(rows, work, resolve):
     """[(project, row, adapter, source, (profile to run, pinned images))]. Everything a row needs is made before the
     first row starts: a source, a copy or an image that fails stops the set with nothing on the VMs."""
-    prepared, pinned, sources, workspaces = [], {}, set(), set()
+    prepared, pinned, scenarios, sources, workspaces = [], {}, {}, set(), set()
     for project, row, source, workspace, profile in rows:
         if source is not None and project not in sources:
             prepare_source(project, source)
@@ -3058,13 +3058,21 @@ def _prepare(rows, work, resolve):
             scenario = prepare_workspace(project, workspace, profile)
             workspaces.add(project)
             if scenario is not None:
-                pinned[profile] = (scenario, [])  # run in its tree, no copy: its image folders are beside it
-        if profile not in pinned:
-            target = work / "profiles" / Path(profile).name
-            pinned[profile] = (target, pin_images(profile, target, resolve))
+                scenarios[profile] = scenario
         with Path(profile).open("rb") as handle:
-            adapter = _effective_adapter(tomllib.load(handle), row["kind"])
-        prepared.append((project, row, adapter, source, pinned[profile]))
+            data = tomllib.load(handle)
+        kind = (data.get("kind") or {}).get(row["kind"]) or {}
+        defaults = data.get("defaults") or {}
+        builds_image = kind.get("image_build") or ("image" not in kind and defaults.get("image_build"))
+        if profile in scenarios or builds_image:
+            # The client reads built image folders from the git tree next to the profile.
+            target = scenarios.get(profile, profile), []
+        else:
+            if profile not in pinned:
+                copy = work / "profiles" / Path(profile).name
+                pinned[profile] = (copy, pin_images(profile, copy, resolve))
+            target = pinned[profile]
+        prepared.append((project, row, _effective_adapter(data, row["kind"]), source, target))
     return prepared
 
 

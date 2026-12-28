@@ -14,6 +14,9 @@ def compare(adapter, results, plan, runner_stages, tests_with):
     info = runner_stages.get("baseline")
     if not info:
         return {"holds": False, "line": "baseline: not run (the main selection did not finish)"}
+    if info["status"] == "skipped" and info["exit"] == "diagnostic_budget":
+        return {"holds": False, "skip_reason": "diagnostic_budget",
+                "line": "baseline: not run (the baseline diagnostic used the remaining run budget)"}
     if info["status"] == "fail":
         return {"holds": False, "line": "baseline: the patch could not be reverted; see the baseline stage log"}
     report_dir = results / (adapter.name + "-baseline")
