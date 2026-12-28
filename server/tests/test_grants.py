@@ -214,6 +214,7 @@ class AcquireReserveTest(unittest.TestCase):
                          (document["grant_id"], 1024 * 1024 * 1024, 0))
         self.assertEqual(reserve["fs"], os.stat(self.site.root).st_dev)
         self.assertEqual(reserve["marker_path"], str(store.open_path(self.site.root, document["grant_id"])))
+        self.assertEqual(reserve["updated_at"], store.iso(START))
 
     def test_a_replay_with_or_without_the_image_build_flag_writes_no_second_reserve(self):
         code, first = self.acquire()
@@ -317,6 +318,18 @@ class EvictableAdmissionTest(unittest.TestCase):
         self.assertEqual(self.status(self.b)["room"]["disk_mib"], 5120)
         code, second = self.acquire(self.b, 3072)
         self.assertEqual(code, 0, second)
+
+    def test_acquire_claims_the_last_byte_from_an_image(self):
+        self.a.spawned = []  # leave the snapshot missing so acquire measures the one-byte shortage under the lock
+        reference = self.key(1, 1)
+        self.docker.images[reference]["Size"] = 1
+        self.free = 6144 * MIB - 1
+        code, document = self.acquire(self.a, 1024)
+        self.assertEqual(code, 0, document)
+        paths = list((self.a.image_store / "claims").glob("*.json"))
+        self.assertEqual(len(paths), 1)
+        claim = json.loads(paths[0].read_text())
+        self.assertEqual((claim["grant_id"], claim["bytes"]), (document["grant_id"], 1))
 
     def test_acquire_excludes_a_foreign_store_and_leaves_its_ledger_untouched(self):
         self.key(1, 8192)
@@ -895,6 +908,75 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         code, document = site.acquire(disk="2")
         self.assertEqual(code, 0, document)
         self.assertEqual(self.records(site, "source-claims"), {document["grant_id"]: (MIB // 2, 0)})
+
+    def test_acquire_claims_the_last_byte_from_the_source_store(self):
+        site = self.make_site(5120 + 2)
+        self.make_store(site)
+        self.unpinned(site, 1)
+        site.sample = host_sample(disk_free_mib=5120 + 1 - 1 / MIB)
+        code, document = site.acquire(disk="1")
+        self.assertEqual(code, 0, document)
+        self.assertEqual(self.records(site, "source-claims"), {document["grant_id"]: (1, 0)})
+
+    def test_acquire_reports_room_with_only_the_sources_it_can_use_on_its_filesystem(self):
+        from progon_server import admission, diskledger
+
+        cases = (
+            ("verified", ["cpu"], 5),
+            ("unreadable", ["cpu", "disk_mib", "inodes"], -1),
+            ("without a usable ledger", ["cpu", "disk_mib", "inodes"], 1),
+            ("separate source filesystem", ["cpu", "disk_mib", "inodes"], 1),
+        )
+        listdir = os.listdir
+        for label, resources, room in cases:
+            with self.subTest(ledger=label):
+                site = self.make_site(5120 + 2)
+                self.make_store(site)
+                self.unpinned(site, 6)
+                writer = site.grant(key="writer", disk="1")
+                self.bind(site)
+                fs = os.stat(site.root).st_dev
+                source_fs = fs + 1 if label == "separate source filesystem" else fs
+                site.use_devices({site.root: fs, site.source_store: source_fs})
+                diskledger.source_write_begin(site.image_store, site.root, writer["grant_id"], "live", source_fs,
+                                              2 * MIB, 2, self.LIVE_PID, self.LIVE_TICKS)
+                diskledger.source_write_begin(site.image_store, site.root, writer["grant_id"], "exited", source_fs,
+                                              50 * MIB, 50, self.LIVE_PID, "1")
+                if label == "without a usable ledger":
+                    (site.image_store / "format").write_text("999\n")
+                site.sample = host_sample(cpu_busy=13, disk_free_mib=5120 + 2,
+                                          inodes_free=admission.MIN_FREE_INODES - 3)
+
+                def read_directory(path="."):
+                    if not isinstance(path, int) and Path(path) == site.image_store / diskledger.CLAIMS:
+                        raise PermissionError(errno.EACCES, "injected")
+                    return listdir(path)
+
+                ledger = mock.patch.object(os, "listdir", read_directory) if label == "unreadable" else \
+                    contextlib.nullcontext()
+                with ledger:
+                    result = site.acquire(key="second", disk="4")
+                self.refusal(result, resources)
+                self.assertEqual(result[1]["error"]["details"]["room"]["disk_mib"], room)
+                self.assertEqual(self.records(site, "source-claims"), {})
+
+    def test_a_disk_shortfall_found_under_the_lock_reports_room_and_static_capacity(self):
+        from tests.support import SERVER_TOML
+
+        site = Site(self, toml="cpu_floor = 0.5\n" + SERVER_TOML)
+        site.spawned = []
+        existing = site.grant(key="running", cpu="4", disk="1")
+        site.ok(site.start(existing))
+        site.clock.advance(61)
+        site.sample = host_sample(cpu_total=8, disk_total_mib=16384, disk_free_mib=5120 + 3)
+        self.diverge(site, -1, 0)
+        result = site.acquire(key="second", disk="2")
+        self.refusal(result, ["disk_mib"])
+        error = result[1]["error"]
+        self.assertIsInstance(error["message"], str)
+        self.assertTrue(error["message"])
+        self.assertEqual(error["details"]["room"], {"cpu": 4.0, "memory_mib": 55904, "disk_mib": 1})
+        self.assertEqual(error["details"]["capacity"], {"cpu": 6.0, "memory_mib": 61440, "disk_mib": 11264})
 
     def test_the_measure_under_the_lock_decides_the_code_the_resources_and_the_promise(self):
         from progon_server import admission
