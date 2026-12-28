@@ -2090,6 +2090,7 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
             return
         if timeout_stage and not cancelled and _diagnostic_stop(timeout_stage, runner_stages, results, adapter, tests):
             stages.remove(timeout_stage)
+            report["meta"].pop("death", None)
             report["meta"].setdefault("warnings", []).append(
                 "baseline diagnostic incomplete: " + timeout_stage["reason"])
         mutation = report["mutation"]

@@ -3013,6 +3013,8 @@ class QuietRunTest(RunFlowCase):
                     self.assertEqual(tests["baseline test run"]["rawStatus"], "initial-run")
                     self.assertEqual(tests["TestSaveOnce"]["line"], 14)
                     self.assertFalse(any(s.get("timeout") for s in report["stages"]))
+                    self.assertNotIn("death", report["meta"])
+                    self.assertIsNone(report["mutation"])
                     limit = "stall_timeout_seconds=30" if stall else "timeout_seconds=60"
                     self.assertTrue(any(limit in warning for warning in report["meta"]["warnings"]))
 

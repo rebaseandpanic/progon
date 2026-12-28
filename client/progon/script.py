@@ -515,8 +515,11 @@ def _baseline_diagnostic_runner(timeout_seconds):
         '      activity_watch "$PROGON_STAGE" "$progon_diag_log" %s &' % loop_output("activity"),
         "      progon_watcher=$!",
         # Stop the process group, including test binaries and compiler children.
-        '      progon_run timeout -s KILL "$progon_diag_left" "$@" > "$progon_diag_log" 2>&1',
+        '      timeout -s KILL "$progon_diag_left" "$@" > "$progon_diag_log" 2>&1 &',
+        '      progon_child=$!',
+        '      progon_wait "$progon_child"',
         '      progon_diag_exit=$?',
+        '      progon_child=',
         '      kill -KILL "$progon_watcher" 2>/dev/null',
         '      progon_watcher=',
         '      case "$progon_diag_exit" in',
@@ -643,10 +646,10 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
         "progon_cg_self=%s" % q(paths.proc_cgroup),
         "progon_psi_host=%s" % q(paths.host_psi),
     ]
-    if diagnostic:
-        lines += _baseline_diagnostic_runner(profile.timeout_seconds)
     if getattr(profile, "image_build", None):
         lines += _tools_check_lines(required_tools(profile, selection, state_files, baseline_patch))
+    if diagnostic:
+        lines += _baseline_diagnostic_runner(profile.timeout_seconds)
     lines += [
         'mkdir -p "$P" "$W" || exit %d' % STAGE_FAILED_EXIT,
         ': > "$P/stages.tsv"',
