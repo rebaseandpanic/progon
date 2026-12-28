@@ -2071,9 +2071,10 @@ With the built-in StrykerJS command, a supported tool version and a configuratio
 progon also checks the test plan immediately after the initial test run. If the planned tests exceed
 the remaining run time at the observed duration and concurrency, it stops before testing mutants and reports
 the projected time and number of parts, or asks for more time if a single mutant already exceeds the budget.
-The projection assumes the selected tests run for their full observed durations. The saved plan lets
-`--split auto` size parts from the observed mutant count and rate. Pass the suggested number explicitly
-when setup and the initial tests take a large share of the timeout.
+The projection assumes the selected tests run for their full observed durations. For matching literal file
+and line selections, `--split auto` uses the saved mutant counts and the setup time observed at a budget refusal.
+When the planner has a more representative timing sample, a partial run's rate applies to the share it measured
+and the sample with the largest measured share estimates the rest.
 The early check applies to the command runner, runs without test bail, and plans with one test per mutant
 when no mutation checker can discard work. Use `--no-split` to run a selection as given with a warning
 from available history.

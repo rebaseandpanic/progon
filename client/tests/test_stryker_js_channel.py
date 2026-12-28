@@ -32,6 +32,7 @@ class BudgetAndResumeTest(unittest.TestCase):
         self.assertIn("60 s left", failures[0]["reason"])
         self.assertIn("increase timeout_seconds", failures[0]["reason"])
         self.assertEqual(mutation["plan_size"], 1)
+        self.assertEqual(mutation["budget_remaining_seconds"], 60)
         self.assertEqual(mutation["mutants"][0]["pendingReason"], "not reached")
         self.assertEqual(mutation["mutants"][0]["location"]["end"]["line"], 2)
 

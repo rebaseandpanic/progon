@@ -244,7 +244,18 @@ def line_history(runs_dir, profile, tool):
             weighted = _weight_measured(report, plan, {"weight": len(mutants)})
             seconds = report["meta"].get("mutation_test_seconds") or report["meta"].get("seconds")
             rate = seconds / weighted if weighted and seconds else mutation.get("seconds_per_mutant_estimate")
-            yield targets, counts, checksums, rate if rate is not None and math.isfinite(rate) and rate > 0 else None
+            timing = None
+            if rate is not None and math.isfinite(rate) and rate > 0:
+                fraction = weighted / len(mutants) if weighted else 1
+                timing = (rate, fraction)
+            remaining = mutation.get("budget_remaining_seconds")
+            timeout = plan.get("timeout_seconds")
+            overhead = None
+            if (timing is not None and type(remaining) in (float, int) and type(timeout) is int
+                    and 0 <= remaining < timeout and any(stage.get("cause") == "mutation_budget_exceeded"
+                                                         for stage in report["stages"])):
+                overhead = timeout - remaining
+            yield targets, counts, checksums, timing, overhead
         except (OSError, ValueError, KeyError, TypeError, ArithmeticError, RecursionError):
             continue
 
@@ -256,7 +267,12 @@ def duration(seconds):
     return "%dh %02dm" % divmod(minutes, 60) if minutes >= 60 else "%dm" % minutes
 
 
-def parts_for(units, rate, timeout_seconds, covers=None, *, max_parts=AUTO_MAX_PARTS):
+def mutation_budget(timeout_seconds, overhead):
+    """Keep the partition calculation finite when past setup alone used up the new timeout."""
+    return max(1, timeout_seconds - overhead)
+
+
+def parts_for(units, rate, timeout_seconds, covers=None, *, max_parts=AUTO_MAX_PARTS, overhead=0):
     """(number of parts, explanation) for `--split auto`. The count is from the units' own weights, the work the parts
     run apart (what two units share runs in each part that has one of them); the figures said are those of the parts
     it plans (group.partition), each weighing what it runs (weight_of), and the warning says when the largest of them
@@ -268,7 +284,7 @@ def parts_for(units, rate, timeout_seconds, covers=None, *, max_parts=AUTO_MAX_P
         count = min(len(units), AUTO_PARTS_WITHOUT_ESTIMATE)
         return count, ("no earlier finished run or usable partial progress of this kind to estimate from; %d part(s)"
                        % count)
-    need = rate * total / (timeout_seconds * AUTO_FILL)
+    need = rate * total / (mutation_budget(timeout_seconds, overhead) * AUTO_FILL)
     count = max(1, math.ceil(min(most, need)))
     weights = dict(units)
     groups = partition(units, count) if count > 1 else [[unit for unit, _ in units]]
@@ -276,12 +292,14 @@ def parts_for(units, rate, timeout_seconds, covers=None, *, max_parts=AUTO_MAX_P
     text = "estimated %s in total" % duration(sum(parts))
     if count > 1:
         text += ", the largest part about %s" % duration(max(parts))
-    if max(parts) > timeout_seconds:
+    if overhead:
+        text += ", with about %s of setup per run" % duration(overhead)
+    if max(parts) + overhead > timeout_seconds:
         text += "; even %d part(s) do not fit into timeout_seconds=%d" % (count, timeout_seconds)
     return count, text
 
 
-def warnings(works, rate, runs, profile, labels):
+def warnings(works, rate, runs, profile, labels, overhead=0):
     """Lines that say which run is estimated beyond timeout_seconds. `labels`: how each run is named."""
     if rate is None:
         return []
@@ -290,12 +308,18 @@ def warnings(works, rate, runs, profile, labels):
     for work, label in zip(works, labels):
         if not work or not work.get("weight"):
             continue
-        seconds = rate * work["weight"]
+        seconds = rate * work["weight"] + overhead
         if seconds <= profile.timeout_seconds:
             continue
         advice = ("narrow the targets" if label == "the run" else "raise the number of parts (--split auto picks it)")
-        lines.append("warning: %s is estimated at %s (the slowest of the last %d run(s) of this kind), over "
+        if overhead:
+            evidence = "from %d run(s) of this kind, including setup" % runs
+        elif work.get("basis") == "mutants":
+            evidence = "from %d run(s) of this kind" % runs
+        else:
+            evidence = "the slowest of the last %d run(s) of this kind" % runs
+        lines.append("warning: %s is estimated at %s (%s), over "
                      "timeout_seconds=%d (limit %d): it will not finish in time; %s, or raise --timeout"
-                     % (label, duration(seconds), runs, profile.timeout_seconds, ceiling, advice))
+                     % (label, duration(seconds), evidence, profile.timeout_seconds, ceiling, advice))
     return lines
 

@@ -155,14 +155,17 @@ def _literal_ranges(patterns, local):
 def _observed_lines(history, local, checksums, requested):
     """Use one plan per requested span, so a mutant crossing a historical join cannot be missed."""
     from ..estimate import HISTORY
-    weights, crossing, rates = {}, {}, []
+    weights, crossing, timings = {}, {}, []
+    overhead = None
     missing = {(path, first, last) for path, spans in requested.items() for first, last in spans}
-    for patterns, counts, previous, rate in history:
+    for patterns, counts, previous, timing, setup in history:
         selected = _literal_ranges(patterns, local)
         matching = {path: spans for path, spans in (selected or {}).items()
                     if path in checksums and checksums[path] == previous.get(path)}
-        if matching and rate is not None and len(rates) < HISTORY:
-            rates.append(rate)
+        if matching and timing is not None and len(timings) < HISTORY:
+            timings.append(timing)
+            if overhead is None and setup is not None:
+                overhead = setup
         covered = {(path, first, last) for path, first, last in missing
                    if any(a <= first <= last <= b for a, b in matching.get(path, ()))}
         for path, first, last in covered:
@@ -174,9 +177,19 @@ def _observed_lines(history, local, checksums, requested):
                     crossing.setdefault(path, set()).update(range(start + 1, end + 1))
             lines.update((line, measured[line]) for line in range(first, last + 1))
         missing -= covered
-        if not missing and len(rates) >= HISTORY:
+        if not missing and len(timings) >= HISTORY:
             break
-    return (weights, crossing, rates) if not missing else ({}, {}, [])
+    return (weights, crossing, timings, overhead or 0) if not missing else ({}, {}, [], 0)
+
+
+def _representative_rate(timings):
+    if not timings:
+        return None
+    most_observed = max(fraction for _, fraction in timings)
+    reference = max(rate for rate, fraction in timings if fraction == most_observed)
+    # Apply a partial report's observed rate to the share it measured. Estimate the
+    # rest from a more representative sample if there is one.
+    return max(reference + (rate - reference) * fraction for rate, fraction in timings)
 
 
 def _line_parts(ranges, weights, capacity, crossing):
@@ -267,7 +280,7 @@ class StrykerJsAdapter(MutationAdapter):
                 return None
             checksums = {name: "%d %d" % posix_cksum(local[name].read_bytes()) for name in ranges}
             history = estimate.line_history(runs_dir, profile, self.name)
-            observed, crossing, rates = _observed_lines(history, local, checksums, ranges)
+            observed, crossing, timings, overhead = _observed_lines(history, local, checksums, ranges)
         except OSError:
             return None
         selected = [(name, first, last) for name, spans in ranges.items() for first, last in spans]
@@ -277,7 +290,7 @@ class StrykerJsAdapter(MutationAdapter):
         count = sum(observed[name][line] for name, first, last in selected for line in range(first, last + 1))
         if not count:
             return None
-        rate, runs = max(rates, default=None), len(rates)
+        rate, runs = _representative_rate(timings), len(timings)
         if wanted is None and rate is None:
             return None
         if isinstance(wanted, int):
@@ -285,7 +298,7 @@ class StrykerJsAdapter(MutationAdapter):
         elif rate is None:
             parts = estimate.AUTO_PARTS_WITHOUT_ESTIMATE
         else:
-            need = count * rate / (profile.timeout_seconds * estimate.AUTO_FILL)
+            need = count * rate / (estimate.mutation_budget(profile.timeout_seconds, overhead) * estimate.AUTO_FILL)
             parts = max(1, math.ceil(min(lines, need)))
         # A part can contain several smaller ranges. More units than parts let the partition balance dense
         # intervals against other files with a few mutants each.
@@ -294,7 +307,7 @@ class StrykerJsAdapter(MutationAdapter):
         if not units:
             return None
         selection["split_sources_expected"] = checksums
-        return units, rate, runs, "mutants"
+        return units, rate, runs, "mutants", overhead
 
     def part_selection(self, selection, targets):
         if any(t not in selection["targets"] for t in targets):
@@ -741,7 +754,8 @@ def read_budget(report_dir, selection, export):
         count, parts = value["count"], value["parts"]
         remaining = value.get("remaining")
         if not (type(count) is int and count > 0 and type(parts) is int and parts >= 0
-                and (remaining is None or math.isfinite(remaining) and remaining >= 0)
+                and (remaining is None or type(remaining) in (int, float) and math.isfinite(remaining)
+                     and 0 <= remaining < projected)
                 and all(math.isfinite(n) and n > 0 for n in (seconds, projected, rate))):
             return None
         strip = REPO_PREFIX + selection.get("workdir_prefix", "")
@@ -759,6 +773,8 @@ def read_budget(report_dir, selection, export):
     result = model.new_mutation("stryker-js", mutants, model.PARTIAL, "per-mutant",
                                 plan_size=sum(m["status"] != "Ignored" for m in mutants), incomplete_reason=reason)
     result["seconds_per_mutant_estimate"] = rate
+    if remaining is not None:
+        result["budget_remaining_seconds"] = remaining
     return [stage], result
 
 

@@ -337,12 +337,13 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
         # what the tool mutates by default is not known: no weight, no estimate
         units, unknown, covers = None, set(), {}
     rate, runs = estimate.speed(config.runs_dir, profile.project, profile.kind, basis)
+    overhead = 0
     max_parts = estimate.AUTO_MAX_PARTS
     refine = getattr(adapter, "refine_split", None)
     if units and refine is not None and not options.get("baseline_without"):
         refined = refine(profile, selection, files, config.runs_dir, wanted, rate, runs)
         if refined:
-            units, rate, runs, refined_basis = refined
+            units, rate, runs, refined_basis, overhead = refined
             basis = refined_basis or basis
             unknown, covers = set(), {}
             if wanted is not None:
@@ -350,7 +351,7 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
     if wanted is None:
         works = [estimate.work_of(units, basis, unknown, covers) if units else None]
         can_split = units and len(units) > 1 and not options.get("no_split") and not options.get("baseline_without")
-        over_budget = can_split and rate is not None and rate * works[0]["weight"] > profile.timeout_seconds
+        over_budget = can_split and rate is not None and rate * works[0]["weight"] + overhead > profile.timeout_seconds
         if can_split and not options.get("fresh") and getattr(profile, "incremental", True) \
                 and not adapter.resume_across_parts:
             from . import resume
@@ -360,37 +361,41 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
                 line = "keeping the original partition to use saved mutation results; --split auto replans the work"
                 if previous == 1:
                     return _Plan([selection], works, False, [line] +
-                                 estimate.warnings(works, rate, runs, profile, ["the whole selection before reuse"]))
+                                 estimate.warnings(works, rate, runs, profile, ["the whole selection before reuse"],
+                                                   overhead))
                 _parts_wait(profile, options)
                 plan = _parts_plan(adapter, profile, selection, units, unknown, covers, previous, basis,
-                                   rate, runs, [line])
+                                   rate, runs, [line], overhead)
                 plan.auto = True
                 return plan
         if over_budget:
             # it will not fit: divided as `--split auto` would, said in one line
-            count, text = estimate.parts_for(units, rate, profile.timeout_seconds, covers, max_parts=max_parts)
+            count, text = estimate.parts_for(units, rate, profile.timeout_seconds, covers, max_parts=max_parts,
+                                             overhead=overhead)
             _parts_wait(profile, options)
             line = "split into %d parts: the estimate exceeds the timeout (%s); --no-split runs it as one" % (count, text)
             plan = _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs,
-                               [line])
+                               [line], overhead)
             plan.auto = True
             return plan
         selection.pop("split_sources_expected", None)
-        return _Plan([selection], works, False, estimate.warnings(works, rate, runs, profile, ["the run"]))
+        return _Plan([selection], works, False, estimate.warnings(works, rate, runs, profile, ["the run"], overhead))
     lines = []
     count = wanted
     if wanted == "auto":
-        count, text = estimate.parts_for(units, rate, profile.timeout_seconds, covers, max_parts=max_parts)
+        count, text = estimate.parts_for(units, rate, profile.timeout_seconds, covers, max_parts=max_parts,
+                                         overhead=overhead)
         lines.append("split auto: %s" % (("%d part(s), " % count if count > 1 else "one run, ") + text
                                          if rate is not None else text))
         if count == 1:
             selection.pop("split_sources_expected", None)
             works = [estimate.work_of(units, basis, unknown, covers)]
-            return _Plan([selection], works, False, lines + estimate.warnings(works, rate, runs, profile, ["the run"]))
-    return _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs, lines)
+            return _Plan([selection], works, False,
+                         lines + estimate.warnings(works, rate, runs, profile, ["the run"], overhead))
+    return _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs, lines, overhead)
 
 
-def _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs, lines):
+def _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs, lines, overhead=0):
     """The parts of a group: the units in `count` parts, each with its work, and what to say before they start."""
     from . import estimate
     from .group import partition
@@ -398,7 +403,8 @@ def _parts_plan(adapter, profile, selection, units, unknown, covers, count, basi
     parts = partition(units, count)
     works = [estimate.work_of([(t, weights[t]) for t in part], basis, unknown, covers) for part in parts]
     selections = [adapter.part_selection(selection, part) for part in parts]
-    lines = lines + estimate.warnings(works, rate, runs, profile, ["part %d" % n for n in range(1, len(parts) + 1)])
+    labels = ["part %d" % n for n in range(1, len(parts) + 1)]
+    lines = lines + estimate.warnings(works, rate, runs, profile, labels, overhead)
     return _Plan(selections, works, True, lines)
 
 

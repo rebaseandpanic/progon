@@ -104,7 +104,8 @@ selection when StrykerJS can reuse the checkpoint across a change in partitionin
 
 A StrykerJS budget refusal sets the test stage's `cause` to `mutation_budget_exceeded`.
 The partial mutation plan includes the estimated wall-clock `seconds_per_mutant_estimate` for the
-requested concurrency.
+requested concurrency and `budget_remaining_seconds` when the reporter recorded it. The planner uses the
+difference from the original timeout to estimate setup time for a later run.
 `meta.mutation_test_seconds` records the elapsed test stage, when the runner wrote both timestamps.
 
 `meta.broker` is a digest of the grant diagnostics progon reads with the
