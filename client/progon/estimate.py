@@ -283,6 +283,11 @@ def setup_leaves_no_room_for_one_mutant(timeout_seconds, overhead, rate):
     return overhead > 0 and rate is not None and timeout_seconds - overhead < rate
 
 
+def auto_part_limit(max_parts, timeout_seconds, overhead):
+    """Keep the default part cap when more time would be spent setting up than testing."""
+    return min(max_parts, AUTO_MAX_PARTS) if overhead > timeout_seconds - overhead else max_parts
+
+
 def parts_for(units, rate, timeout_seconds, covers=None, *, max_parts=AUTO_MAX_PARTS, overhead=0):
     """(number of parts, explanation) for `--split auto`. The count is from the units' own weights, the work the parts
     run apart (what two units share runs in each part that has one of them); the figures said are those of the parts
@@ -290,7 +295,7 @@ def parts_for(units, rate, timeout_seconds, covers=None, *, max_parts=AUTO_MAX_P
     is estimated over the timeout."""
     from .group import partition
     total = sum(weight for _, weight in units)
-    most = min(len(units), max_parts)
+    most = min(len(units), auto_part_limit(max_parts, timeout_seconds, overhead))
     if rate is None:
         count = min(len(units), AUTO_PARTS_WITHOUT_ESTIMATE)
         return count, ("no earlier finished run or usable partial progress of this kind to estimate from; %d part(s)"

@@ -425,6 +425,20 @@ class PlanTest(unittest.TestCase):
         manual = self.stryker_plan(source, 600, split=2)
         self.assertEqual([work["weight"] for work in manual.works], [5, 5])
 
+    def test_stryker_auto_caps_parts_when_their_shared_setup_would_dominate(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("budget-refusal", source, ["Pending"] * 100, 800, budget=(105, 1000))
+
+        # A retry has 106 seconds left for mutation. One mutant fits, but a hundred
+        # runs would each spend 800 seconds preparing the same project.
+        plan = self.stryker_plan(source, 906)
+
+        self.assertEqual([work["weight"] for work in plan.works], [25, 25, 25, 25])
+        warnings = [line for line in plan.lines if line.startswith("warning:")]
+        self.assertEqual(len(warnings), 4)
+        self.assertTrue(all("raise --timeout" in line for line in warnings))
+
     def test_stryker_auto_leaves_a_changed_file_out_of_the_old_budget_plan(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)

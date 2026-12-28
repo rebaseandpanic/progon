@@ -2116,7 +2116,8 @@ and line selections, `--split auto` uses the saved mutant counts and setup time 
 Completed runs with this reporter measure mutation execution separately. When that timing or a budget projection
 is available, timings that include setup are left out of the rate estimate.
 When the observed setup leaves too little time for one estimated mutant, automatic splitting keeps one run
-and warns to raise the timeout. An explicit part count is still used as given.
+and warns to raise the timeout. When setup takes more time than it leaves for mutations, automatic splitting
+uses the default cap of four parts. An explicit part count is still used as given.
 When the planner has a more representative timing sample, a partial run's rate applies to the share it measured.
 The most complete comparable sample estimates the rest. A budget projection counts as a timing estimate for
 its full plan.

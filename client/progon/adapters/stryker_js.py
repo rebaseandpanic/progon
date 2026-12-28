@@ -309,7 +309,8 @@ class StrykerJsAdapter(MutationAdapter):
             parts = 1
         else:
             need = count * rate / (estimate.mutation_budget(profile.timeout_seconds, overhead) * estimate.AUTO_FILL)
-            parts = max(1, math.ceil(min(lines, need)))
+            limit = estimate.auto_part_limit(lines, profile.timeout_seconds, overhead)
+            parts = max(1, math.ceil(min(limit, need)))
         # A part can contain several smaller ranges. More units than parts let the partition balance dense
         # intervals against other files with a few mutants each.
         capacity = max(1, count // parts)
