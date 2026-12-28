@@ -755,18 +755,55 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
                     self.assertEqual((mutation["reused"], mutation["unlisted"], mutation["ambiguous_console_results"]),
                                      (count, len(given), 1))
 
-    def test_a_multiline_edit_can_make_an_exact_completion_ambiguous(self):
-        preview = "<" + GM_ARROW + "<="
-        old = gm_entry(5, 7, preview + "\nnext line", "", type_="A")
+    def test_disjoint_exact_edit_groups_share_the_reported_reuse_count(self):
+        edits = ((5, "<", "<="), (8, ">", ">="))
+        for restored_lines, statuses in (((5, 8), ["Killed", "Killed"]),
+                                         ((5,), ["Killed", "Survived"]),
+                                         ((8,), ["Survived", "Killed"])):
+            with self.subTest(restored_lines=restored_lines):
+                given = [gm_entry(line, 7, original, replacement, type_="old")
+                         for line, original, replacement in edits if line in restored_lines]
+                fresh = [gm_entry(line, 7, original, replacement, type_="fresh",
+                                  status="KILLED" if line in restored_lines else "LIVED")
+                         for line, original, replacement in edits]
+                console = [f"Discovering mutants... {len(given) + 2} found",
+                           f"Cache: {len(given)} mutant outcomes reused"]
+                console.extend(gm_line(number, 2, "LIVED", f"calc.go:{line}:7", original + GM_ARROW + replacement)
+                               for number, (line, original, replacement) in enumerate(edits, 1))
+
+                mutation = self.collect(given + fresh, console, given=given)
+
+                self.assertEqual([(m["mutatorName"], m["status"]) for m in mutation["mutants"]],
+                                 [("fresh", status) for status in statuses])
+                self.assertEqual((mutation["reused"], mutation["unlisted"], mutation["ambiguous_console_results"]),
+                                 (len(given), len(given), len(given)))
+
+    def test_a_mixed_group_cannot_explain_more_reuses_than_given_entries(self):
+        old = gm_entry(5, 7, "<", "<=", status="TIMED OUT", type_="A")
         fresh = gm_entry(5, 7, "<", "<=", type_="B")
-        console = ["Discovering mutants... 2 found", "Cache: 1 mutant outcomes reused",
-                   gm_line(1, 1, "KILLED", "calc.go:5:7", preview)]
+        console = ["Discovering mutants... 4 found", "Cache: 2 mutant outcomes reused",
+                   gm_line(1, 2, "KILLED", "calc.go:5:7", "<" + GM_ARROW + "<="),
+                   gm_line(2, 2, "LIVED", "calc.go:5:7", "<" + GM_ARROW + "<=")]
 
         mutation = self.collect([old, fresh], console, given=[old])
 
-        self.assertEqual([(m["mutatorName"], m["status"]) for m in mutation["mutants"]],
-                         [("A", "Killed"), ("B", "Killed")])
-        self.assertEqual(mutation["ambiguous_console_results"], 1)
+        self.assertEqual((mutation["completeness"], mutation["mutants"]), ("none", []))
+        self.assertEqual(mutation["cache_reuse_error"], "count_mismatch")
+
+    def test_a_multiline_edit_can_make_an_exact_completion_ambiguous(self):
+        preview = "<" + GM_ARROW + "<="
+        fresh = gm_entry(5, 7, "<", "<=", type_="B")
+        console = ["Discovering mutants... 2 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 1, "KILLED", "calc.go:5:7", preview)]
+        for replacement in ("", "<="):
+            with self.subTest(replacement=replacement):
+                old = gm_entry(5, 7, preview + "\nnext line", replacement, type_="A")
+
+                mutation = self.collect([old, fresh], console, given=[old])
+
+                self.assertEqual([(m["mutatorName"], m["status"]) for m in mutation["mutants"]],
+                                 [("A", "Killed"), ("B", "Killed")])
+                self.assertEqual(mutation["ambiguous_console_results"], 1)
 
     def test_exact_retry_attributes_an_identical_edit_to_the_fresh_mutator(self):
         kept = gm_entry(5, 7, "<", "<=", status="LIVED", type_="A")

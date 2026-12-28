@@ -3022,6 +3022,7 @@ class QuietRunTest(RunFlowCase):
         diagnostic_done = test + diagnostic + [("baseline-diagnostic", "ok", "0", "7")]
         cases = [
             ("deadline", 60, 0, False, test + diagnostic, files, "FAILED"),
+            ("deadline without stop row", 60, 0, False, test + diagnostic, files, "FAILED"),
             ("stall", 300, 30, False, test + diagnostic, files, "FAILED"),
             ("cancel", 300, 30, True, test + diagnostic, files, "CANCELLED"),
             ("deadline after diagnostic completed", 60, 0, False, diagnostic_done, files, "TIMEOUT"),
@@ -3053,7 +3054,8 @@ class QuietRunTest(RunFlowCase):
                 phase = rows[-1][0]
                 closed = rows[-1][1] == "ok"
                 live_rows = rows[:-1] if closed else rows
-                exported_rows = rows if closed else rows + [(phase, "stopped", "143", "61")]
+                exported_rows = rows if closed or case == "deadline without stop row" else (
+                    rows + [(phase, "stopped", "143", "61")])
                 journal = "".join("\t".join(row) + "\n" for row in live_rows)
                 results = results_tar(exported_rows, [], files=exported, phase=phase + " stopped")
                 reply = live_reply(phase + ": waiting for a test", phase=phase, stages=journal)
@@ -3115,12 +3117,13 @@ class QuietRunTest(RunFlowCase):
 
                 self.assertEqual((code, verdict(report)[1]),
                                  (EXIT_TESTS_FAILED if expected == "FAILED" else EXIT_TIMEOUT, expected))
+                self.assertFalse(report["baseline"]["holds"])
                 if expected == "FAILED":
                     self.assertTrue(any(t["rawStatus"] == "initial-run" and t["status"] == model.FAILED
                                         for t in report["results"]["tests"]))
-                    self.assertFalse(report["baseline"]["holds"])
                     self.assertTrue(report["baseline"]["undecided"])
                     self.assertTrue(report["baseline"]["timeout"])
+                    self.assertEqual(report["baseline"]["fail_to_pass"], [])
                     self.assertIn("timeout_seconds=60", report["baseline"]["line"])
                     self.assertEqual(Path(report["baseline"]["log"]),
                                      self.run_dir / "results/gomutants-baseline/stream.log")
