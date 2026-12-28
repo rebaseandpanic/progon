@@ -11,7 +11,7 @@ from pathlib import Path
 
 from progon import script
 from progon.adapters.base import STATE_FAILED, STATE_OK
-from progon.adapters.stryker_js import BUDGET_REPORT, INCREMENTAL, StrykerJsAdapter, VERSION_FILE
+from progon.adapters.stryker_js import BUDGET_REPORT, INCREMENTAL, TIMING_REPORT, StrykerJsAdapter, VERSION_FILE
 
 
 class BudgetAndResumeTest(unittest.TestCase):
@@ -59,6 +59,22 @@ class BudgetAndResumeTest(unittest.TestCase):
         _, failures, mutation = StrykerJsAdapter().collect(self.root, {}, {"budget_plugins": []})
         self.assertEqual(failures[0]["cause"], "mutation_budget_exceeded")
         self.assertEqual(mutation["budget_remaining_seconds"], 0)
+
+    def test_completed_report_keeps_verified_setup_and_mutation_execution_times(self):
+        fixture = Path(__file__).parent / "fixtures/mutation/stryker-js/mutation.json"
+        shutil.copyfile(fixture, self.root / "mutation.json")
+        for version, timing, expected in (
+            ("10.1.1", {"setup": 800, "execution": 525}, (800, 525)),
+            ("10.1.1", {"setup": 800, "execution": "525"}, (None, None)),
+            ("11.0.0", {"setup": 800, "execution": 525}, (None, None)),
+        ):
+            with self.subTest(version=version, timing=timing):
+                (self.root / VERSION_FILE).write_text(version)
+                (self.root / TIMING_REPORT).write_text(json.dumps(timing))
+                _, failures, mutation = StrykerJsAdapter().collect(self.root, {}, {"budget_plugins": []})
+                self.assertEqual(failures, [])
+                self.assertEqual((mutation.get("mutation_setup_seconds"), mutation.get("mutation_execution_seconds")),
+                                 expected)
 
     def test_repartitioned_part_gets_verified_outcomes_inside_its_new_span(self):
         documents = []

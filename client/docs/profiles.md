@@ -2109,7 +2109,9 @@ progon also checks the test plan immediately after the initial test run. If the 
 the remaining run time at the observed duration and concurrency, it stops before testing mutants and reports
 the projected time and number of parts, or asks for more time if a single mutant already exceeds the budget.
 The projection assumes the selected tests run for their full observed durations. For matching literal file
-and line selections, `--split auto` uses the saved mutant counts and the setup time observed at a budget refusal.
+and line selections, `--split auto` uses the saved mutant counts and setup time from the budget reporter.
+Completed runs with this reporter measure mutation execution separately. When that timing or a budget projection
+is available, timings that include setup are left out of the rate estimate.
 When the planner has a more representative timing sample, a partial run's rate applies to the share it measured.
 The most complete comparable sample estimates the rest. A budget projection counts as a timing estimate for
 its full plan.

@@ -547,7 +547,7 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
   Cosmic Ray, whose timeouts are stored as killed and come back as Timeout (its stream says how many); survivors are
   tested again in a baseline. To continue after a timeout or cancel, repeat the same selection on the same source
   with gomutants, StrykerJS or Cosmic Ray. `--fresh` ignores the checkpoint.
-  StrykerJS can divide a file by the recorded mutant spans. A supported StrykerJS run whose planned tests
+  StrykerJS can divide a file by the recorded mutant spans and counts setup once per part. A supported StrykerJS run whose planned tests
   exceed the time limit stops after its dry run and reports a suggested number of parts.
   In the diff a moved file counts only its edited lines; with `--split`
   and no named targets the parts come from the diff, StrykerJS always takes the diff's ranges; Stryker.NET gets the

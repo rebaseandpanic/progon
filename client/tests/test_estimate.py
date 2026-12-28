@@ -296,20 +296,23 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(any("will not finish" in line for line in small.lines))
 
     def stryker_history(self, name, source, statuses, elapsed, budget=None, *,
-                        options=None, plan_size=None, work_comparable=True):
+                        options=None, plan_size=None, work_comparable=True, first_line=1, target=None,
+                        test_seconds=None, phase_timing=None):
         source_name = "large.ts"
         path = self.runs / name
         path.mkdir()
         store.write_json(path / "plan.json", {
             "project": "p", "kind": "m", "adapter": "stryker-js", "options": options or {},
             "timeout_seconds": 1800,
-            "selection": {"targets": [source_name],
+            "selection": {"targets": [target or source_name],
                           "split_sources": {source_name: "%d %d" % posix_cksum(source.read_bytes())}},
         })
         report = model.new_report({"seconds": elapsed})
+        if test_seconds is not None:
+            report["meta"]["mutation_test_seconds"] = test_seconds
         mutants = [model.new_mutant(str(line), source_name, "m", status, line)
-                   for line, status in enumerate(statuses, 1)]
-        for line, mutant in enumerate(mutants, 1):
+                   for line, status in enumerate(statuses, first_line)]
+        for line, mutant in enumerate(mutants, first_line):
             mutant["location"]["end"] = {"line": line}
         partial = "Pending" in statuses
         report["mutation"] = model.new_mutation("stryker-js", mutants, model.PARTIAL if partial else model.COMPLETE,
@@ -317,6 +320,9 @@ class PlanTest(unittest.TestCase):
                                                plan_size=len(mutants) if plan_size is None else plan_size, reused=0)
         if not work_comparable:
             report["mutation"]["work_comparable"] = False
+        if phase_timing is not None:
+            setup, execution = phase_timing
+            report["mutation"].update(mutation_setup_seconds=setup, mutation_execution_seconds=execution)
         if budget is not None:
             rate, remaining = budget
             report["mutation"].update(seconds_per_mutant_estimate=rate, budget_remaining_seconds=remaining)
@@ -372,6 +378,24 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(len(plan.selections), 2)
         warned_parts = [int(line.split()[2]) for line in plan.lines if line.startswith("warning: part ")]
         self.assertEqual(warned_parts, [1, 2])
+
+    def test_stryker_retry_does_not_count_completed_parts_initial_test_run_twice(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("a-refusal", source, ["Pending"] * 10, 800, budget=(105, 1000))
+        for name, first, last, phase_timing in (("b-old-part", 1, 5, None), ("c-timed-part", 6, 10, (800, 525))):
+            self.stryker_history(name, source, ["Killed"] * 5, 1325, first_line=first,
+                                 target="large.ts:%d-%d" % (first, last), test_seconds=1125, phase_timing=phase_timing)
+
+        plan = self.stryker_plan(source, 1800)
+
+        self.assertEqual([work["weight"] for work in plan.works], [5, 5])
+        self.assertFalse(any(line.startswith("warning:") for line in plan.lines))
+
+        self.stryker_history("d-slower-part", source, ["Killed"] * 5, 1500, target="large.ts:1-5",
+                             test_seconds=1300, phase_timing=(800, 700))
+        plan = self.stryker_plan(source, 1800)
+        self.assertEqual(len(plan.selections), 3)
 
     def test_stryker_reuses_setup_when_the_previous_run_had_no_remaining_budget(self):
         source = self.root / "large.ts"

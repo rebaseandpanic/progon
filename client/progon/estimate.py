@@ -242,7 +242,14 @@ def line_history(runs_dir, profile, tool):
             if any(path == "?" or not first or last < first for path, first, last in counts):
                 continue
             weighted = _weight_measured(report, plan, {"weight": len(mutants)})
-            seconds = report["meta"].get("mutation_test_seconds") or report["meta"].get("seconds")
+            setup = mutation.get("mutation_setup_seconds")
+            execution = mutation.get("mutation_execution_seconds")
+            overhead = None
+            if (type(setup) in (int, float) and math.isfinite(setup) and setup >= 0
+                    and type(execution) in (int, float) and math.isfinite(execution) and execution > 0):
+                seconds, overhead = execution, setup
+            else:
+                seconds = report["meta"].get("mutation_test_seconds") or report["meta"].get("seconds")
             rate = seconds / weighted if weighted and seconds else mutation.get("seconds_per_mutant_estimate")
             timing = None
             if rate is not None and math.isfinite(rate) and rate > 0:
@@ -250,7 +257,6 @@ def line_history(runs_dir, profile, tool):
                 timing = (rate, fraction)
             remaining = mutation.get("budget_remaining_seconds")
             timeout = plan.get("timeout_seconds")
-            overhead = None
             if (timing is not None and type(remaining) in (float, int) and type(timeout) is int
                     and 0 <= remaining < timeout and any(stage.get("cause") == "mutation_budget_exceeded"
                                                          for stage in report["stages"])):
