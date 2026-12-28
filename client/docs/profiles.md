@@ -1886,11 +1886,11 @@ mutant is listed with `--errors`. Raise `memory_mib`, or narrow the run (`--spli
 After a timeout or cancel, repeating the same mutation selection can reuse outcomes from the interrupted run.
 This works for gomutants' cache, StrykerJS's partial incremental report and Cosmic Ray's session. The source
 snapshot, selection, test settings and resolved runner image must match. An implicit retry of a gomutants or
-Cosmic Ray run keeps its previous partition so each part has the same selection. Use `--split auto` if you want
+Cosmic Ray run keeps its previous partition when an interrupted part saved a checkpoint. Use `--split auto`
 to plan the parts again. A StrykerJS group can reuse matching outcomes when the same selection is repartitioned.
-A surviving mutant from that snapshot
-can also be reused. A missing or unreadable checkpoint leaves the affected mutants to be measured again.
-If a group was interrupted, its completed parts can also supply checkpoints.
+An exact retry can carry verified Survived outcomes. A missing or unreadable checkpoint leaves the affected
+mutants to be measured again. If a group timed out, was cancelled or failed a mutation budget check, its
+completed parts can also supply checkpoints to retries with matching selections.
 `--fresh` ignores the checkpoint, and `incremental = false` disables the feature. Checkpoints follow the
 retention of raw run results. mutmut and Stryker.NET have no interrupted-run resume support in progon.
 
@@ -1910,10 +1910,10 @@ and kind, so that run re-tests only what changed:
 | `stryker-js` | `stryker-incremental.json` | `--incremental --incrementalFile <file>` | results of mutants whose code and covering tests did not change (`N of M mutant result(s) are reused`) |
 | `stryker-net` | `stryker-net-baseline.json` | `--with-baseline` (disk provider, `<output>/baseline/progon/stryker-report.json`) | the status of a mutant with the same source text and mutator as one of the kept report, **also when a test that covers it changed** (below) |
 
-**Only Killed and Timeout results are reused.** Before the kept file goes into the snapshot, the client removes
-every other result from the run's copy (Survived, NoCoverage, errors, and gomutants' `LIVED`, `NOT VIABLE`,
-`EQUIVALENT`), so those mutants are always tested again: strengthening a test is the usual answer to a survivor, and
-a tool may keep a survivor's verdict when only the tests changed (seen with StrykerJS; Stryker.NET does it by
+**Baseline reuse takes Killed and Timeout results.** Before the baseline file goes into the snapshot, the client
+removes other results from the run's copy (Survived, NoCoverage, errors, and gomutants' `LIVED`, `NOT VIABLE`,
+`EQUIVALENT`), so the baseline measures those mutants again. Strengthening a test is the usual answer to a survivor,
+and a tool may keep a survivor's verdict when only the tests changed (seen with StrykerJS; Stryker.NET does it by
 design). The line before the run says how many were dropped (`incremental state: reusing ...; N kept result(s)
 other than Killed and Timeout dropped, they are tested again`). A kept file that is not valid JSON is not sent:
 the tool starts without it. The honest limit: a reused Killed result is the tool's own match. Stryker.NET matches
@@ -1944,10 +1944,8 @@ when every mutant must be measured again.
   arrived with the results: one the export left out (a link, a device, a
   `.netrc`, a file the VM side could not read) or a listing that failed keeps the
   earlier tree, per directory, and the summary says
-  `WARNING: incremental state <name>/: not kept, ...`. Nothing is kept, no file and
-  no directory, after a run whose results were not fetched and unpacked to the
-  end, or that timed out or was cancelled (a file cut off in the archive would
-  replace the kept one).
+  `WARNING: incremental state <name>/: not kept, ...`. Updating the baseline requires full collection of a run
+  that finished without a timeout or cancellation.
 - The kept state is uploaded with the sources and counts toward `snapshot.max_mib`:
   a run whose sources and kept state exceed it stops as soon as the copy goes over
   (stage `snapshot`, exit 2); raise the limit, or run with `--fresh`. Every kept file,
@@ -1995,11 +1993,11 @@ digests only (no setting or environment value is written into it). The session a
 The first run after upgrading from a client that kept the two files separately measures the mutants again, since
 those files may have come from different runs. Any change at all, also of a
 module other than the mutated one (it may be what kills a mutant), a test or data, reuses nothing: the reuse is for
-repeating a full run over the same tree (after a timeout or cancel). Survivors
-and all other outcomes are always tested again. The stream says what was reused (`progon: N killed mutant
-result(s) of the kept state reused`) or what changed, and the summary how many. A run whose baseline fails, or
-cannot start the test command, leaves the kept state as it was. Cosmic Ray's own `cosmic-ray baseline` (the tests
-without a mutation) runs in every run, with or without `--baseline`.
+repeating a full run over the same tree. Baseline reuse measures survivors and all other outcomes again.
+An exact retry after a timeout or cancel can also carry measured Survived outcomes. The baseline stream says
+what was reused (`progon: N killed mutant result(s) of the kept state reused`) or what changed, and the summary
+reports how many. Saving baseline state requires a successful baseline and a mutation test command that starts.
+Cosmic Ray's own `cosmic-ray baseline` (the tests without a mutation) runs in every run, with or without `--baseline`.
 
 mutmut keeps no state between runs. Its state (the `mutants/` directory with a
 `.meta` file per source file and `mutmut-stats.json`) is not safe to reuse:
@@ -2067,7 +2065,9 @@ With the built-in StrykerJS command, a supported tool version and a configuratio
 progon also checks the test plan immediately after the initial test run. If the planned tests exceed
 the remaining run time at the observed duration and concurrency, it stops before testing mutants and reports
 the projected time and number of parts, or asks for more time if a single mutant already exceeds the budget.
-The saved plan lets a subsequent `--split auto` size those parts.
+The projection assumes the selected tests run for their full observed durations. The saved plan lets
+`--split auto` size parts from the observed mutant count and rate. Pass the suggested number explicitly
+when setup and the initial tests take a large share of the timeout.
 The early check applies to the command runner, runs without test bail, and plans with one test per mutant
 when no mutation checker can discard work. Use `--no-split` to run a selection as given with a warning
 from available history.
