@@ -762,6 +762,13 @@ class ReleaseTest(unittest.TestCase):
                 with failing_open(lambda path: path == str(fence), error=errno.EIO):
                     self.site.ok(self.site.call("gc"))
             self.assertIn(recovered, self.site.docker.images)
+            recovery_lock = self.site.root / "state" / "grant-image-recovery.lock"
+            with imagestore.hold(recovery_lock, shared=True):
+                self.site.ok(self.site.call("gc"))
+            self.assertIn(recovered, self.site.docker.images)
+            with preparation.preparation_lock(self.site.root, None, 0):
+                self.site.ok(self.site.call("gc"))
+            self.assertIn(recovered, self.site.docker.images)
             with mock.patch.object(release, "_peer_images",
                                    side_effect=ProgonError("docker_unavailable", "image ownership unavailable")):
                 self.site.ok(self.site.call("gc"))
