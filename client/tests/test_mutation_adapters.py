@@ -1497,7 +1497,7 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
 
     def run_fragment(self, args=(), config=None, failed=True, version="gomutants v0.7.5",
                      tool_exit=1, timeout_seconds=60, watch=False, diagnostic_exit=None, deadline=False,
-                     compare_patch=False):
+                     compare_patch=False, go_script=None):
         """Run the generated script over ./a and ./b/..., with stand-ins for gomutants and its diagnostic go test."""
         from progon import script
         from progon.adapters import gomutants
@@ -1506,7 +1506,8 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
         for name in ("repo", "results/progon", "W", "bin"):
             (directory / name).mkdir(parents=True)
         stub = self.GOMUTANTS.replace("gomutants v0.7.5", version).replace("exit 1", "exit %d" % tool_exit)
-        for name, text in (("gomutants", stub if failed else stub.replace("baseline", "other")), ("go", self.GO)):
+        for name, text in (("gomutants", stub if failed else stub.replace("baseline", "other")),
+                           ("go", go_script or self.GO)):
             (directory / "bin" / name).write_text(text)
             (directory / "bin" / name).chmod(0o755)
         if diagnostic_exit is not None:
@@ -1652,6 +1653,38 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
                 else:
                     self.assertEqual([t["name"] for t in report["baseline"]["tests_without"]],
                                      ["baseline test run", "TestSaveOnce"])
+
+    @unittest.skipUnless(Path("/proc/self/stat").is_file(), "requires Linux process state")
+    @unittest.skipUnless(shutil.which("git") or shutil.which("patch"), "comparison needs git or patch")
+    def test_comparison_does_not_inherit_a_child_of_the_killed_diagnostic(self):
+        # Kill only the diagnostic's main process, as a PID-only timeout does.
+        go_script = self.GO.removesuffix("exit 1\n") + textwrap.dedent("""\
+            if [ -f patched.txt ]; then
+                sleep 60 &
+                printf '%s\\n' "$!" > "$STUB_DIR/diagnostic-child"
+                kill -KILL "$$"
+            fi
+            exit 1
+            """)
+        _, _, _, _, directory = self.run_fragment(compare_patch=True, go_script=go_script)
+        child = int((directory / "diagnostic-child").read_text())
+        self.addCleanup(self.kill_diagnostic_child, child)
+
+        self.assertFalse((directory / "repo/patched.txt").is_file())
+        self.assertFalse(self.diagnostic_child_lives(child))
+
+    @staticmethod
+    def diagnostic_child_lives(pid):
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+        except FileNotFoundError:
+            return False
+        return stat.rsplit(") ", 1)[1].split()[0] != "Z"
+
+    def kill_diagnostic_child(self, pid):
+        if self.diagnostic_child_lives(pid):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
 
     def test_a_config_file_without_those_keys_is_no_reason_to_skip(self):
         # gomutants' example config lists those keys commented out: a comment sets nothing

@@ -67,6 +67,7 @@ rows = [
     "gomutants-baseline deadline --full",
     "gomutants-baseline deadline --full --baseline-without e2e/projects/gomutants-baseline/marker.patch",
     "gomutants-baseline stall --full",
+    "gomutants-baseline busybox --full --baseline-without e2e/projects/gomutants-baseline/marker.patch",
     "gomutants-idiomatic mutation --full",
     "gomutants-death mutation --full",
     "gomutants-death mutationslow --full --timeout 300",

@@ -19,7 +19,8 @@ prepare = [
     '''v=$(go env GOVERSION) && echo "e2e-version: go $v"''',
     '''v=$(go version -m /work/.progon/go/bin/gomutants | awk '$1 == "mod" {print $3}') && [ -n "$v" ] && echo "e2e-version: gomutants $v"''',
     '''if [ "${HOLD_BASELINE_DIAGNOSTIC:-}" = yes ]; then
-    go=$(command -v go) && printf 'REAL_GO=%s\nPATH=%s/diagnostic-fixture:%s\n' "$go" "$PWD" "$PATH" >> "$PROGON_ENV"
+    go=$(command -v go) && timeout=$(command -v timeout) &&
+        printf 'REAL_GO=%s\nREAL_TIMEOUT=%s\nPATH=%s/diagnostic-fixture:%s\n' "$go" "$timeout" "$PWD" "$PATH" >> "$PROGON_ENV"
 fi''',
 ]
 
@@ -44,4 +45,10 @@ stall_timeout_seconds = 60
 progress_interval_seconds = 5
 env = { HOLD_BASELINE_DIAGNOSTIC = "yes" }
 [kind.stall.options]
+version = "v0.7.5"
+
+[kind.busybox]
+image_build = "gomutants-busybox"
+env = { HOLD_BASELINE_DIAGNOSTIC = "yes", BASELINE_CHILD_PROBE = "yes" }
+[kind.busybox.options]
 version = "v0.7.5"
