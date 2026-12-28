@@ -305,6 +305,8 @@ class StrykerJsAdapter(MutationAdapter):
             parts = wanted
         elif rate is None:
             parts = estimate.AUTO_PARTS_WITHOUT_ESTIMATE
+        elif estimate.setup_leaves_no_room_for_one_mutant(profile.timeout_seconds, overhead, rate):
+            parts = 1
         else:
             need = count * rate / (estimate.mutation_budget(profile.timeout_seconds, overhead) * estimate.AUTO_FILL)
             parts = max(1, math.ceil(min(lines, need)))

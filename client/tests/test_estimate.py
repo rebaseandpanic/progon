@@ -408,6 +408,23 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(len(plan.selections), 2)
         self.assertEqual([work["weight"] for work in plan.works], [5, 5])
 
+    def test_stryker_auto_leaves_the_selection_whole_when_setup_leaves_too_little_time(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("budget-refusal", source, ["Pending"] * 10, 800, budget=(105, 1000))
+
+        for timeout in (600, 800, 850):
+            for split in (None, "auto"):
+                with self.subTest(timeout=timeout, split=split):
+                    plan = self.stryker_plan(source, timeout, split=split)
+                    self.assertFalse(plan.grouped)
+                    self.assertEqual(plan.selections[0]["targets"], ["large.ts"])
+                    self.assertEqual(plan.works[0]["weight"], 10)
+                    self.assertTrue(any("setup" in line and "raise --timeout" in line for line in plan.lines))
+
+        manual = self.stryker_plan(source, 600, split=2)
+        self.assertEqual([work["weight"] for work in manual.works], [5, 5])
+
     def test_stryker_auto_leaves_a_changed_file_out_of_the_old_budget_plan(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)

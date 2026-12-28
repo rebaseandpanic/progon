@@ -278,6 +278,11 @@ def mutation_budget(timeout_seconds, overhead):
     return max(1, timeout_seconds - overhead)
 
 
+def setup_leaves_no_room_for_one_mutant(timeout_seconds, overhead, rate):
+    """True when measured setup leaves less time than the estimated cost of one mutant."""
+    return overhead > 0 and rate is not None and timeout_seconds - overhead < rate
+
+
 def parts_for(units, rate, timeout_seconds, covers=None, *, max_parts=AUTO_MAX_PARTS, overhead=0):
     """(number of parts, explanation) for `--split auto`. The count is from the units' own weights, the work the parts
     run apart (what two units share runs in each part that has one of them); the figures said are those of the parts

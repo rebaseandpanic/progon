@@ -11,6 +11,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Added: `--group` runs independent profiles and kinds with per-part filters and quota waits, one compact summary and the worst exit code. (progon-93)
 - Fixed: StrykerJS automatic splits use the setup time from a previous budget refusal and weigh partial timings by how much they measured. (progon-612)
 - Fixed: StrykerJS split estimates count setup once per part when combining completed parts and budget refusals. (progon-646)
+- Fixed: StrykerJS automatic splitting keeps one run and asks for a longer timeout when setup leaves too little time for one estimated mutant. (progon-649)
 - Fixed: gomutants and Cosmic Ray retries can keep the partition of a group whose only checkpoints came from completed parts. Image build or Git history changes permit repartitioning. (progon-613)
 - Fixed: live JavaScript progress keeps streaming when publishing test counts fails and retries on a later test event or at the end of the run. (progon-614)
 - Fixed: live Vitest, Jest and Node test progress keeps streaming when saving the failure list fails and publishes missed failures when writing recovers. (progon-647)
