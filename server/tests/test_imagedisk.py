@@ -856,6 +856,30 @@ class StepsTest(DiskCase):
         self.assertEqual(usage.call_count, 2)
         self.assertEqual(room.disk_full("app").details["required_bytes"], have + 1)
 
+    def test_a_completed_backing_inventory_counts_after_its_local_deadline(self):
+        from progon_server import tree
+
+        # This folder is the last candidate. No context metadata directory remains to be scanned afterward.
+        context = imagecontext.content_path(self.bound, imagecontext.TREE_PREFIX + key_of(1))
+        context.mkdir(parents=True)
+        (context / "Dockerfile").write_bytes(b"x" * 4000)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, STORE_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 3000)
+        path = self.bound.path
+        room = self.room(self.free(STORE_FS)() - 1500)
+
+        def slow_directory_bytes(path):
+            # The last directory scan completes after the local deadline and returns all of its bytes.
+            self.clock[0] += imagedisk.WATCH_SECONDS
+            return directory_bytes(path)
+
+        with mock.patch.object(tree, "directory_bytes", side_effect=slow_directory_bytes):
+            watch = room.watch(imagestore.never, [("store", path)])
+            self.assertIsNone(watch())
+            room.require("store", path, publish=False)
+
     def test_watch_preserves_cancellation_that_arrives_during_the_backing_inventory(self):
         self.key(1, 3000, 100)
         peer = self.roots[1]

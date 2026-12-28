@@ -401,7 +401,8 @@ class Room:
             try:
                 backing = evictable(self.bound, self.docker, self.device, fs, stop=stop_inventory, sleep=self.sleep,
                                     image_directory=self.image_directory)
-                imagestore.check_stop(stop_inventory)
+                # The local deadline bounds an unfinished inventory. Keep a complete result unless externally stopped.
+                imagestore.check_stop(stop)
                 return backing
             except imagestore.Stopped as exc:
                 if exc.reason != "inventory_timeout":

@@ -590,6 +590,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: image steps keep a completed backing measurement when its final operation finishes after the local inventory deadline. (progon-597)
 - Fixed: the mapped-port relay keeps opening other listeners when it cannot create or register one socket, and retries the failed listener on the next sync. (progon-619)
 - Fixed: the mapped-port relay caps each kernel accept backlog at 256 entries or the grant's relay connection limit, whichever is smaller. (progon-394)
 - Added: `drain --no-wait` acknowledges a drain before garbage collection finishes. (progon-589)
