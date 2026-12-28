@@ -861,6 +861,36 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(set(site.docker.removed_by_id), images)
         self.assertTrue(images.isdisjoint(site.docker.images))
 
+    def test_gc_waits_an_hour_before_scanning_again_after_an_empty_or_finished_recovery(self):
+        site = self.site
+        imagestore.bind(config.load(site.root), site.docker)
+        start = self.leave_recoverable_build_history()
+        recovered = "sha256:" + "8" * 64
+
+        with mock.patch.object(site.docker, "dangling_image_summaries",
+                               wraps=site.docker.dangling_image_summaries) as inventory:
+            site.ok(site.call("gc"))
+            self.assertEqual(inventory.call_count, 1)
+            self.add_orphaned_classic_step(recovered, start)
+            site.ok(site.call("gc"))
+            site.clock.advance(3599)
+            site.ok(site.call("gc"))
+            self.assertEqual(inventory.call_count, 1)
+            self.assertIn(recovered, site.docker.images)
+
+            site.clock.advance(1)
+            site.ok(site.call("gc"))
+            self.assertEqual(inventory.call_count, 2)
+            self.assertNotIn(recovered, site.docker.images)
+            site.ok(site.call("gc"))
+            site.clock.advance(3599)
+            site.ok(site.call("gc"))
+            self.assertEqual(inventory.call_count, 2)
+
+            site.clock.advance(1)
+            site.ok(site.call("gc"))
+            self.assertEqual(inventory.call_count, 3)
+
     def test_gc_rescans_when_a_pending_recovery_belongs_to_the_old_daemon(self):
         site = self.site
         old = imagestore.bind(config.load(site.root), site.docker)
