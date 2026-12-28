@@ -349,8 +349,24 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
                 max_parts = len(units)
     if wanted is None:
         works = [estimate.work_of(units, basis, unknown, covers) if units else None]
-        if units and len(units) > 1 and rate is not None and rate * works[0]["weight"] > profile.timeout_seconds \
-                and not options.get("no_split") and not options.get("baseline_without"):
+        can_split = units and len(units) > 1 and not options.get("no_split") and not options.get("baseline_without")
+        over_budget = can_split and rate is not None and rate * works[0]["weight"] > profile.timeout_seconds
+        if can_split and not options.get("fresh") and getattr(profile, "incremental", True) \
+                and not adapter.resume_across_parts:
+            from . import resume
+            previous = resume.previous_partition(config, profile, selection, files, narrowing)
+            if previous is not None and previous <= len(units) and (previous > 1 or over_budget) \
+                    and adapter.resume_files(profile):
+                line = "keeping the original partition to use saved mutation results; --split auto replans the work"
+                if previous == 1:
+                    return _Plan([selection], works, False, [line] +
+                                 estimate.warnings(works, rate, runs, profile, ["the whole selection before reuse"]))
+                _parts_wait(profile, options)
+                plan = _parts_plan(adapter, profile, selection, units, unknown, covers, previous, basis,
+                                   rate, runs, [line])
+                plan.auto = True
+                return plan
+        if over_budget:
             # it will not fit: divided as `--split auto` would, said in one line
             count, text = estimate.parts_for(units, rate, profile.timeout_seconds, covers, max_parts=max_parts)
             _parts_wait(profile, options)
@@ -408,7 +424,7 @@ def cmd_run(config, project, kind, args):
     for line in ([mode] if mode else []) + plan.lines:
         _emit(line)
     _clean_cache(config)
-    if adapter.kind == "mutation" and adapter.resume_across_parts:
+    if adapter.kind == "mutation":
         options["resume_scope"] = dict(selection)
     if plan.grouped:
         return _run_split(config, profile, adapter, plan.selections, plan.works, options, stop_cancels=plan.auto)

@@ -129,9 +129,10 @@ def prepare(config, profile, adapter, selection, run_options, run_id=None, group
             image_folders = dict(description.document(), dir=str(stored))
         retry = None
         if retry_files:
-            resume_scope = run_options.get("resume_scope") if adapter.resume_across_parts else None
-            exact, scope = resume.source_keys(src, profile, selection, run_options.get("narrowing", ()), resume_scope)
-            retry = {"source": exact, "scope": scope,
+            resume_scope = run_options.get("resume_scope")
+            exact, scope, planning = resume.source_keys(
+                src, profile, selection, run_options.get("narrowing", ()), resume_scope)
+            retry = {"source": exact, "scope": scope if adapter.resume_across_parts else None, "planning": planning,
                      "files": retry_files, "fresh": bool(run_options.get("fresh")),
                      "room": profile.max_snapshot_mib * 1024 * 1024 - retention.dir_bytes(src)}
         state_files = state.files(adapter, profile, selection)

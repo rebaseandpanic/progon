@@ -430,7 +430,8 @@ class GomutantsAdapter(MutationAdapter):
         if result is not None:
             reused = REUSED_RE.search(stream)
             # R: what gomutants says it took from the cache; a run's own cache is new, so none is taken from it
-            result["reused"] = int(reused.group(1)) if reused else (0 if decision == ENABLED and not baseline
+            restored_state = (selection or {}).get("baseline") or (selection or {}).get("resume_restored")
+            result["reused"] = int(reused.group(1)) if reused else (0 if decision == ENABLED and not restored_state
                                                                     else None)
             result["unbound_signal"] = bind_kills(result["mutants"], stream)
             if any(m["status"] == "Pending" for m in result["mutants"]):

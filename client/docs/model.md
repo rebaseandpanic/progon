@@ -98,6 +98,8 @@ next run tests it again.
 contains the source and selection fingerprint and the resolved image ID. `measured`
 counts the measured outcomes considered when constructing the checkpoint. `scope` identifies the original
 selection when StrykerJS can reuse the checkpoint across a change in partitioning.
+`planning` identifies the source files and original selection before partitioning. `group`, `parts`, and
+`complete` identify the partition and mark parts that already finished.
 `meta.resume_restored` says whether the client gave the runner a checkpoint.
 
 A StrykerJS budget refusal sets the test stage's `cause` to `mutation_budget_exceeded`.

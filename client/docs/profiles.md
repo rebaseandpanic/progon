@@ -1885,8 +1885,10 @@ mutant is listed with `--errors`. Raise `memory_mib`, or narrow the run (`--spli
 
 After a timeout or cancel, repeating the same mutation selection can reuse outcomes from the interrupted run.
 This works for gomutants' cache, StrykerJS's partial incremental report and Cosmic Ray's session. The source
-snapshot, selection, test settings and resolved runner image must match. A StrykerJS group can reuse matching
-outcomes when the same selection is repartitioned. A surviving mutant from that snapshot
+snapshot, selection, test settings and resolved runner image must match. An implicit retry of a gomutants or
+Cosmic Ray run keeps its previous partition so each part has the same selection. Use `--split auto` if you want
+to plan the parts again. A StrykerJS group can reuse matching outcomes when the same selection is repartitioned.
+A surviving mutant from that snapshot
 can also be reused. A missing or unreadable checkpoint leaves the affected mutants to be measured again.
 If a group was interrupted, its completed parts can also supply checkpoints.
 `--fresh` ignores the checkpoint, and `incremental = false` disables the feature. Checkpoints follow the

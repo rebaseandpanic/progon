@@ -25,7 +25,8 @@ class BudgetReporter {
     // also stop early on its first failed test. Neither gives a reliable pre-test refusal.
     if (this.options.checkers.length ||
         (!this.options.disableBail && this.options.testRunner !== 'command' &&
-         pending.some(({ runOptions }) => runOptions.testFilter?.length !== 1))) {
+         pending.some(({ mutant, runOptions }) => mutant.coveredBy?.length !== 1 ||
+           runOptions.testFilter?.length !== 1 || runOptions.testFilter[0] !== mutant.coveredBy[0]))) {
       return;
     }
 

@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import model, resume, script, state, store
+from progon import cli, model, resume, script, state, store
 from progon.adapters.base import STATE_FAILED, STATE_OK, Adapter
 from progon.adapters.cosmic_ray import STATE_TREE, CosmicRayAdapter
 from progon.adapters.gomutants import GomutantsAdapter
@@ -177,6 +177,42 @@ class PrepareTest(unittest.TestCase):
         model.write_report(interrupted / "report.json", sibling)
         self.assertEqual(resume.restore(next_run, plan, image, target), [filename])
         self.assertEqual((target / filename).read_bytes(), CACHE)
+
+    def test_exact_gomutants_retry_preserves_its_checkpoint_before_implicit_splitting(self):
+        project = self.directory / "repo"
+        for package in ("a", "b", "c"):
+            directory = project / package
+            directory.mkdir()
+            (directory / "calc.go").write_text("package " + package + "\n")
+        previous, _ = self.prepare("mutation", baseline=False, work={"basis": "default", "weight": 2})
+        original = store.read_json(previous / "plan.json")
+        checkpoint = previous / "results" / resume.DIRECTORY
+        checkpoint.mkdir(parents=True)
+        (checkpoint / "gomutants-cache.json").write_bytes(CACHE)
+        report = model.new_report({"project": "demo", "kind": "mutation", "seconds": 900})
+        report["meta"]["resume"] = {"planning": original["resume"]["planning"]}
+        stage = model.new_stage("test", "fail", "timeout")
+        stage["timeout"] = True
+        report["stages"].append(stage)
+        report["mutation"] = model.new_mutation("gomutants", [
+            model.new_mutant("a", "a/calc.go", "m", "Killed", 1),
+        ], model.PARTIAL, "per-mutant", plan_size=4, unlisted=3)
+        model.write_report(previous / "report.json", report)
+        profile = load_profile(self.profile_file, "mutation")
+        adapter = GomutantsAdapter()
+
+        def plan(options):
+            selection = adapter.parse_narrowing([], profile)
+            return cli._plan(self.config, profile, adapter, selection, options, [], None)
+
+        self.assertFalse(plan({}).grouped)
+        self.assertEqual(len(plan({"split": "auto"}).selections), 3)
+        self.assertTrue(plan({"fresh": True}).grouped)
+        report["meta"]["resume"]["parts"] = 2
+        model.write_report(previous / "report.json", report)
+        self.assertEqual(len(plan({}).selections), 2)
+        (project / "a" / "calc.go").write_text("package a // changed\n")
+        self.assertTrue(plan({}).grouped)
 
     def runs(self):
         return set(self.config.runs_dir.iterdir()) if self.config.runs_dir.exists() else set()

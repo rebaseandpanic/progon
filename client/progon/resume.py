@@ -22,32 +22,88 @@ def _encoded(value):
     return json.dumps(value, sort_keys=True, default=str).encode()
 
 
-def source_keys(src, profile, selection, narrowing, scope):
-    """Hash the snapshot being sent, including dirty files, modes and generated selection inputs."""
-    settings = {
+def _settings(profile, narrowing):
+    return {
         "adapter": profile.adapter, "workdir": profile.workdir, "options": profile.options, "prepare": profile.prepare,
         "env": profile.env, "narrowing": narrowing, "image": profile.image,
         "fixtures": [vars(fixture) for fixture in profile.fixture], "network": profile.network,
     }
-    digest = hashlib.sha256(_encoded([2, settings]))
+
+
+def _selection(chosen):
+    return {name: value for name, value in chosen.items() if name in ("mode", "targets", "lines", "since")}
+
+
+def _entry(name, path):
+    mode = path.lstat().st_mode
+    if stat.S_ISLNK(mode):
+        content = hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
+    else:
+        with path.open("rb") as handle:
+            content = hashlib.file_digest(handle, "sha256").hexdigest()
+    return _encoded([name, mode, content])
+
+
+def _planning_key(profile, selection, narrowing, records):
+    digest = hashlib.sha256(_encoded([_settings(profile, narrowing), _selection(selection)]))
+    for path in sorted(records):
+        digest.update(records[path])
+    return digest.hexdigest()
+
+
+def source_keys(src, profile, selection, narrowing, scope):
+    """Hash the snapshot being sent, including dirty files, modes and generated selection inputs."""
+    digest = hashlib.sha256(_encoded([2, _settings(profile, narrowing)]))
+    project_paths = {}
     for root, dirs, files in os.walk(src):
         dirs.sort()
         for name in sorted(files + [name for name in dirs if (Path(root) / name).is_symlink()]):
             path = Path(root) / name
-            mode = path.lstat().st_mode
-            if stat.S_ISLNK(mode):
-                content = hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
-            else:
-                with path.open("rb") as handle:
-                    content = hashlib.file_digest(handle, "sha256").hexdigest()
-            digest.update(_encoded([path.relative_to(src).as_posix(), mode, content]))
+            relative = path.relative_to(src).as_posix()
+            entry = _entry(relative, path)
+            digest.update(entry)
+            if not relative.startswith(".progon-run/"):
+                project_paths[relative] = entry
+
     def key(chosen):
-        chosen = {name: value for name, value in chosen.items() if name in ("mode", "targets", "lines", "since")}
         match = digest.copy()
-        match.update(_encoded(chosen))
+        match.update(_encoded(_selection(chosen)))
         return match.hexdigest()
 
-    return key(selection), key(scope) if scope is not None else None
+    planning = _planning_key(profile, scope if scope is not None else selection, narrowing, project_paths)
+    return key(selection), key(scope) if scope is not None else None, planning
+
+
+def previous_partition(config, profile, selection, files, narrowing):
+    """Keep the original partition when an adapter cannot move checkpoints between parts.
+
+    The VM's image identity and generated selection inputs are still checked before restoring the file.
+    """
+    from .snapshot import snapshot_links
+    runs = Path(config.runs_dir)
+    partitions = {}
+    if not runs.is_dir():
+        return None
+    for path in sorted(runs.iterdir(), reverse=True):
+        if not (path / "results" / DIRECTORY).is_dir():
+            continue
+        try:
+            meta = store.read_json(path / "report.json")["meta"]
+            if (meta["project"], meta["kind"]) == (profile.project, profile.kind):
+                kept = meta["resume"]
+                if isinstance(kept.get("planning"), str):
+                    partitions.setdefault(kept["planning"], kept.get("parts", 1))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+    if not partitions:
+        return None
+    try:
+        paths = {**files, **snapshot_links(profile.sources)}
+        records = {name: _entry(name, Path(path)) for name, path in paths.items()}
+        parts = partitions.get(_planning_key(profile, selection, narrowing, records))
+        return parts if type(parts) is int and parts > 0 else None
+    except OSError:
+        return None  # a source changed during planning; normal snapshot validation still runs
 
 
 def restore(run_dir, plan, image, target, secret=None, max_bytes=None, adapter=None):
@@ -112,7 +168,8 @@ def group_interrupted(runs, group):
     for path in runs.glob(glob.escape(group) + "-p*"):
         try:
             report = store.read_json(path / "report.json")
-            if any(stage.get("timeout") or stage.get("cancelled") for stage in report["stages"]):
+            if any(stage.get("timeout") or stage.get("cancelled") or stage.get("cause") == "mutation_budget_exceeded"
+                   for stage in report["stages"]):
                 return True
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
@@ -156,7 +213,10 @@ def keep(report, run_dir, plan, adapter, outcome):
         destination = results / DIRECTORY if stopped else Path(run_dir) / COMPLETED_PART
         if state.save(tmp, names, destination):
             report["meta"]["resume"] = {"key": [retry["source"], image], "measured": len(mutants)}
+            if retry.get("planning"):
+                report["meta"]["resume"]["planning"] = retry["planning"]
             if group:
                 report["meta"]["resume"].update(group=group, complete=not stopped)
+                report["meta"]["resume"]["parts"] = plan["group"].get("parts", 1)
             if retry.get("scope"):
                 report["meta"]["resume"]["scope"] = [retry["scope"], image]
