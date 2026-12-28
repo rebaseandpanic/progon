@@ -123,6 +123,25 @@ class DerivedImageUseTest(BuildkitCase):
         self.site.clock.advance(61)
         self.assertEqual(self.eligible(), 0)
 
+    def test_reusing_a_derivation_postpones_collection_of_its_owned_base(self):
+        now = self.site.clock.now
+        self.docker.images[BUILDKIT_IMAGE]["Metadata"] = {"LastTagTime": store.iso(now)}
+        self.base = self.docker.image_inspect(BUILDKIT_IMAGE)
+        cache = imageownership.cache_path(self.site.root)
+        imageownership.note_pull(cache, self.site.root, self.base, BUILDKIT_IMAGE, None,
+                                 (self.docker.info["ID"], set()), now)
+        derived = self.use()["Id"]
+        self.assertEqual(self.built_image()["Id"], derived)
+
+        self.site.clock.advance(55)
+        self.assertEqual(self.use()["Id"], derived)
+        self.assertEqual(len(self.docker.builds), 1)
+        self.site.ok(self.site.call("release", *self.site.cred(self.grant)))
+        self.site.clock.advance(6)
+        self.assertEqual(self.eligible(), 0)
+        self.site.clock.advance(55)
+        self.assertEqual(self.eligible(), 2)
+
 
 class StartTest(BuildkitCase):
     def test_a_release_cannot_finish_while_the_daemon_volume_is_made(self):
