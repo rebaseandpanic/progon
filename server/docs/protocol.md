@@ -1681,7 +1681,8 @@ The stage that holds the key's flock builds the folder in one attempt `<a>` (16 
   the digest of the archive's root manifest (how the containerd image store names an image), else `docker_error`
   with `details.reason` `image_mismatch`. Only then is it tagged `progon-image:<key>`, replacing whatever that name
   named (a tag without a record is never adopted), the temporary name removed, and `keymeta/<key>.json` and the
-  record `keys/<key>.json` {key, image_id, projects, built_at, used_at, build_seconds} written.
+  record `keys/<key>.json` {key, image_id, projects, built_at, used_at, build_seconds, root, builder} written. Periodic
+  GC checks `root` against the image's root label and protects a builder while a key record names it.
 
 However an attempt ends, its container, network and directory are removed (what cannot be removed carries the
 grant's labels and goes with the grant), except that a failed attempt still the key's (`keys/<key>.attempt`) keeps

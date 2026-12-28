@@ -551,6 +551,7 @@ def _import(ctx, job, archive, temporary, started, attempt):
             # A directory sync can fail after the record has been renamed into place.
             rollback.callback(_discard, job.store.record_path(job.key))
             job.store.write_record(job.key, {"key": job.key, "image_id": image_id,
+                                             "root": imagestage.root_hash(ctx.root), "builder": job.builder,
                                              "projects": [[job.project, job.folder]], "built_at": now,
                                              "used_at": now, "build_seconds": int(ctx.monotonic() - started)})
             job.log(("built: %s as %s\n" % (job.key, image_id)).encode())

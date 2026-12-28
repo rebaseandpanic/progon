@@ -466,9 +466,9 @@ host's capacity and Docker daemon, so for maintenance of the whole VM drain ever
 
 ### The source store
 
-The source store needs no service and no cron: every `gc` pass of every root of a server
+Every `gc` pass of every root of a server
 that knows it cleans it, whether the root enables it or not (`server/docs/protocol.md`
-§3 `gc`, key `source_store`). A pass runs after each `acquire` and, while the image store's
+§3 `gc`, key `source_store`). The user timer also runs this pass. A pass runs after each `acquire` and, while the image store's
 snapshot is stale or a live grant is past its deadline, with `status`.
 
 - **An idle VM.** With no `acquire` and no `status` no pass runs. Run one by hand, as the
@@ -514,6 +514,8 @@ available space on the Docker image filesystem, starting with the
 oldest eligible image. It defers a turn while a registered root has a live or closing grant. Images used by
 stopped containers, images with extra references and images of unproven origin are retained. The legacy recovery
 pass also removes proven dangling grant build steps using retained history and the original creation command.
+When Docker omits the tag timestamp, a recorded pull retains its named image because the same ID could have been
+pulled again by another client.
 
 Progon inspects the image immediately before unforced removal by ID with `--no-prune`; an external Docker
 client can still lose a single tag it adds between those operations. Operators who need the periodic collector

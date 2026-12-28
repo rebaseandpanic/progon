@@ -238,7 +238,7 @@ def runner_image(ctx, grant, base, stop=None):
     if image is None:
         raise ProgonError("buildkit_failed", "the buildkit daemon's image is absent after its build",
                           {"image": tag, "reason": "derive_failed"})
-    imageownership.note_derived_use(cache, image, ctx.now())
+    imageownership.note_derived_use(cache, image, ctx.now(), created=True)
     grants.record(ctx, grant, "buildkit_image_derived", tag)
     return image
 

@@ -132,6 +132,8 @@ def _collect(ctx, root, bound, info, now, report, stop, dry_run, previous, posit
             if image is None:
                 if not dry_run and pull_record is not None:
                     pull_record.unlink(missing_ok=True)
+                if not dry_run and key is not None:
+                    _forget_key(bound, key, now)
                 continue
             actual = imageownership.references(image)
             if image.get("Id") != image_id or actual is None or not actual <= names or not _single_name(actual):
@@ -140,9 +142,10 @@ def _collect(ctx, root, bound, info, now, report, stop, dry_run, previous, posit
                 labels = (image.get("Config") or {}).get("Labels") or {}
                 if labels.get(imageownership.ROOT_LABEL) != identity:
                     continue
-            if (ownership is not None and actual and ownership.get("last_tag_time") is not None
-                    and ownership["last_tag_time"] != imageownership.last_tag_time(image)):
-                continue
+            if ownership is not None and actual:
+                tag_time = ownership.get("last_tag_time")
+                if tag_time is None or tag_time != imageownership.last_tag_time(image):
+                    continue  # a reused registry identity does not prove that the local name still belongs to this pull
             report["eligible"] += 1
             if dry_run or not ctx.docker.remove_image(image_id, stop=stop):
                 continue
@@ -152,11 +155,15 @@ def _collect(ctx, root, bound, info, now, report, stop, dry_run, previous, posit
             if pull_record is not None:
                 pull_record.unlink(missing_ok=True)
             if key is not None:
-                bound.record_path(key).unlink(missing_ok=True)
-                imagedisk.touch(bound.keymeta_path(key), now)
+                _forget_key(bound, key, now)
             if pull_record is None and key is None:
                 stamp = bound.path / imageownership.DERIVED_USES / image_id.removeprefix("sha256:")
                 stamp.unlink(missing_ok=True)
+
+
+def _forget_key(bound, key, now):
+    bound.record_path(key).unlink(missing_ok=True)
+    imagedisk.touch(bound.keymeta_path(key), now)
 
 
 def _single_name(names):
@@ -182,9 +189,11 @@ def _candidates(ctx, bound, identity, stop, report):
         record = bound.read_record(key) if imagestore.valid_key(key) else None
         if record is None:
             continue
-        builder = record.get("builder")
+        builder = record.get("builder") or (bound.read_keymeta(key) or {}).get("builder")
         if isinstance(builder, str):
             builders.add(builder)
+        if record.get("root") != identity:
+            continue
         tag = dockerfile.normalize_reference(imagestore.image_reference(key))
         image_id = record["image_id"]
         names = {tag, tag.rsplit(":", 1)[0] + "@" + image_id}
@@ -217,5 +226,5 @@ def _candidates(ctx, bound, identity, stop, report):
             stamp = bound.path / imageownership.DERIVED_USES / image_id.removeprefix("sha256:")
             with contextlib.suppress(FileNotFoundError):
                 created = max(created, stamp.stat().st_mtime)
-            result.append((created, image_id, names, None, None))
+                result.append((created, image_id, names, None, None))
     return sorted(result, key=lambda row: (row[0], row[1]))

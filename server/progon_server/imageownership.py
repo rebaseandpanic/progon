@@ -5,8 +5,6 @@ import math
 import os
 import re
 import time
-from pathlib import Path
-
 from . import config, dockerfile, imagestore, store
 from .errors import ProgonError
 
@@ -151,11 +149,12 @@ def note_use(cache, image, now, previous=None):
                 store.write_json(record, item)
 
 
-def note_derived_use(cache, image, now):
+def note_derived_use(cache, image, now, *, created=False):
     image_id = image.get("Id")
     if cache is not None and isinstance(image_id, str) and IMAGE_ID.fullmatch(image_id):
         stamp = cache.parent / DERIVED_USES / image_id.removeprefix("sha256:")
         with contextlib.suppress(OSError):
-            store.make_private_dirs(stamp.parent)
-            stamp.touch()
+            if created:
+                store.make_private_dirs(stamp.parent)
+                stamp.touch()
             os.utime(stamp, (now, now))
