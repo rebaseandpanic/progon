@@ -16,7 +16,8 @@ covering tests changed. StrykerJS keeps a survivor's verdict when only the tests
 changed, so the client drops every kept result other than Killed and Timeout before the run
 (`prune_state`) and those mutants are tested again. `force` passes `--force`,
 which runs every mutant and rewrites the file. An exact retry can use the interrupted run's incremental
-report. A run with incremental support disabled uses an isolated scratch file.
+report. The event recorder can report a result that did not reach that native file during shutdown.
+The retry measures that mutant again. A run with incremental support disabled uses an isolated scratch file.
 
 Results on the way: with the default command, no `--reporters` of the profile's own, a JSON config (or none) whose
 `eventReporter.baseDir` stays inside workdir, and @stryker-mutator/core of a version progon reads, the runner adds
