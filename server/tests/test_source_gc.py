@@ -54,9 +54,9 @@ class GcCase(SourceOpsCase):
                     total += info.st_blocks * 512
         return total
 
-    def operation(self, gid=OTHER, op="op1", count=0, pid=None, ticks=None, pin=False):
-        """An operation of grant `gid` with its open marker there, `count` contents of 1 MiB received by it (pinned
-        with `pin`), its `incoming/` with one file of 64 KiB: (its name, the shas)."""
+    def operation(self, gid=OTHER, op="op1", count=0, pid=None, ticks=None, pin=False, *, contents=None):
+        """A grant operation with an open marker, explicit `contents` or `count` random 1 MiB objects (optionally
+        pinned), and one 64 KiB incoming file. Return the operation's name and the object digests."""
         ctx = self.ctx(self.site)
         store.ensure_layout(self.site.root)
         marker = store.open_path(self.site.root, gid)
@@ -65,10 +65,12 @@ class GcCase(SourceOpsCase):
                                     store.grant_path(self.site.root, gid), pid=pid, start_ticks=ticks)
         sourcestore.incoming_begin(ctx, name, op)
         shas = []
-        for _ in range(count):
-            data = os.urandom(MIB)
-            sourcestore.receive(ctx, name, op, sha(data), len(data), io.BytesIO(data))
-            shas.append(sha(data))
+        if contents is None:
+            contents = (os.urandom(MIB) for _ in range(count))
+        for data in contents:
+            digest = sha(data)
+            sourcestore.receive(ctx, name, op, digest, len(data), io.BytesIO(data))
+            shas.append(digest)
             self.site.clock.advance(1)
         if pin:
             self.assertEqual(sourcestore.pin(ctx, name, op, shas), [])
@@ -162,7 +164,7 @@ class CeilingTest(GcCase):
 
     def test_the_directory_a_content_leaves_empty_counts_as_freed(self):
         self.make_store(self.site)
-        _, shas = self.operation(count=2)
+        _, shas = self.operation(contents=(b"a" * MIB, b"b" * MIB))
         self.assertNotEqual(shas[0][:2], shas[1][:2])
         self.gc()
         oldest = self.obj(shas[0])
