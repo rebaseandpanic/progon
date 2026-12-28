@@ -214,8 +214,10 @@ an earlier version without `bytes` or `fs` counts nothing in the estimate below.
   `build_cache{skipped: preparation_busy}`). Nor is anything removed while a classic build of another root on the
   daemon runs: it may have found a step of this root in the layer cache and be about to build on it. A build holds the
   image store's `builds.lock` shared from its admission to its end, a removal tries it exclusive once and leaves the
-  cache as it is when it is held (`gc`: `build_cache{skipped: builds_running}`; a step short of disk goes on to the
-  other stores, and may be refused until that build ends). A server before it takes no such lock. `status` and the first check of an `acquire` read the file without the
+  cache as it is when it is held or cannot be verified or opened (`gc`: `build_cache{skipped: builds_running}`;
+  a step short of disk goes on to the other stores, and may be refused). Grant image cleanup also defers untagging
+  and adoption when this lock is unavailable. A root with no store path and no daemon store binding can still clean
+  its cache. A server before it takes no such lock. `status` and the first check of an `acquire` read the file without the
   flock (it is replaced atomically) for the estimate they count in disk room (§4).
 
 ### Image store

@@ -622,19 +622,57 @@ class OtherRootTest(unittest.TestCase):
                                         lambda: 0, 1)
         return sorted(buildcache.read(self.reclaiming))
 
-    def test_no_step_goes_while_a_build_of_another_root_runs(self):
+    def while_peer_builds(self, action):
         from progon_server import config, imagestore
+
         imagestore.bind(config.load(self.building), self.docker)
         native = FakeNative()
         native.eviction_docker = self.docker
-        during = []
-        native.during_native = lambda: during.append(self.reclaim())
+        native.during_native = action
         grant = write_grant(self.building, cpu=4, memory_mib=4096, disk_mib=1024)
         preparation.build(self.building, grant, tar_bytes([("Dockerfile", "file", b"FROM python:3\n")]),
                           preparation.parse_build_query({}), native=native, caps=lambda: (1.0, 512 * 1024 * 1024),
                           network="pg-net", on_output=lambda chunk: None)
-        self.assertEqual(during, [[image_id("6")]])
+
+    def test_no_step_goes_while_a_build_of_another_root_runs(self):
+        self.while_peer_builds(lambda: self.assertEqual(self.reclaim(), [image_id("6")]))
         self.assertEqual(self.reclaim(), [])  # the build ended
+
+    def test_a_peer_build_is_protected_when_the_builds_lock_cannot_be_opened(self):
+        def while_building():
+            target = self.building / "image-store" / "builds.lock"
+            open_file = os.open
+
+            def unavailable_lock(path, *args, **kwargs):
+                if path == target:
+                    raise PermissionError(errno.EACCES, "lock unavailable")
+                return open_file(path, *args, **kwargs)
+
+            with mock.patch.object(os, "open", unavailable_lock):
+                kept = self.reclaim()
+            self.assertEqual(kept, [image_id("6")])
+
+        self.while_peer_builds(while_building)
+        self.assertEqual(self.reclaim(), [])
+
+    def test_a_peer_build_is_protected_when_the_configuration_cannot_be_read(self):
+        from progon_server import config
+
+        def while_building():
+            with mock.patch.object(
+                    config, "open", side_effect=PermissionError(errno.EACCES, "configuration unavailable"), create=True):
+                kept = self.reclaim()
+            self.assertEqual(kept, [image_id("6")])
+
+        self.while_peer_builds(while_building)
+        self.assertEqual(self.reclaim(), [])
+
+    def test_a_root_without_a_shared_store_can_reclaim_its_cache(self):
+        from tests.support import SERVER_TOML
+
+        (self.reclaiming / "server.toml").write_text(SERVER_TOML)
+        with mock.patch("progon_server.imagestore.os.path.expanduser", return_value="~"):
+            self.assertEqual(self.reclaim(), [])
 
     def test_a_grant_released_while_its_build_waits_for_a_removal_builds_nothing(self):
         native = FakeNative()

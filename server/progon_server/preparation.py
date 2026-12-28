@@ -687,8 +687,8 @@ def _make_record_room(root, native):
             buildcache.reclaim(root, docker, enough=lambda: time.monotonic() >= until)
 
 
-def _builds_lock_path(root, docker, *, protecting_build=False):
-    """`builds.lock` of the image store the daemon's roots share, or None when the root has none to use."""
+def _builds_lock_path(root, docker):
+    """The classic builder's best-effort shared lock, including when Docker cannot verify the binding."""
     from progon_server import config, diskledger
     from progon_server.errors import ProgonError
     try:
@@ -699,8 +699,6 @@ def _builds_lock_path(root, docker, *, protecting_build=False):
         try:
             path, _ = diskledger.verified_store(conf, docker)
         except ProgonError:
-            if not protecting_build:
-                raise
             path = diskledger.store_path(conf)  # take the shared lock without consulting or changing the ledger
     except (OSError, ValueError):
         return None
@@ -714,7 +712,7 @@ def _reusing_steps(root, grant, docker):
     removal runs, checking that the grant is still open. A lock file that cannot be made does not stop a build."""
     from progon_server import imagestore
     with contextlib.ExitStack() as stack:
-        path = _builds_lock_path(root, docker, protecting_build=True)
+        path = _builds_lock_path(root, docker)
         if path is not None:
             with contextlib.suppress(OSError):
                 stack.enter_context(imagestore.hold(path, shared=True, stop=lambda: _require_active(root, grant)))
@@ -724,19 +722,21 @@ def _reusing_steps(root, grant, docker):
 @contextlib.contextmanager
 def no_build_reuses_steps(root, docker=None):
     """Yields whether no classic build of any root on the daemon runs (tried once, never waited for); none starts
-    until the end of the block. True as well when the roots share no lock (_builds_lock_path)."""
-    from progon_server import imagestore
+    until the end of the block. A root without a store and a daemon without a binding have no lock to take."""
+    from progon_server import config, imagestore
     from progon_server.errors import ProgonError
     with contextlib.ExitStack() as stack:
         try:
-            path = _builds_lock_path(root, docker)
-        except ProgonError:
-            yield False  # an unanswered binding check cannot authorize cache removal
-            return
-        free = True
-        if path is not None:
-            with contextlib.suppress(OSError):
-                free = stack.enter_context(imagestore.attempt(path, shared=False))
+            conf = config.load(root)
+            try:
+                path = (imagestore.check_files(conf) if docker is None else imagestore.check_binding(conf, docker)[0])
+            except imagestore.Unusable as exc:
+                free = (exc.details.get("cause") == "no_home"
+                        and docker is not None and docker.inspect_volume(imagestore.VOLUME) is None)
+            else:
+                free = stack.enter_context(imagestore.attempt(path / "builds.lock", shared=False))
+        except (ProgonError, OSError, ValueError):
+            free = False
         yield free
 
 
