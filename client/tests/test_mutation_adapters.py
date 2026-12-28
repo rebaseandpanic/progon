@@ -706,6 +706,21 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
                          [("Killed", "a"), ("Pending", None)])
         self.assertEqual(mutation["reused"], 1)
 
+    def test_baseline_reuses_are_attributed_when_fresh_entries_explain_the_completions(self):
+        kept = gm_entry(5, 7, "<", "<=", status="LIVED", type_="A")
+        fresh = gm_entry(5, 7, "<", "<=", type_="B")
+        other = gm_entry(6, 1, ">", ">=", status="TIMED OUT", type_="C")
+        console = ["Discovering mutants... 3 found", "Cache: 2 mutant outcomes reused",
+                   gm_line(1, 1, "KILLED", "calc.go:5:7", "<" + GM_ARROW + "<=")]
+        for entries in ([kept, fresh, other], [fresh, kept, other]):
+            with self.subTest(first=entries[0]["type"]):
+                mutation = self.collect(entries, console, given=[kept, other])
+
+                self.assertEqual({m["mutatorName"]: m["status"] for m in mutation["mutants"]},
+                                 {"A": "Survived", "B": "Killed", "C": "Timeout"})
+                self.assertEqual((mutation["reused"], mutation["unlisted"], mutation["ambiguous_console_results"]),
+                                 (2, 0, 0))
+
     def test_exact_retry_attributes_an_identical_edit_to_the_fresh_mutator(self):
         kept = gm_entry(5, 7, "<", "<=", status="LIVED", type_="A")
         fresh = gm_entry(5, 7, "<", "<=", type_="B")
