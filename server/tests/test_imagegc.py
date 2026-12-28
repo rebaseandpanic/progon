@@ -434,6 +434,41 @@ class ImageGCTest(unittest.TestCase):
         self.assertEqual((result["image_id"], result["pulled"], result["repo_digest"]), (image_id, False, ref))
         self.assertEqual(imageownership.read(path)["last_used"], old_use)
 
+    def test_pull_can_continue_after_its_ownership_deadline_but_not_after_cancellation(self):
+        native = FakeNative()
+        native.images = self.docker.images
+        native.eviction_docker = self.docker
+        offer = self.site.grant()
+        grant = store.read_grant(self.site.root, offer["grant_id"])
+        ref = "example.test/timeout:one"
+        native.registry[ref] = "1"
+        elapsed = FakeClock()
+
+        def late_inventory(stop):
+            elapsed.advance(3)
+            imagestore.check_stop(stop)
+            return set()
+
+        with mock.patch.object(imageownership, "time", new=mock.Mock(monotonic=elapsed)), \
+                mock.patch.object(self.docker, "image_ids", side_effect=late_inventory):
+            result = preparation.pull(self.site.root, grant, ref, native=native, now=self.site.clock)
+        self.assertEqual((result["image_id"], result["pulled"]), ("sha256:" + "1" * 64, True))
+        self.assertFalse((self.cache / ("1" * 64 + ".json")).exists())
+
+        cancelled = threading.Event()
+
+        def cancelled_inventory(stop):
+            cancelled.set()
+            imagestore.check_stop(stop)
+            return set()
+
+        with mock.patch.object(self.docker, "image_ids", side_effect=cancelled_inventory):
+            with self.assertRaises(imagestore.Stopped) as stopped:
+                preparation.pull(self.site.root, grant, "example.test/cancelled:one", native=native,
+                                 now=self.site.clock, stop=lambda: "grant_closed" if cancelled.is_set() else None)
+        self.assertEqual(stopped.exception.reason, "grant_closed")
+        self.assertEqual(native.pulls, [(ref, "linux/amd64")])
+
     def test_a_same_id_refresh_makes_only_proven_manifests_eligible_for_collection(self):
         native = FakeNative()
         native.images = self.docker.images
