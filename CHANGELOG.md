@@ -579,6 +579,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Fixed: the mapped-port relay caps each kernel accept backlog at 256 entries or the grant's relay connection limit, whichever is smaller. (progon-394)
+
 ### 0.22.3 - 2026-12-26
 
 - Fixed: history cleanup recognizes an expired initial grant row when a legacy mark omitted its month. (progon-553)

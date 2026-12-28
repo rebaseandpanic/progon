@@ -39,8 +39,9 @@ MAX_WAITING = 1024
 WAIT_SECONDS = 30
 CONNECT_SECONDS = 5
 RELAY_CHUNK = 16 * 1024
-# Accept queue of each listener; the kernel caps it at net.core.somaxconn.
-BACKLOG = 1024
+# Each listener requests at most this many kernel accept slots, further capped by the grant's connection limit.
+# This keeps the total request within 64 × 256 slots while leaving room for a burst on a single port.
+MAX_BACKLOG = 256
 # Descriptors the broker keeps for everything but the relay: its Docker API connections (two descriptors each, at
 # most 64 + 128 + 8 of them), the relay's listeners (MAX_LISTENERS), its log, the daemon calls and its own sockets.
 RESERVED_FILES = 512
@@ -171,7 +172,7 @@ class Relay:
         try:
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             listener.bind((address, port))
-            listener.listen(BACKLOG)
+            listener.listen(min(MAX_BACKLOG, self.connection_limit))
             listener.setblocking(False)
             return listener
         except OSError as error:
