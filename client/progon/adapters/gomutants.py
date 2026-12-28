@@ -614,8 +614,9 @@ def read_cache(path, stream, restored=None, reused=None):
 
     `restored`: the entries the run was given (a --baseline run), UNREADABLE when not known. The console can identify
     an exact retest even when its entry equals a given one, but a conflicting outcome has not been checkpointed.
-    Truncated previews cannot identify individual outcomes that still equal their given entries. Given entries not
-    matched by the console are reused only when their number matches `reused` and the outcomes can be attributed."""
+    Truncated previews and identical edits by different mutators can leave individual outcomes unattributable.
+    Given entries not matched by the console are reused only when their number matches `reused` and the outcomes
+    can be attributed."""
     path = Path(path)
     if not path.is_file():
         return None
@@ -629,16 +630,17 @@ def read_cache(path, stream, restored=None, reused=None):
     given = {json.dumps(e, sort_keys=True) for e in restored or ()}
     matches = [match for line in stream.splitlines() if (match := PROGRESS_RE.match(line))]
     unchanged = {i for i, entry in enumerate(entries) if json.dumps(entry, sort_keys=True) in given} if given else set()
-    tested, complete_groups, uncertain_previews, lost = _console_entries(entries, matches, unchanged)
+    tested, complete_groups, uncertain_edits, lost = _console_entries(entries, matches, unchanged)
     candidates = unchanged - tested
     if len(candidates) != (reused or 0):
         return model.new_mutation("gomutants", [], model.NONE, "per-mutant", incomplete_reason=(
             "the kept cache holds %d result(s) the run was given and gomutants says it reused %s: which are this "
             "run's is not known" % (len(candidates), "an unknown number" if reused is None else reused)))
     uncertain = {i for indexes in complete_groups.values() for i in indexes if i in unchanged}
-    uncertain.update(uncertain_previews.values())
+    for indexes in uncertain_edits.values():
+        uncertain.update(indexes)
     if uncertain:
-        # A given entry matched only by a shared preview may instead have been reused. The count alone cannot
+        # A given entry matched only by an ambiguous console edit may instead have been reused. The count cannot
         # identify which given entries were reused in that case.
         uncertain.update(candidates)
     paths = _module_paths(cache)
@@ -664,7 +666,7 @@ def read_cache(path, stream, restored=None, reused=None):
         rel, line, column = _console_place(match)
         change = console_change(match)
         infra = match.group(3) == INFRA_ERROR
-        if not infra and ((rel, line, column), change) in uncertain_previews:
+        if not infra and ((rel, line, column), change) in uncertain_edits:
             ambiguous += 1
             continue
         if not infra and ((rel, line, column), change) in complete_groups:
@@ -700,7 +702,7 @@ def read_cache(path, stream, restored=None, reused=None):
     if ambiguous:
         why += "; %d console result(s) could not be told from another edit of their place" % ambiguous
     if uncertain:
-        why += "; %d kept outcome(s) could not be attributed after a shared console preview" % len(uncertain)
+        why += "; %d kept outcome(s) could not be attributed from the console" % len(uncertain)
     result = model.new_mutation("gomutants", mutants, model.PARTIAL, "per-mutant", plan_size=plan, unlisted=unlisted,
                                 unreadable=unreadable, incomplete_reason=why)
     result["ambiguous_console_results"] = ambiguous
@@ -727,7 +729,7 @@ def _console_place(match):
 
 
 def _console_entries(entries, matches, unchanged):
-    """Matched cache indexes, resolved preview groups, ambiguous old previews and contradicted old outcomes."""
+    """Matched cache indexes, resolved console groups, ambiguous old edits and contradicted old outcomes."""
     at_place = defaultdict(list)
     for index, entry in enumerate(entries):
         if isinstance(entry, dict):
@@ -772,12 +774,17 @@ def _console_entries(entries, matches, unchanged):
             continue
         index = indexes[0]
         taken.add(index)
-        if index in unchanged:
-            original, replacement = next(iter(edits))
-            if not isinstance(original, str) or "\n" in original or not isinstance(replacement, str):
-                uncertain[key] = index
-            elif entries[index].get("status") != match.group(3):
-                lost[index] = match.group(3)
+        original, replacement = next(iter(edits))
+        possible = fits[key]
+        if (len(possible) > 1 or not isinstance(original, str) or "\n" in original
+                or not isinstance(replacement, str)):
+            old = unchanged.intersection(possible)
+            if old:
+                # The ordinal can account for a completion, but its edit cannot identify any one of these old
+                # outcomes. Include earlier slots too: another line can describe the same set of mutators.
+                uncertain[key] = old
+        elif index in unchanged and entries[index].get("status") != match.group(3):
+            lost[index] = match.group(3)
     return taken, complete, uncertain, lost
 
 

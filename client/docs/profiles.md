@@ -1380,9 +1380,10 @@ Notes per tool:
   For a baseline, unchanged entries left after matching the console are reuse candidates. Their count must agree
   with gomutants' `Cache: N mutant outcomes reused` (R), or the result has no per-mutant data and explains why.
   Edits sharing a console preview can be counted as retested together when distinct console completions account for
-  the whole group and agree with the cached outcomes. A truncated preview can still name a different edit even
-  when it matches only one unchanged entry. Unattributable old outcomes remain unlisted, including other reuse
-  candidates when their reuse cannot be distinguished from those matched by the preview. The plan's other mutants
+  the whole group and agree with the cached outcomes. An exact edit shared by distinct mutators also requires
+  evidence for the whole group, since the console omits the mutator. A truncated preview can still name a different
+  edit even when it matches only one unchanged entry. Unattributable old outcomes remain unlisted, including other
+  reuse candidates when their reuse cannot be distinguished from those of a shared edit. The plan's other mutants
   are unlisted and count as not measured. M is the console's `N found`. gomutants stopped by an error of its own
   before its first mutant (no `N found`, no `[N/M]` line, no live counter) has nothing to lose on the way: the run is an
   infrastructure failure with the tail of its console, whatever its version (a kept cache a `--baseline` run was

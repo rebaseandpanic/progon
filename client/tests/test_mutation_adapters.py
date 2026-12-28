@@ -775,6 +775,26 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]], [(">=", "Killed")])
         self.assertEqual((mutation["completeness"], mutation["unlisted"]), ("partial", 2))
 
+    def test_partial_console_results_do_not_assign_outcomes_to_mutators_of_an_identical_edit(self):
+        fresh = gm_entry(8, 1, ">", ">=")
+        for original, replacement, change, reused, outcomes in (
+                ("<", "<=", "<" + GM_ARROW + "<=", 1, ["LIVED"]),
+                ("select {\n  first()", "a", "select {", 0, ["TIMED OUT", "LIVED"]),
+        ):
+            with self.subTest(original=original):
+                given = [gm_entry(5, 7, original, replacement, "KILLED", "A"),
+                         gm_entry(5, 7, original, replacement, "TIMED OUT", "B")]
+                console = ["Discovering mutants... 3 found", f"Cache: {reused} mutant outcomes reused"]
+                console.extend(gm_line(number, 3 - reused, status, "calc.go:5:7", change)
+                               for number, status in enumerate(outcomes, 1))
+                console.append(gm_line(len(outcomes) + 1, 3 - reused, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">="))
+
+                mutation = self.collect(given + [fresh], console, given=given)
+
+                self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]], [(">=", "Killed")])
+                self.assertEqual((mutation["reused"], mutation["unlisted"]), (reused, 2))
+                self.assertEqual(mutation["ambiguous_console_results"], len(outcomes))
+
     def test_an_unflushed_group_can_also_leave_the_reused_edit_unknown(self):
         given = [gm_entry(5, 7, "select {\n  first()", "a", "KILLED", "A"),
                  gm_entry(5, 7, "select {\n  second()", "b", "TIMED OUT", "B"),
