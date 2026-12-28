@@ -154,6 +154,30 @@ class ImageRemovalTest(unittest.TestCase):
         self.assertEqual(run.call_args.args[0], ["docker", "image", "ls", "-q", "--no-trunc", "--filter", "dangling=true",
                                                  "--filter", "label=progon.grant=g", "--filter", "label=progon.owner=alice"])
 
+    def test_the_image_inventory_lists_every_image_without_truncating_ids(self):
+        tagged, untagged = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+        reply = ("%s\n%s\n%s\n" % (tagged, untagged, tagged)).encode()
+        with mock.patch("subprocess.run", return_value=completed(0, stdout=reply)) as run:
+            self.assertEqual(Docker().image_ids(), {tagged, untagged})
+        self.assertEqual(run.call_args.args[0], ["docker", "image", "ls", "--all", "--quiet", "--no-trunc"])
+
+    def test_the_container_inventory_counts_images_used_by_stopped_containers(self):
+        running, stopped = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+        rows = [{"ImageID": running, "State": "running"}, {"ImageID": stopped, "State": "exited"}]
+        with mock.patch("progon_server.docker.DockerClient") as client:
+            request = client.return_value.json
+            request.return_value = rows
+            self.assertEqual(Docker().container_image_ids(), {running, stopped})
+        request.assert_called_once_with("GET", "/containers/json?all=1")
+
+    def test_the_container_inventory_refuses_rows_without_an_image_id(self):
+        for invalid in ({}, {"ImageID": 3}, None):
+            with self.subTest(invalid=invalid), mock.patch("progon_server.docker.DockerClient") as client:
+                client.return_value.json.return_value = [{"ImageID": "sha256:" + "a" * 64}, invalid]
+                with self.assertRaises(ProgonError) as failed:
+                    Docker().container_image_ids()
+                self.assertEqual(failed.exception.code, "docker_error")
+
     def test_recovery_inventory_asks_for_dangling_images_with_the_grant_label(self):
         images = [{"Id": "sha256:" + "d" * 64, "Labels": {"progon.grant": "g"}, "Created": 42}]
         with mock.patch("progon_server.docker.DockerClient") as client:
