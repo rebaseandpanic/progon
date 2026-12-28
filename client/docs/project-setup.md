@@ -231,6 +231,7 @@ runner = "playwright"
 
 Narrowing: `progon app unit -- test/calc.test.js --test-name-pattern 'adds'`, `progon app e2e -- tests/app.spec.ts:12
 --grep 'title' --project chromium`; the traces and screenshots of failed tests: `progon show <run> --failed`.
+Playwright live progress retries a failed failure-list update on the next test event or at the end of the stream.
 
 JVM (Gradle or Maven, found from the project's files; JUnit 5/6, Kotest, Spock):
 
