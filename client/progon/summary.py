@@ -132,7 +132,7 @@ def part_failure(report):
         if model.is_counted(test) and (test["status"] == model.FAILED or test.get("rawStatus") == "timeout"):
             return failure_text(test)
     mutation = report.get("mutation")
-    if mutation is not None and none_ran(mutation["mutants"]):
+    if mutation is not None and not incomplete_mutants(mutation) and none_ran(mutation["mutants"]):
         return unmeasured_reason(mutation["mutants"])
     return report["meta"].get("nothing_to_mutate")
 

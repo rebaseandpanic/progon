@@ -190,8 +190,10 @@ class PartialResultLineTest(unittest.TestCase):
                   for reason in ("memory", "signal", "result lost")]
         for mutation in cases:
             with self.subTest(completeness=mutation["completeness"], mutants=len(mutation["mutants"])):
-                lines = summary_lines(self.died(mutation))[0]
+                report = self.died(mutation)
+                lines = summary_lines(report)[0]
                 self.assertFalse([l for l in lines if l.startswith("no mutant measured:")], lines)
+                self.assertIsNone(summary.part_failure(report))  # the independent part has no inferred reason either
 
     def test_a_run_that_died_before_its_first_attempt(self):
         # the plan written: N = 0 of a known M; not written: M is not known
