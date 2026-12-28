@@ -2811,6 +2811,182 @@
       "run": "client-mutation-20261228-104531-22dd-p2"
     },
     {
+      "date": "2026-12-28T21:17:39Z",
+      "digest": "sha256:508b46ca39da49ecd896c427922ffadf79d68d61acb4db038d8a4efd4961fbbd",
+      "fingerprint": {
+        "file": "progon/resume.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:57857d90fdfe05641a721bc70324c32ca9d35e743d9c146295b674034b89acf6",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                        staged = Path(tmp) / \"checkpoint\"",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 49,
+            "whole_lines": true
+          },
+          "replacement": "                        staged = Path(tmp) / \"CHECKPOINT\"",
+          "scope": "progon.resume.x_restore",
+          "tree": "progon/resume.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/resume.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r508b46ca39da49ecd896c427922ffadf79d68d61acb4db038d8a4efd4961fbbd",
+      "readable": {
+        "file": "progon/resume.py",
+        "line": 187,
+        "mutator": "mutmut",
+        "replacement": "                        staged = Path(tmp) / \"CHECKPOINT\"",
+        "source": "                        staged = Path(tmp) / \"checkpoint\""
+      },
+      "reason": "Renames a fresh private staging subdirectory used only through the same Path object. Candidate contents, byte limit, final destination and cleanup are identical.",
+      "run": "client-mutation-20261228-203026-3fff"
+    },
+    {
+      "date": "2026-12-28T21:17:39Z",
+      "digest": "sha256:bdcc217055ee146e2dce69d34b8cf2c2a76d0b1baac08270c30f5e0a25948e9b",
+      "fingerprint": {
+        "file": "progon/resume.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:57857d90fdfe05641a721bc70324c32ca9d35e743d9c146295b674034b89acf6",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                        staged = Path(tmp) / \"checkpoint\"",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 49,
+            "whole_lines": true
+          },
+          "replacement": "                        staged = Path(tmp) / \"XXcheckpointXX\"",
+          "scope": "progon.resume.x_restore",
+          "tree": "progon/resume.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/resume.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rbdcc217055ee146e2dce69d34b8cf2c2a76d0b1baac08270c30f5e0a25948e9b",
+      "readable": {
+        "file": "progon/resume.py",
+        "line": 187,
+        "mutator": "mutmut",
+        "replacement": "                        staged = Path(tmp) / \"XXcheckpointXX\"",
+        "source": "                        staged = Path(tmp) / \"checkpoint\""
+      },
+      "reason": "Renames a fresh private staging subdirectory used only through the same Path object. Candidate contents, byte limit, final destination and cleanup are identical.",
+      "run": "client-mutation-20261228-203026-3fff"
+    },
+    {
+      "date": "2026-12-28T21:17:39Z",
+      "digest": "sha256:0848396f14a7de12db4c562a5e1c0652220c6de6bf94c91b449c3863caacd1d0",
+      "fingerprint": {
+        "file": "progon/resume.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:57857d90fdfe05641a721bc70324c32ca9d35e743d9c146295b674034b89acf6",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            staged = Path(tmp) / \"checkpoint\"",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 63,
+            "whole_lines": true
+          },
+          "replacement": "            staged = Path(tmp) / \"CHECKPOINT\"",
+          "scope": "progon.resume.x_restore",
+          "tree": "progon/resume.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/resume.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r0848396f14a7de12db4c562a5e1c0652220c6de6bf94c91b449c3863caacd1d0",
+      "readable": {
+        "file": "progon/resume.py",
+        "line": 201,
+        "mutator": "mutmut",
+        "replacement": "            staged = Path(tmp) / \"CHECKPOINT\"",
+        "source": "            staged = Path(tmp) / \"checkpoint\""
+      },
+      "reason": "Renames a fresh private staging subdirectory used only through the same Path object. Candidate contents, byte limit, final destination and cleanup are identical.",
+      "run": "client-mutation-20261228-203026-3fff"
+    },
+    {
+      "date": "2026-12-28T21:17:39Z",
+      "digest": "sha256:a19c91e1bd7bb51397d1d7a46f6d67310272a86619029f75360928cf35979a24",
+      "fingerprint": {
+        "file": "progon/resume.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:57857d90fdfe05641a721bc70324c32ca9d35e743d9c146295b674034b89acf6",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            staged = Path(tmp) / \"checkpoint\"",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 63,
+            "whole_lines": true
+          },
+          "replacement": "            staged = Path(tmp) / \"XXcheckpointXX\"",
+          "scope": "progon.resume.x_restore",
+          "tree": "progon/resume.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/resume.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra19c91e1bd7bb51397d1d7a46f6d67310272a86619029f75360928cf35979a24",
+      "readable": {
+        "file": "progon/resume.py",
+        "line": 201,
+        "mutator": "mutmut",
+        "replacement": "            staged = Path(tmp) / \"XXcheckpointXX\"",
+        "source": "            staged = Path(tmp) / \"checkpoint\""
+      },
+      "reason": "Renames a fresh private staging subdirectory used only through the same Path object. Candidate contents, byte limit, final destination and cleanup are identical.",
+      "run": "client-mutation-20261228-203026-3fff"
+    },
+    {
       "date": "2026-12-25T12:43:38Z",
       "digest": "sha256:25d44309e2b114efd90e3ac7a807252cb063a14a57d5d5276e7a7a0b2cea7330",
       "fingerprint": {

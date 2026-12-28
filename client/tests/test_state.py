@@ -4,6 +4,7 @@ The core treats a state file as opaque bytes, so the files here are plain
 bytes; the mutation report is the real gomutants report of tests/samples/go-mutation.
 """
 
+import errno
 import json
 import os
 import shlex
@@ -200,8 +201,17 @@ class PrepareTest(unittest.TestCase):
         candidate("oversized", 2).write_bytes(CACHE + b"\n")
         candidate("unreadable", 3).symlink_to("missing-file")
 
+        rename = Path.rename
+
+        def rename_within_run_mount(source, destination):
+            if not source.is_relative_to(run):
+                raise OSError(errno.EXDEV, "the run directory is on a different filesystem")
+            return rename(source, destination)
+
         target = run / "retry"
-        self.assertEqual(resume.restore(run, plan, image, target, max_bytes=len(CACHE)), [filename])
+        with mock.patch.object(tempfile, "tempdir", str(self.directory)), \
+                mock.patch.object(Path, "rename", rename_within_run_mount):
+            self.assertEqual(resume.restore(run, plan, image, target, max_bytes=len(CACHE)), [filename])
         self.assertEqual((target / filename).read_bytes(), CACHE)
 
         no_room = run / "no-room"
