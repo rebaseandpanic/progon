@@ -243,6 +243,52 @@ class GrantRoomTest(Case):
         self.assertEqual(docker.calls.count("image_disk_usage"), 2)  # one reservation and one published snapshot
         self.assertEqual(imagedisk.read_inventory(self.store.path)["measured_at"], store.iso(1_000_000))
 
+    def test_a_drop_in_free_blocks_refills_the_live_reservation_before_the_next_file(self):
+        data = archive(member("Dockerfile", DOCKERFILE), member("second", b"second"), member("third", b"third"))
+        tree = imagecontext.tree_of({name: (0o644, hashlib.sha256(body).hexdigest())
+                                     for name, body in (("Dockerfile", DOCKERFILE), ("second", b"second"),
+                                                        ("third", b"third"))}, {})
+        gid = "a" * 32
+        marker = store.open_path(self.dir, gid)
+        marker.parent.mkdir(parents=True)
+        marker.touch()
+        peer = self.dir / "peer"
+        peer_gid = "b" * 32
+        peer_marker = store.open_path(peer, peer_gid)
+        peer_marker.parent.mkdir(parents=True)
+        peer_marker.touch()
+        incoming = self.store.path / "contexts" / "incoming"
+        block = 4096
+
+        for recover, available, required in ((False, 11, 12), (True, 13, 14)):
+            with self.subTest(recover=recover):
+                free = 11
+                saw_second = False
+
+                def statvfs(path):
+                    nonlocal saw_second
+                    if not any(incoming.glob("*/Dockerfile")):
+                        return Room(20, block)
+                    if not saw_second and any(incoming.glob("*/second")):
+                        saw_second = True
+                        diskledger.publish(self.store.path, peer, peer_gid, 2 * block, fs=1)
+                    return Room(free, block)
+
+                def reclaim(fs, path, required_bytes, evicting):
+                    nonlocal free
+                    if recover and not saw_second:
+                        free = 13
+
+                room = imagedisk.Room(self.store, FakeDocker(FakeClock()), gid, "demo", 10 * block,
+                                      statvfs=statvfs, device=lambda _path: 1, source=reclaim)
+                error = self.refused(data, tree, room=room, root=self.dir)
+                self.assertEqual(error.code, "image_insufficient_disk")
+                self.assertEqual(error.details["available_bytes"], available * block)
+                self.assertEqual(error.details["required_bytes"], required * block)
+                self.assertEqual(saw_second, recover)
+                self.assertEqual(self.contexts(), ([], []))
+                self.assertEqual(diskledger.source_writes(self.store.path), [])
+
 
 class TreeTest(Case):
     """The canonical tree: what goes in and what does not."""
