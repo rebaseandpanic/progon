@@ -114,7 +114,7 @@ class ImageGCTest(unittest.TestCase):
         self.assertEqual([path.stem for path in self.cache.glob("*.json")], ["c" * 64])
         self.site.ok(self.site.call("release", *self.site.cred(offer)))
         self.site.clock.advance(600)
-        self.assertEqual(self.gc()["removed"], 0)
+        self.assertEqual(self.gc(), {"eligible": 0, "removed": 0})
         self.assertIsNotNone(self.docker.image_inspect(new_ref))
 
     def test_an_unusable_image_store_does_not_break_pull_or_grant_gc(self):
@@ -141,9 +141,15 @@ class ImageGCTest(unittest.TestCase):
         bound.write_record(key, {"key": key, "image_id": "sha256:" + "d" * 64, "builder": image_id})
         self.site.clock.advance(61)
 
-        self.assertEqual(self.gc()["removed"], 0)
+        self.assertEqual(self.gc(), {"eligible": 0, "removed": 0})
         self.assertIsNotNone(self.docker.image_inspect(image_id))
+        bound.write_record(key, {"key": key, "image_id": "sha256:" + "d" * 64, "root": "foreign"})
+        bound.write_keymeta(key, {"key": key, "config_digest": "sha256:" + "b" * 64,
+                                  "onbuild": [], "builder": image_id})
+        self.site.clock.advance(600)
+        self.assertEqual(self.gc(), {"eligible": 0, "removed": 0})
+        self.assertIsNotNone(bound.read_record(key))
         bound.record_path(key).unlink()
         self.site.clock.advance(600)
-        self.assertEqual(self.gc()["removed"], 1)
+        self.assertEqual(self.gc(), {"eligible": 1, "removed": 1})
         self.assertIsNone(self.docker.image_inspect(image_id))

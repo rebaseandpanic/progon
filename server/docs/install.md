@@ -466,13 +466,13 @@ host's capacity and Docker daemon, so for maintenance of the whole VM drain ever
 
 ### The source store
 
-Every `gc` pass of every root of a server
-that knows it cleans it, whether the root enables it or not (`server/docs/protocol.md`
-§3 `gc`, key `source_store`). The user timer also runs this pass. A pass runs after each `acquire` and, while the image store's
-snapshot is stale or a live grant is past its deadline, with `status`.
+Every `gc` pass on a server that supports the source store cleans it, whether the root enables the
+store or not (`server/docs/protocol.md` §3 `gc`, key `source_store`). The user timer runs this pass
+periodically. A pass also runs after each `acquire` and, while the image store's snapshot is stale
+or a live grant is past its deadline, with `status`.
 
-- **An idle VM.** With no `acquire` and no `status` no pass runs. Run one by hand, as the
-  server's SSH user, on any root: `python3 <root>/bin/progon-server.pyz gc --protocol 1 --root <root>`.
+- **An idle VM without the timer.** Run a pass as the server's SSH user with
+  `python3 <root>/bin/progon-server.pyz gc --protocol 1 --root <root>`.
 - **Equal values.** Give `source_keep_seconds` and `source_store_max_bytes` the same
   values on every root that names the same `source_store`: each root's pass applies its
   own, so the stricter one acts.
