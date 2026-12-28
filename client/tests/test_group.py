@@ -117,6 +117,36 @@ class GroupCommandTest(unittest.TestCase):
         self.assertEqual([(p["project"], p["selection"]) for p in json.loads(out)["parts"]],
                          [("search", "-k --part"), ("main", "run.sh")])
 
+    def test_group_help_does_not_read_config(self):
+        for flag in ("-h", "--help"):
+            with self.subTest(flag=flag), \
+                    mock.patch("progon.cli.load_config", side_effect=AssertionError("read config for help")):
+                code, out, err = self.run_cli("--group", flag)
+            self.assertEqual(code, 0, out + err)
+            self.assertIn("--part", out)
+
+    def test_a_mutation_part_keeps_its_single_run_when_the_estimate_exceeds_the_timeout(self):
+        source = self.root / "api"
+        (source / "sample.py").write_text("def first():\n    return 1\n\ndef second():\n    return 2\n")
+        (source / "setup.cfg").write_text("[mutmut]\npaths_to_mutate=sample.py\n")
+        (self.root / "profiles" / "mutation.toml").write_text(
+            'schema = 1\nroot = "../api"\n[defaults]\nadapter = "mutmut"\nimage = "python:3.12"\n[kind.mutation]\n')
+        targets = ["sample.x_first__mutmut_*", "sample.x_second__mutmut_*"]
+        launched = []
+
+        def capture(config, run_dir):
+            launched.append(store.read_json(run_dir / "plan.json"))
+
+        with mock.patch("progon.orchestrate.start_background", side_effect=capture), \
+                mock.patch("progon.estimate.speed", return_value=(10000, 1)):
+            code, out, err = self.run_cli("--group", "--background", "--part", "mutation", "mutation", *targets)
+        self.assertEqual(code, 0, out + err)
+        plan, = launched
+        self.assertEqual(plan["selection"]["targets"], targets)
+        self.assertTrue(plan["selection"]["budget_disabled"])
+        self.assertIsNone(plan["context"]["group"])
+        self.assertEqual(plan["work"]["weight"], 4)
+
     def test_parts_with_different_project_images_ship_their_own_build_inputs(self):
         profiles = self.root / "profiles"
         subprocess.run(["git", "-C", str(profiles), "init", "-q"], check=True, capture_output=True)
