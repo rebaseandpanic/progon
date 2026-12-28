@@ -261,10 +261,12 @@ class TiersTest(RetentionCase):
         untimed = self.cache.run("untimed", 29, kind="mutation")
         archive.mkdir()
 
-        dry = self.clean(dry_run=True)
-        self.assertEqual((dry.runs, dry.raw, dry.failed), (1, 2, 2))
-        self.assertTrue(all((old / "results").is_dir() for old in timed))
-        self.assertTrue(untimed.is_dir())
+        for deadline in (None, 1):
+            with self.subTest(bounded=deadline is not None):
+                dry = self.clean(dry_run=True, deadline=deadline, clock=lambda: 0)
+                self.assertEqual((dry.runs, dry.raw, dry.failed), (1, 2, 2))
+                self.assertTrue(all((old / "results").is_dir() for old in timed))
+                self.assertTrue(untimed.is_dir())
         applied = self.clean()
         self.assertEqual((applied.runs, applied.raw, applied.failed), (1, 2, 2))
         self.assertTrue(all(old.is_dir() for old in timed))
