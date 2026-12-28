@@ -77,7 +77,7 @@ def cache_path(root):
 
 
 def before_pull(docker, cache, stop=None):
-    """An incomplete observation gives no ownership proof. The pull itself can still proceed."""
+    """Observe the daemon and, when available, the image IDs before a pull."""
     if cache is None or getattr(docker, "image_ids", None) is None:
         return None
     deadline = time.monotonic() + 3
@@ -85,16 +85,18 @@ def before_pull(docker, cache, stop=None):
     def bounded():
         return (stop() if stop is not None else None) or ("ownership_timeout" if time.monotonic() >= deadline else None)
 
+    daemon, ids = None, None
     try:
         daemon_id = docker.daemon_info(stop=bounded).get("ID")
         if isinstance(daemon_id, str) and daemon_id:
-            return daemon_id, docker.image_ids(stop=bounded)
+            daemon = daemon_id
+            ids = docker.image_ids(stop=bounded)
     except imagestore.Stopped as exc:
         if exc.reason != "ownership_timeout":
             raise
     except (OSError, ValueError, ProgonError):
         pass
-    return None
+    return (daemon, ids) if daemon is not None else None
 
 
 def note_pull(cache, root, image, reference, digest, before, now):
@@ -102,6 +104,8 @@ def note_pull(cache, root, image, reference, digest, before, now):
     if cache is None or before is None:
         return
     daemon, previous_ids = before
+    if previous_ids is None:
+        return
     image_id = image.get("Id")
     if not isinstance(image_id, str) or not IMAGE_ID.fullmatch(image_id) or image_id in previous_ids:
         return
@@ -152,12 +156,15 @@ def _refresh_references(item, image, previous, before, manifest_ref):
     daemon, ids = before
     image_id = image["Id"]
     tag_time = item.get("last_tag_time")
-    if (item.get("daemon") != daemon or previous.get("Id") != image_id or image_id not in ids
+    if (item.get("daemon") != daemon or previous.get("Id") != image_id or (ids is not None and image_id not in ids)
             or tag_time is None or last_tag_time(previous) != tag_time):
         return False
     old_names, names = references(previous), references(image)
     current_time = last_tag_time(image)
-    if not old_names or not names or not current_time or not old_names <= set(item["references"]):
+    proven_names = set(item["references"])
+    if not old_names or not names or not current_time or not old_names <= proven_names:
+        return False
+    if ids is None and (names != old_names or names != proven_names):
         return False
     if names - old_names:
         try:
@@ -165,7 +172,7 @@ def _refresh_references(item, image, previous, before, manifest_ref):
                 return False
         except ValueError:
             return False
-    updated = current_time != tag_time or names != set(item["references"])
+    updated = current_time != tag_time or names != proven_names
     if updated:
         item.update(references=sorted(names), last_tag_time=current_time)
     return updated

@@ -1171,7 +1171,10 @@ reports periodic image eviction in `owned_images{eligible, removed, retained_unp
 The optional `retained_unproven_pull` counts otherwise eligible named pulls with an absent or changed Docker tag
 timestamp, in both ordinary and dry-run reports. Pulls can be eligible only after the server records the new image
 ID, references, and tag timestamp of its own pull. A floating-tag refresh that keeps the image ID can add the
-manifest it reports to that record when the prior references and timestamp prove ownership. The collector can
+manifest it reports to that record when the prior references and timestamp prove ownership and the inventory
+contains the image ID. If listing the IDs fails after verifying the daemon, the refresh can advance the timestamp
+only when the ID and all recorded references match both observations and the prior timestamp matches the record.
+The collector can
 consider one tag and multiple proven digests from its repository. The
 collector also considers labelled build outputs with a matching key record or derived BuildKit tag. Docker
 checks references and container use before removal, and the collector defers while any registered root has a live

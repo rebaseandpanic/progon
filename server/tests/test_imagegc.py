@@ -288,11 +288,12 @@ class ImageGCTest(unittest.TestCase):
         offer = self.site.grant()
         grant = store.read_grant(self.site.root, offer["grant_id"])
         cases = ("owned-same-time", "owned", "timestamp-only", "foreign-before", "foreign-after", "unreported",
-                 "no-timestamp", "retagged", "other-daemon", "absent-from-inventory")
+                 "no-timestamp", "retagged", "other-daemon", "absent-from-inventory", "inventory-timeout",
+                 "inventory-timeout-new-digest", "inventory-timeout-other-daemon")
         daemon = self.docker.info["ID"]
         inventory = self.docker.image_ids
 
-        for case, digit in zip(cases, "1234567890", strict=True):
+        for case, digit in zip(cases, "1234567890cde", strict=True):
             repo = "example.test/" + case
             ref = repo + ":old"
             foreign = repo + "@sha256:" + "f" * 64
@@ -319,12 +320,15 @@ class ImageGCTest(unittest.TestCase):
                     digests[:] = [foreign]
 
             native.after_pull = after_refresh
-            native.registry[ref] = (digit, "d" if case == "timestamp-only" else "e")
+            same_digest = case in ("timestamp-only", "inventory-timeout", "inventory-timeout-other-daemon")
+            native.registry[ref] = (digit, "d" if same_digest else "e")
             if case != "owned-same-time":
                 self.site.clock.advance(10)
-            observed_daemon = "other-daemon" if case == "other-daemon" else daemon
+            observed_daemon = "other-daemon" if case.endswith("other-daemon") else daemon
 
             def observed_ids(stop=None):
+                if case.startswith("inventory-timeout"):
+                    raise imagestore.Stopped("ownership_timeout")
                 return set() if case == "absent-from-inventory" else inventory(stop=stop)
 
             with mock.patch.dict(self.docker.info, ID=observed_daemon), \
@@ -336,10 +340,10 @@ class ImageGCTest(unittest.TestCase):
 
         self.site.ok(self.site.call("release", *self.site.cred(offer)))
         self.site.clock.advance(600)
-        self.assertEqual(self.gc("--dry-run"), {"eligible": 3, "removed": 0})
+        self.assertEqual(self.gc("--dry-run"), {"eligible": 4, "removed": 0, "retained_unproven_pull": 1})
         attempts_before = len(self.docker.removed_by_id)
-        self.assertEqual(self.gc()["eligible"], 3)
-        self.assertEqual(self.docker.removed_by_id[attempts_before:], ["sha256:" + digit * 64 for digit in "123"])
+        self.assertEqual(self.gc()["eligible"], 4)
+        self.assertEqual(self.docker.removed_by_id[attempts_before:], ["sha256:" + digit * 64 for digit in "123c"])
 
     def test_an_unusable_image_store_does_not_break_pull_or_grant_gc(self):
         grant_id = self.site.grant()["grant_id"]

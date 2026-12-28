@@ -512,7 +512,9 @@ identify its timer from the service's command and run `systemctl --user disable 
 A pull keeps its original image ID and digest. Progon first records ownership when it observes a new ID from
 its pull, with the exact repository references and Docker's tag timestamp when available. When refreshing the same
 image, Progon can extend this record with the digest reported by its pull if the previous references and timestamp
-match its ownership proof. Build outputs carry
+match its ownership proof and the inventory contains the image ID. If the inventory is unavailable but the daemon
+identity is verified, a successful refresh can advance the timestamp when the ID and every proven reference stay
+the same. Build outputs carry
 a root label. Classic grant-private builds also carry a grant label. The periodic collector checks age and
 available space on the Docker image filesystem, starting with the
 oldest eligible image. It defers a turn while a registered root has a live or closing grant. Images used by
