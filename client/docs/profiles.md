@@ -641,6 +641,8 @@ the baseline does not hold (`BASELINE NOT CONFIRMED`, exit 1, otherwise); unitte
 without the runner's records and named only by where their lines stand make it `CANNOT TELL`. Not with `--split`.
 If a legacy gomutants diagnostic uses the remaining budget before the comparison starts, progon reports the
 comparison as skipped and keeps the main baseline failure. A comparison that starts is subject to the run deadline.
+If it reaches that deadline after a legacy gomutants diagnostic, progon reports the unfinished comparison and
+keeps `FAILED` when the main baseline failure is confirmed.
 
 ### Running several profiles or kinds together
 

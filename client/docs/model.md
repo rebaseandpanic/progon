@@ -84,6 +84,9 @@ named in `line`, which says it does not hold. When either run has a test named o
 `undecided` is true, `holds` false, `fail_to_pass` empty, and `line` says `CANNOT TELL` and names those tests.
 If the legacy gomutants diagnostic leaves only the shutdown reserve before the comparison starts,
 `holds` is false and `skip_reason` is `diagnostic_budget`. The confirmed main failure remains the verdict.
+If the comparison starts after that diagnostic and reaches the run deadline, a confirmed main baseline failure
+keeps the `FAILED` verdict. The comparison has `holds: false`, `undecided: true`, `timeout: true`, an empty
+`fail_to_pass` list, a deadline reason in `line` and the path to its log in `log`.
 
 `meta.state` is present for a `--full --baseline` run of an adapter with incremental state (see
 [profiles.md](profiles.md#incremental-state)): the files given to this run from an
