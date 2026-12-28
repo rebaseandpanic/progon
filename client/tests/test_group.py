@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -16,6 +17,8 @@ from progon.config import Config
 
 class GroupCommandTest(unittest.TestCase):
     def setUp(self):
+        if shutil.which("git") is None:
+            self.skipTest("git is not installed")
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
