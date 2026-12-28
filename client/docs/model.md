@@ -82,6 +82,8 @@ subtest stands for its test) is not empty: failures without the patch that no te
 named in `line`, which says it does not hold. When either run has a test named only by where its line stands
 (`extra.unsure`: unittest's text read without the runner's records), the two runs cannot be matched surely:
 `undecided` is true, `holds` false, `fail_to_pass` empty, and `line` says `CANNOT TELL` and names those tests.
+If the legacy gomutants diagnostic leaves only the shutdown reserve before the comparison starts,
+`holds` is false and `skip_reason` is `diagnostic_budget`. The confirmed main failure remains the verdict.
 
 `meta.state` is present for a `--full --baseline` run of an adapter with incremental state (see
 [profiles.md](profiles.md#incremental-state)): the files given to this run from an

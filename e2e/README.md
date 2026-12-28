@@ -313,6 +313,7 @@ the one `upload` builds) is checked by hand: `client/docs/verification.md`, "Sou
 The `gomutants-baseline` rows check the latest release's own baseline output and the legacy diagnostic on v0.7.5.
 The deadline and stall rows hold the diagnostic open after Go reports the failed test. Both expect `FAILED`,
 the named test, and the reason the diagnostic was incomplete.
+The deadline row with `--baseline-without` also expects the comparison to be skipped when only the shutdown reserve remains.
 
 Before anything runs, the set must be whole: the matrix and the expectations agree, every adapter of progon
 (`progon.adapters`) is the adapter of at least one row (a new adapter is not done until it has its project here,

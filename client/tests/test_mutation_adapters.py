@@ -1496,7 +1496,8 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
         """)
 
     def run_fragment(self, args=(), config=None, failed=True, version="gomutants v0.7.5",
-                     tool_exit=1, timeout_seconds=60, watch=False, diagnostic_exit=None, deadline=False):
+                     tool_exit=1, timeout_seconds=60, watch=False, diagnostic_exit=None, deadline=False,
+                     compare_patch=False):
         """Run the generated script over ./a and ./b/..., with stand-ins for gomutants and its diagnostic go test."""
         from progon import script
         from progon.adapters import gomutants
@@ -1525,6 +1526,12 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
             date.chmod(0o755)
         if config is not None:
             (directory / "repo" / ".gomutants.yml").write_text(config)
+        patch = None
+        if compare_patch:
+            (directory / "repo" / "patched.txt").write_text("applied\n")
+            patch = directory / "baseline.patch"
+            patch.write_text("diff --git a/patched.txt b/patched.txt\nnew file mode 100644\n"
+                             "--- /dev/null\n+++ b/patched.txt\n@@ -0,0 +1 @@\n+applied\n")
         options = GomutantsAdapter().validate_options({"args": list(args), "install": ""}, lambda key, msg: self.fail(msg))
         profile = type("P", (), {"options": options, "workdir": ".", "cpu": 1, "memory_mib": 2048, "env": {},
                                  "fixture": [], "prepare": [], "timeout_seconds": timeout_seconds})()
@@ -1533,7 +1540,8 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
         with (mock.patch.object(gomutants, "BINARY", str(directory / "bin" / "gomutants")),
               mock.patch.object(script, "ACTIVITY_SECONDS", 1)):
             text = script.generate(profile, GomutantsAdapter(), {"targets": ["./a", "./b/..."]},
-                                   "example-mutation", "gomutants", paths=paths)
+                                   "example-mutation", "gomutants", paths=paths,
+                                   baseline_patch=str(patch) if patch else None)
         env = dict(os.environ, PATH="%s:%s" % (directory / "bin", os.environ.get("PATH", "")),
                    STUB_DIR=str(directory), STUB_WATCH="yes" if watch else "no",
                    STUB_DIAGNOSTIC_EXIT=str(diagnostic_exit), STUB_AT_DEADLINE="yes" if deadline else "no")
@@ -1618,6 +1626,32 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
                 argv, _, status, _, _ = self.run_fragment(args, config)
                 self.assertIsNone(argv)
                 self.assertTrue(status.startswith("skipped: ") and named in status, status)
+
+    @unittest.skipUnless(shutil.which("git") or shutil.which("patch"), "comparison needs git or patch")
+    def test_comparison_respects_the_budget_left_by_the_main_diagnostic(self):
+        from progon import orchestrate
+
+        for at_deadline in (False, True):
+            with self.subTest(at_deadline=at_deadline):
+                _, _, _, log, directory = self.run_fragment(
+                    diagnostic_exit=137, deadline=at_deadline, compare_patch=True)
+                report = model.new_report({"project": "example", "kind": "mutation", "adapter": "gomutants"})
+                plan = {"options": {}, "selection": {}, "baseline": True}
+                outcome = {"run_state": "exited", "container_exit": 1, "vm": "vm", "grant_id": "grant",
+                           "cleanup": "released", "refusal": None, "error": None, "oom_killed": False}
+                orchestrate._finalize(report, directory, plan, GomutantsAdapter(), outcome, False)
+
+                self.assertEqual(summary.verdict(report), (1, "FAILED"))
+                self.assertIn("TestSaveOnce", log)
+                self.assertTrue(any(s["name"] == "baseline-diagnostic" and s["status"] == "ok"
+                                    for s in report["stages"]))
+                self.assertEqual((directory / "repo/patched.txt").is_file(), at_deadline)
+                if at_deadline:
+                    self.assertFalse(report["baseline"]["holds"])
+                    self.assertEqual(report["baseline"].get("skip_reason"), "diagnostic_budget")
+                else:
+                    self.assertEqual([t["name"] for t in report["baseline"]["tests_without"]],
+                                     ["baseline test run", "TestSaveOnce"])
 
     def test_a_config_file_without_those_keys_is_no_reason_to_skip(self):
         # gomutants' example config lists those keys commented out: a comment sets nothing

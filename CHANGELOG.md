@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: a legacy gomutants baseline failure stays FAILED when its diagnostic exhausts the time available for `--baseline-without`. (progon-622)
 - Added: gomutants cache recovery reports whether a refusal came from a missing or conflicting reuse count. (progon-621)
 - Fixed: gomutants cache recovery retains confirmed baseline reuses when fresh checkpoints account for all identical console completions. (progon-616)
 - Fixed: gomutants cache recovery leaves an unchanged outcome unlisted when more identical console completions exist than checkpoint entries. (progon-615)

@@ -639,6 +639,8 @@ the patch, red without it, and some test that passed with the patch fails withou
 subtest stands for its test): failures without the patch that no test of the main run answers for are named, and
 the baseline does not hold (`BASELINE NOT CONFIRMED`, exit 1, otherwise); unittest tests read from the text
 without the runner's records and named only by where their lines stand make it `CANNOT TELL`. Not with `--split`.
+If a legacy gomutants diagnostic uses the remaining budget before the comparison starts, progon reports the
+comparison as skipped and keeps the main baseline failure.
 
 ### Narrowing in prepare steps
 

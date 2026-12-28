@@ -503,7 +503,9 @@ def _baseline_diagnostic_runner(timeout_seconds):
     """Run a diagnostic inside the original run budget, reserving time for the status and the runner's cleanup."""
     return [
         "progon_diagnostic_deadline=$(( $(date +%%s) + %d - %d ))" % (timeout_seconds, STOP_BUDGET_SECONDS),
+        "progon_diagnostic_attempted=no",
         "progon_baseline_diagnostic() {",
+        "  progon_diagnostic_attempted=yes",
         '  progon_diag_log=$1; progon_diag_status=$2; shift 2',
         '  if [ "$PROGON_STAGE" = baseline ]; then stage_begin %s; else stage_begin %s; fi'
         % (COMPARISON_DIAGNOSTIC, BASELINE_DIAGNOSTIC),
@@ -818,8 +820,15 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
 
     if baseline_patch:
         base_ctx = test_context(profile, report_dir + "-baseline", paths, "test-exit-baseline")
+        lines.append("")
+        if diagnostic:
+            lines += [
+                'if [ "$progon_diagnostic_attempted" = yes ] &&',
+                '    [ "$(date +%s)" -ge "$progon_diagnostic_deadline" ]; then',
+                "  printf 'baseline\\tskipped\\tdiagnostic_budget\\t%s\\n' \"$(date +%s)\" >> \"$P/stages.tsv\"",
+                "else",
+            ]
         lines += [
-            "",
             "stage_begin baseline",
             "cd %s || stage_fail 1" % q(paths.repo),
             "if command -v git >/dev/null 2>&1; then",
@@ -845,6 +854,8 @@ def generate(profile, adapter, selection, run_id, report_dir, baseline_patch=Non
             "progon_journal_line phase baseline end",
         ]
         lines += adapter.baseline_diagnostic_fragment(profile, selection, base_ctx)
+        if diagnostic:
+            lines.append("fi")
 
     lines += ["", "printf '%s\\n' > \"$P/phase.txt\"" % PHASE_DONE,
               'case "$test_exit" in 0) exit 0 ;; unknown) exit %d ;; *) exit 1 ;; esac' % STAGE_FAILED_EXIT, ""]
