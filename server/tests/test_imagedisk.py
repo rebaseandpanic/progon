@@ -859,10 +859,8 @@ class StepsTest(DiskCase):
     def test_a_completed_backing_inventory_counts_after_its_local_deadline(self):
         from progon_server import tree
 
-        # This folder is the last candidate. No context metadata directory remains to be scanned afterward.
-        context = imagecontext.content_path(self.bound, imagecontext.TREE_PREFIX + key_of(1))
-        context.mkdir(parents=True)
-        (context / "Dockerfile").write_bytes(b"x" * 4000)
+        self.context(1, 4000, 100)
+        (self.bound.path / "contexts" / "incoming").mkdir()
         peer = self.roots[1]
         gid = "b" * 32
         self.reserve(peer, gid, STORE_FS, 4000)
@@ -879,6 +877,12 @@ class StepsTest(DiskCase):
             watch = room.watch(imagestore.never, [("store", path)])
             self.assertIsNone(watch())
             room.require("store", path, publish=False)
+
+            # Here another context really remains to be scanned. Neither attempt completes its inventory.
+            self.context(2, 4000, 100)
+            room = self.room(self.free(STORE_FS)() - 1500)
+            watch = room.watch(imagestore.never, [("store", path)])
+            self.assertEqual(watch(), imagedisk.DISK_FULL)
 
     def test_watch_preserves_cancellation_that_arrives_during_the_backing_inventory(self):
         self.key(1, 3000, 100)
