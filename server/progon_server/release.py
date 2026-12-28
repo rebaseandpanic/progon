@@ -1135,12 +1135,15 @@ def gc(ctx):
     except Exception as exc:  # the months wait for the next pass; the grants' results stand
         errors.setdefault(None, _as_error(exc).code)
     image_store = _gc_image_store(ctx, now)
+    from . import imagegc
+
+    owned_images = imagegc.collect(ctx)
     source_store = _gc_source_store(ctx)
     if left:
         with contextlib.suppress(OSError, ValueError, ProgonError):
             _refresh_legacy_image_lists(ctx, now, left)
     cache = _gc_build_cache(ctx, now, left)
-    if image_store.get("removed") is not None:
+    if image_store.get("removed") is not None and ctx.config.image_gc_mode == "enforce":
         with contextlib.suppress(OSError, ValueError, ProgonError, preparation.PreparationError, _ImageRetryBudget):
             path = store.state_dir(ctx.root) / "grant-image-recovery.lock"
             with imagestore.attempt(path, shared=False) as free:
@@ -1149,7 +1152,20 @@ def gc(ctx):
     return {"removed": removed, "pending": pending,
             "history": {"errors": [{"grant_id": gid, "code": code} for gid, code in errors.items()],
                         "removed_months": removed_months},
-            "image_store": image_store, "source_store": source_store, "build_cache": cache}
+            "image_store": image_store, "source_store": source_store, "build_cache": cache,
+            "owned_images": owned_images}
+
+
+def gc_dry_run(ctx):
+    """Report visible owned-image candidates without performing grant cleanup or writing GC state."""
+    from . import imagegc
+
+    result = {"owned_images": imagegc.collect(ctx, dry_run=True)}
+    try:
+        result["legacy_inventory_candidates"] = len(_grant_image_candidates(ctx, ctx.now()))
+    except (OSError, ValueError, ProgonError) as exc:
+        result["legacy_inventory_error"] = exc.code if isinstance(exc, ProgonError) else "image_gc_unavailable"
+    return result
 
 
 _IMAGE_RECOVERY_INTERVAL = 3600  # one host-wide inventory per root per hour, outside every builder lock

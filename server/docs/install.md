@@ -6,12 +6,12 @@ the client pyz, which progon clients reach over SSH. Contract of every command:
 [protocol.md](protocol.md).
 
 progon-server is a one-shot command, not a daemon: every call is `ssh <host> python3
-<root>/bin/progon-server.pyz <command> --protocol 1`, run as the SSH user. There is no
-cron job and no service unit: expired grants are cleaned up by the gc pass that
+<root>/bin/progon-server.pyz <command> --protocol 1`, run as the SSH user. Expired grants are cleaned up by the gc pass that
 `gc` and `drain --status` run and that `acquire` starts in the background (`gc --detached`,
 one at a time; `status` starts it too while the image store's snapshot of evictable space is
 missing or stale, or when a live grant of the root is past its deadline), and by any credentialed command that finds its grant past a deadline ([protocol.md §3](protocol.md#3-protocol)). A run with
-`broker = true` starts a per-grant broker process, which ends with the grant.
+`broker = true` starts a per-grant broker process, which ends with the grant. The installer also enables a systemd user timer
+for each root, running the same detached GC entry point every ten minutes even when the VM receives no requests.
 
 ## 1. Host requirements
 
@@ -83,6 +83,7 @@ operator commands (`drain`, `gc`) included ([protocol.md §3](protocol.md#3-prot
 sudo useradd --create-home --shell /bin/sh tester            # or use an existing user
 sudo usermod -aG docker tester
 sudo install -d -o tester -g "$(id -gn tester)" -m 755 /srv/progon   # the root, empty, owned by the user
+sudo loginctl enable-linger tester  # let the user GC timer run after SSH logout
 ```
 
 For `buildkit` runs only, the user needs its own subordinate id ranges. `useradd`
@@ -193,6 +194,14 @@ context_keep_seconds = 604800
 # afterwards, and a preparation short of disk removes the least recently used first.
 # Default 604800 (7 days).
 build_cache_keep_seconds = 604800
+
+# Periodic GC for managed Docker images. In dry-run mode the scheduled pass reports candidates.
+# Defaults are enforce, 7 days, 15360 MiB (clamped to 10% of the image filesystem), and 5 seconds per turn.
+# Use image_gc_min_free_mib = 0 for age-only eviction or image_gc_budget_seconds = 0 to disable this collector.
+# image_gc_mode = "enforce"
+# image_gc_keep_seconds = 604800
+# image_gc_min_free_mib = 15360
+# image_gc_budget_seconds = 5
 
 # Whether this root keeps the contents of uploaded sources in the source store (true/false,
 # default false), so a later upload of the same files sends only what the store lacks.
@@ -490,29 +499,24 @@ snapshot is stale or a live grant is past its deadline, with `status`.
   then remove the store by hand
   (`rm -rf <source_store>`).
 
-### Untagged images an earlier server left
+### Periodic image collection
 
-A server before the build cache (`server/docs/protocol.md` §2 "Build cache") left on the daemon two kinds of
-untagged images from broker builds and `image_setup` builds; the new server neither records nor removes them.
+Each root's timer runs `gc --detached` under the same SSH user and uses the existing GC lock. For an existing
+host, enable lingering for the SSH user as in §2 and re-run the installer if the user manager was unavailable.
+`systemctl --user list-timers 'progon-gc-*'` shows the timers. Set `PROGON_INSTALL_GC_TIMER=0` when the root
+already has an external scheduler invoking the detached command.
 
-- **The step `LABEL progon.grant` of each build** (one per run, with the grant's label and no `progon.owner`):
-  it frees little since it holds no layer of its own. A build can inherit this label, so a label match alone
-  is insufficient on a shared daemon. On a daemon dedicated to progon, with every root drained until empty
-  (§7; a build that runs uses its last step),
-  remove those that nothing names, neither a tag nor a digest reference. Run it until it lists nothing (removing one
-  can leave the next step of the same build); Docker refuses an image a container uses or another image is built on.
-  The removal by id comes after the inspect: on a daemon shared with others, run it while nobody else tags images
-  there, since a tag added in between can go with the image:
+A pull keeps its original image ID and digest. Progon records ownership only when it observes a new ID from
+its pull, with the exact repository references and Docker's tag timestamp. Build outputs carry root and grant
+labels. The periodic collector checks age and available space on the Docker image filesystem, starting with the
+oldest eligible image. It defers a turn while a registered root has a live or closing grant. Images used by
+stopped containers, images with extra references and images of unproven origin are retained. The legacy recovery
+pass also removes proven dangling grant build steps using retained history and the original creation command.
 
-  ```sh
-  docker image ls -q --no-trunc --filter dangling=true --filter label=progon.grant | xargs -r docker image inspect --format '{{if and (not .RepoTags) (not .RepoDigests)}}{{.Id}}{{end}}' | xargs -r docker image rm --no-prune
-  ```
-
-- **The steps under it** (the layer cache, where the space is): they carry no label of progon, and nothing on the
-  daemon tells a step a progon build made from one another user's build made and progon's reused. progon cannot
-  identify them for removal: on a daemon shared with other users, leave them to the daemon's owner. On a daemon that
-  serves only progon they are all progon's cache, and the same command without `--no-prune` removes them too (Docker
-  then also deletes the untagged parents of each step above); later builds make again what they need.
+Progon inspects the image immediately before unforced removal by ID with `--no-prune`; an external Docker
+client can still lose a single tag it adds between those operations. Operators who need the periodic collector
+to report candidates only can set `image_gc_mode = "dry-run"`. Run `gc --dry-run --protocol 1 --root <root>`
+for a read-only observation. Its legacy inventory count is a set of candidates for further verification.
 
 ### Rollback
 

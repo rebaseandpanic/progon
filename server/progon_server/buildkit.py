@@ -34,7 +34,7 @@ import json
 import pwd
 import time
 
-from . import grants, hostimage, store
+from . import grants, hostimage, imageownership, store
 from .errors import ProgonError
 
 ROLE = "buildkit"
@@ -224,7 +224,8 @@ def runner_image(ctx, grant, base, stop=None):
     if image is not None:
         return image
     try:
-        ctx.docker.build_image(tag, dockerfile, {DERIVED_LABEL: base["Id"]}, DERIVE_SECONDS, **options)
+        labels = {DERIVED_LABEL: base["Id"], **imageownership.build_labels(ctx.root, grant["grant_id"])}
+        ctx.docker.build_image(tag, dockerfile, labels, DERIVE_SECONDS, **options)
     except ProgonError as exc:
         details = {"image": tag, "reason": "derive_failed", "build_error": exc.message}
         if exc.details.get("stderr"):

@@ -172,3 +172,38 @@ python3 "$root/bin/progon-server.pyz" hello --protocol 1
 python3 "$root/bin/progon-server.pyz" status --protocol 1 --owner progon-install
 EOF
 uploaded=
+
+# An unattended timer uses the same server user and the same detached GC entry point as acquire.
+if [ "${PROGON_INSTALL_GC_TIMER:-1}" = 1 ]; then
+    ssh -o BatchMode=yes "$host" sh -s -- "$root" <<'EOF' || \
+        echo "could not enable the user GC timer for $root; see server/docs/install.md" >&2
+set -eu
+root=$1
+systemctl --user show-environment >/dev/null
+name=$(python3 -c 'import hashlib, os, sys; print("progon-gc-" + hashlib.sha256(os.fsencode(os.path.realpath(sys.argv[1]))).hexdigest()[:16])' "$root")
+units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
+mkdir -p "$units"
+cat > "$units/$name.service" <<UNIT
+[Unit]
+Description=Progon garbage collection for $root
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env python3 $root/bin/progon-server.pyz gc --protocol 1 --root $root --detached
+TimeoutStartSec=90s
+UNIT
+cat > "$units/$name.timer" <<UNIT
+[Unit]
+Description=Periodic Progon garbage collection for $root
+
+[Timer]
+OnCalendar=*:0/10
+RandomizedDelaySec=30s
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl --user daemon-reload
+systemctl --user enable --now "$name.timer"
+EOF
+fi

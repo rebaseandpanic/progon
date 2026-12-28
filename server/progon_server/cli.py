@@ -50,6 +50,7 @@ def build_parser():
                             help="the pass acquire starts: skipped while another detached pass runs")
     gc_command.add_argument("--lock-fd", type=int, default=None,
                             help="with --detached: the gc lock, already held, as acquire hands it over")
+    gc_command.add_argument("--dry-run", action="store_true", help="report image candidates without changing state")
     drain_command = commands.add_parser("drain", parents=[common],
                                         help="operator: refuse new grants until undrain; live grants run to their end")
     drain_command.add_argument("--reason", help="why, shown to clients that are refused (1..%d characters)"
@@ -227,6 +228,10 @@ def dispatch(ctx, args, stdin, stdout):
     if command == "gc":
         if args.lock_fd is not None and not args.detached:
             raise ProgonError("invalid_arguments", "--lock-fd needs --detached", {"field": "lock_fd"})
+        if args.dry_run:
+            if args.detached:
+                raise ProgonError("invalid_arguments", "--dry-run cannot be detached", {"field": "dry_run"})
+            return release.gc_dry_run(ctx)
         return release.gc_detached(ctx, args.lock_fd) if args.detached else release.gc(ctx)
     if command == "drain":
         if args.status:
@@ -329,7 +334,8 @@ def main(argv, stdin=None, stdout=None, stderr=None, make_context=default_contex
         else:
             ctx = make_context(root, config.load(root))
             # The first command that reads the config enables the run history of the root (never failing it).
-            history.enable(ctx.root, ctx.now())
+            if not (args.command == "gc" and args.dry_run):
+                history.enable(ctx.root, ctx.now())
             result = dispatch(ctx, args, stdin, stdout)
         if result is not None:
             _emit(stdout, {"ok": True, **result})

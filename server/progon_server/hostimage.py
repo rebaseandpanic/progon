@@ -7,7 +7,7 @@ flock) and records `<event>`. A failed pull is refused with the caller's error c
 `docker_unavailable`, `absent_after_pull`), `pull_error` and the bounded `stderr` when there is one.
 """
 
-from . import grants, preparation
+from . import grants, imageownership, preparation
 from .errors import ProgonError
 
 PULL_SECONDS = 300
@@ -15,11 +15,14 @@ PULL_SECONDS = 300
 
 def ensure(ctx, grant, ref, code, what, event, timeout=PULL_SECONDS):
     """The image `ref` as `docker image inspect` shows it, pulled first when it is not on the host."""
+    cache = imageownership.cache_path(ctx.root)
     image = ctx.docker.image_inspect(ref)
     if image is not None:
+        imageownership.note_use(cache, image, ctx.now())
         return image
+    before = imageownership.before_pull(ctx.docker, cache)
     try:
-        ctx.docker.pull(ref, preparation.PLATFORM, timeout)
+        stdout = ctx.docker.pull(ref, preparation.PLATFORM, timeout)
     except ProgonError as exc:
         stderr = exc.details.get("stderr")
         if "timeout_seconds" in exc.details:
@@ -36,5 +39,8 @@ def ensure(ctx, grant, ref, code, what, event, timeout=PULL_SECONDS):
     if image is None:
         raise ProgonError(code, "%s is absent after a successful pull" % what,
                           {"image": ref, "reason": "absent_after_pull"})
+    if stdout and b"Status: Downloaded newer image for " in stdout:
+        imageownership.note_pull(cache, ctx.root, image, ref, preparation.repo_digest(image, ref), before, ctx.now())
+    imageownership.note_use(cache, image, ctx.now())
     grants.record(ctx, grant, event, ref)
     return image

@@ -61,7 +61,7 @@ from progon_server.broker.context import (
     record_event,
     utc_now,
 )
-from progon_server import buildcache, diskrefusal, dockerfile, imageid, imagestore, store
+from progon_server import buildcache, diskrefusal, dockerfile, imageid, imageownership, imagestore, store
 from progon_server.broker.docker_api import DOCKER_SOCKET, DockerClient, DockerError, error_message, quote, with_query
 from progon_server.broker.errors import (
     EXIT_CAPACITY,
@@ -1272,11 +1272,13 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
         reference = imageid.resolve(root, native.docker, reference) or reference
     pinned = is_pinned(image)
     interval = 0 if pinned else _check_seconds(root, check_seconds)
+    cache = imageownership.cache_path(root)
     if not record_cache_hit:
         cached = _cached(root, grant, native, reference)
         record = {} if pinned else _read_check(root, reference)
         if cached is not None and (pinned or _check_is_fresh(record, interval, clock(), cached["image_id"])):
             check_active()
+            imageownership.note_use(cache, cached["object"], clock())
             return _reply(_checked_identity(cached["object"]), False, False,
                           _digest_of(cached["object"], reference, pinned, record),
                           None if pinned else record.get("checked_at"))
@@ -1296,8 +1298,10 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
                 job["cache_hit"] = True
                 image_id = _checked_identity(image_object)
                 job.update(state="succeeded", image_id=image_id)
+                imageownership.note_use(cache, image_object, clock())
                 return _reply(image_id, False, False, _digest_of(image_object, reference, pinned, record),
                               None if pinned else record.get("checked_at"))
+            previous_ids = imageownership.before_pull(native.store_docker(), cache, stop)
             process = native.spawn_pull(reference, PLATFORM)
             job.update(pid=process.pid, pid_start_ticks=process_start_ticks(process.pid))
             _write_job(root, job)
@@ -1322,6 +1326,9 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
                     record = {"reference": reference, "image_id": image_id, "checked_at": utc_now(),
                               "checked_epoch": clock(), "repo_digest": digest}
                     _write_check(root, record)
+                if b"Status: Downloaded newer image for " in stdout:
+                    imageownership.note_pull(cache, root, image_object, reference, digest, previous_ids, clock())
+                imageownership.note_use(cache, image_object, clock())
                 job.update(state="succeeded", image_id=image_id, refreshed=refreshed)
                 return _reply(image_id, previous is None or refreshed, refreshed, digest,
                               None if pinned else record["checked_at"])
@@ -1348,6 +1355,7 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
                                        EXIT_INFRASTRUCTURE,
                                        details={"reason": reason, "exit_code": exit_code, "cause": cause})
             image_id = _checked_identity(kept)
+            imageownership.note_use(cache, kept, clock())
             if not pinned:
                 _write_check(root, dict(record, reference=reference, failed_at=utc_now(), failed_epoch=clock(),
                                         failure=reason))
@@ -1612,7 +1620,8 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
         try:
             query = {
                 "t": tag, "dockerfile": options.dockerfile, "buildargs": json.dumps(options.buildargs),
-                "labels": json.dumps(dict(options.labels, **grant.labels)), "target": options.target or None,
+                "labels": json.dumps({**options.labels, **grant.labels, **imageownership.build_labels(root, grant.gid)}),
+                "target": options.target or None,
                 "nocache": "1" if options.nocache else None, "rm": "1", "forcerm": "1", "version": "1",
                 # never `q`: the record needs the steps the output reports; the broker makes the quiet answer
                 "networkmode": "none" if options.network_none else network,

@@ -37,6 +37,11 @@ esac
 cp "$4" "$target"
 '''
 
+FAKE_SYSTEMCTL = '''#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_SYSTEMCTL_LOG"
+exit 0
+'''
+
 
 def build_server_pyz(target, stage):
     shutil.copytree(Path(progon_server.__file__).resolve().parent, stage / "progon_server",
@@ -59,7 +64,7 @@ class InstallTest(unittest.TestCase):
         self.addCleanup(force_remove, self.base)
         bin_dir = self.base / "bin"
         bin_dir.mkdir()
-        for name, text in (("ssh", FAKE_SSH), ("scp", FAKE_SCP)):
+        for name, text in (("ssh", FAKE_SSH), ("scp", FAKE_SCP), ("systemctl", FAKE_SYSTEMCTL)):
             (bin_dir / name).write_text(text)
             (bin_dir / name).chmod(0o755)
         (self.base / "stage").mkdir()
@@ -72,8 +77,11 @@ class InstallTest(unittest.TestCase):
         self.toml.write_text(SERVER_TOML.replace("runner_uid = 4321", "runner_uid = %d" % os.getuid())
                              .replace("runner_gid = 4322", "runner_gid = %d" % os.getgid()))
         self.ssh_log = self.base / "ssh.log"
+        self.systemctl_log = self.base / "systemctl.log"
+        self.config_home = self.base / "config"
         self.env = dict(os.environ, PATH="%s%s%s" % (bin_dir, os.pathsep, os.environ.get("PATH", "")),
-                        FAKE_SSH_LOG=str(self.ssh_log))
+                        FAKE_SSH_LOG=str(self.ssh_log), FAKE_SYSTEMCTL_LOG=str(self.systemctl_log),
+                        XDG_CONFIG_HOME=str(self.config_home))
 
     def install(self, **env):
         return subprocess.run(["sh", str(SCRIPT), "tester@vm1", str(self.root), str(self.toml), str(self.client_pyz),
@@ -92,6 +100,15 @@ class InstallTest(unittest.TestCase):
         self.assertEqual((self.root / "bin" / "progon-server.pyz").read_bytes(), self.server_pyz.read_bytes())
         self.assertEqual((self.root / "server.toml").stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.leftovers(), [])
+
+    def test_install_enables_one_gc_timer_per_root(self):
+        for _ in range(2):
+            completed = self.install()
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+        [timer] = (self.config_home / "systemd" / "user").glob("*.timer")
+        service = timer.with_suffix(".service").read_text()
+        self.assertIn(f"{self.root}/bin/progon-server.pyz gc --protocol 1 --root {self.root} --detached", service)
+        self.assertEqual(self.systemctl_log.read_text().splitlines().count(f"--user enable --now {timer.name}"), 2)
 
     def test_the_closing_status_enables_the_history_once_on_a_new_and_on_an_updated_root(self):
         meta = self.root / "state" / "history" / "meta.json"

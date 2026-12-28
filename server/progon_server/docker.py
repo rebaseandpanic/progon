@@ -101,6 +101,11 @@ class Docker:
     def list_images(self, label):
         return self._ids(["image", "ls", "-q", "--no-trunc", "--filter", "label=" + label])
 
+    def image_ids(self, stop=None):
+        """List all image IDs without requesting disk or shared-layer accounting."""
+        args = ["image", "ls", "--all", "--quiet", "--no-trunc"]
+        return set(self.run(args, timeout=3, stop=stop).stdout.decode().split())
+
     def list_image_tags(self, reference):
         """Tags (`repository:tag`) matching a `reference` filter, e.g. `pg-0123456789ab/*`."""
         output = self.run(["image", "ls", "--filter", "reference=" + reference, "--format",
@@ -114,7 +119,7 @@ class Docker:
 
     def pull(self, ref, platform, timeout):
         """`docker pull` with the host's registry credentials; docker_error (with stderr) or docker_unavailable."""
-        self.run(["pull", "--platform", platform, ref], timeout=timeout)
+        return self.run(["pull", "--platform", platform, ref], timeout=timeout).stdout
 
     def build_image(self, tag, dockerfile, labels, timeout, stop=None):
         """`docker build` of a Dockerfile without a context (stdin), no network, the base image as on the host."""
@@ -135,13 +140,28 @@ class Docker:
         filters = {"dangling": ["true"], "label": [label]}
         return self._image_query("/images/json?" + urllib.parse.urlencode({"filters": json.dumps(filters)}))
 
+    def labelled_image_summaries(self, label, stop):
+        filters = {"label": [label]}
+        query = urllib.parse.urlencode({"all": "1", "filters": json.dumps(filters)})
+        return self._image_query("/images/json?" + query, stop=stop)
+
     def image_creation_command(self, image_id):
         layers = self._image_query("/images/" + urllib.parse.quote(image_id, safe="") + "/history", missing_ok=True)
         return layers[0].get("CreatedBy") if layers and isinstance(layers[0], dict) else None
 
-    def _image_query(self, path, *, missing_ok=False):
+    def _image_query(self, path, *, missing_ok=False, stop=None):
         try:
-            result = DockerClient().json("GET", path)
+            if stop is None:
+                result = DockerClient().json("GET", path)
+            else:
+                imagestore.check_stop(stop)
+                with SocketWatch(stop) as watch:
+                    try:
+                        result = DockerClient().json("GET", path, opened=watch.attach)
+                    finally:
+                        if watch.reason:
+                            raise imagestore.Stopped(watch.reason)
+                        imagestore.check_stop(stop)
         except OSError as exc:
             raise ProgonError("docker_unavailable", "the daemon cannot be reached: %s" % exc) from None
         except DockerError as exc:
@@ -183,10 +203,10 @@ class Docker:
                 found.update((tag, entry) for tag in image.get("RepoTags") or [] if isinstance(tag, str))
         return found
 
-    def remove_image(self, image_id):
+    def remove_image(self, image_id, stop=None):
         """`docker image rm --no-prune <id>`, never forced: the daemon refuses while a container uses the image or
         several references name it, and leaves its untagged parents (they may be another's). False when it refuses."""
-        return self.run(["image", "rm", "--no-prune", image_id], timeout=120, check=False).returncode == 0
+        return self.run(["image", "rm", "--no-prune", image_id], timeout=120, check=False, stop=stop).returncode == 0
 
     # ---- containers ---------------------------------------------------------
 
@@ -195,6 +215,13 @@ class Docker:
 
     def list_containers(self, label):
         return self._ids(["ps", "-aq", "--no-trunc", "--filter", "label=" + label])
+
+    def container_image_ids(self, stop=None):
+        """The image IDs of all containers, including stopped containers."""
+        rows = self._image_query("/containers/json?all=1", stop=stop)
+        if any(not isinstance(row, dict) or not isinstance(row.get("ImageID"), str) for row in rows):
+            raise ProgonError("docker_error", "the daemon's container list has no image IDs")
+        return {row["ImageID"] for row in rows}
 
     def create_container(self, args):
         output = self.run(["create", *args], timeout=60).stdout.decode().strip()
