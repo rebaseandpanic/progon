@@ -3,8 +3,10 @@
 import json
 import os
 import shutil
+import socket
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -183,6 +185,27 @@ class ImageRemovalTest(unittest.TestCase):
             Docker().labelled_image_summaries("progon.image.root", lambda: "budget")
         self.assertEqual(stopped.exception.reason, "budget")
         client.assert_not_called()
+
+    def test_the_owned_image_inventory_interrupts_a_socket_waiting_for_a_reply(self):
+        deadline = threading.Event()
+        shutdown = threading.Event()
+        connection = mock.Mock()
+        connection.sock.shutdown.side_effect = lambda _: shutdown.set()
+
+        def wait_for_reply(method, url, *, opened=None):
+            if opened is not None:
+                opened(connection)
+            deadline.set()
+            self.assertTrue(shutdown.wait(10))
+            raise OSError("the response stream was interrupted")
+
+        with mock.patch("progon_server.docker.DockerClient") as client:
+            client.return_value.json.side_effect = wait_for_reply
+            with self.assertRaises(Stopped) as stopped:
+                Docker().labelled_image_summaries("progon.image.root",
+                                                  lambda: "budget" if deadline.is_set() else None)
+        self.assertEqual(stopped.exception.reason, "budget")
+        connection.sock.shutdown.assert_called_once_with(socket.SHUT_RDWR)
 
     def test_recovery_reads_the_newest_image_history_command_or_skips_absent_images(self):
         image_id = "sha256:" + "e" * 64

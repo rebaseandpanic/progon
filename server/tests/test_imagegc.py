@@ -1,11 +1,14 @@
 """Periodic image eviction through the operator command and a fake Docker daemon."""
 
+import signal
+import subprocess
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest import mock
 
 from progon_server import imageownership, imagestage, imagestore, preparation, store
+from progon_server.docker import Docker
 from progon_server.errors import ProgonError
 from tests.broker_fakes import FakeNative
 from tests.support import SERVER_TOML, FakeClock, Site
@@ -130,15 +133,28 @@ class ImageGCTest(unittest.TestCase):
         elapsed = FakeClock()
         self.site.elapsed = elapsed
         remove = self.docker.remove_image
+        process = mock.MagicMock()
+        process.__enter__.return_value = process
+        process.poll.return_value = None
+
+        def wait_for_removal(**kwargs):
+            elapsed.advance(6)
+            raise subprocess.TimeoutExpired("docker", kwargs["timeout"])
+
+        process.communicate.side_effect = wait_for_removal
 
         def sometimes_slow(image_id, stop=None):
             if image_id == stuck:
-                elapsed.advance(6)
-                return False
+                return Docker().remove_image(image_id, stop=stop)
             return remove(image_id, stop=stop)
 
         self.docker.remove_image = sometimes_slow
-        self.assertEqual(self.gc(), {"eligible": 1, "removed": 0, "partial": True})
+        with mock.patch("subprocess.Popen", return_value=process) as start, mock.patch("subprocess.run") as run, \
+                mock.patch("os.killpg") as kill:
+            self.assertEqual(self.gc(), {"eligible": 1, "removed": 0, "partial": True})
+        start.assert_called_once()
+        run.assert_not_called()
+        kill.assert_called_once_with(process.pid, signal.SIGKILL)
         self.assertIsNotNone(self.docker.image_inspect(later))
 
         self.site.clock.advance(600)
