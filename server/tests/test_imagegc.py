@@ -107,15 +107,47 @@ class ImageGCTest(unittest.TestCase):
         grant_id = offer["grant_id"]
         grant = store.read_grant(self.site.root, grant_id)
         new_ref, borrowed_ref = "example.test/new:one", "example.test/borrowed:one"
-        native.registry.update({new_ref: "c", borrowed_ref: "b"})
-        for ref, digit in ((new_ref, "c"), (borrowed_ref, "b")):
+        zero_ref, epoch_ref = "example.test/zero:one", "example.test/epoch:one"
+        other_ref = "example.test/shared:one"
+        cases = ((new_ref, "c", None), (borrowed_ref, "b", None),
+                 (zero_ref, "d", "0001-01-01T00:00:00Z"), (epoch_ref, "e", "1970-01-01T00:00:00Z"),
+                 (other_ref, "f", store.iso(self.site.clock.now)))
+        for ref, digit, timestamp in cases:
+            native.registry[ref] = digit
+
+            def after_pull(ref=ref, timestamp=timestamp):
+                image = native.images[ref]
+                if timestamp is not None:
+                    image["Metadata"] = {"LastTagTime": timestamp}
+                if ref == other_ref:
+                    image["RepoTags"].append("example.test/independent:one")
+
+            native.after_pull = after_pull
             result = preparation.pull(self.site.root, grant, ref, native=native, now=self.site.clock)
             self.assertEqual(result["image_id"], "sha256:" + digit * 64)
-        self.assertEqual([path.stem for path in self.cache.glob("*.json")], ["c" * 64])
+        self.assertEqual({path.stem for path in self.cache.glob("*.json")}, {digit * 64 for digit in "cde"})
+        for digit in "cde":
+            self.assertIsNone(imageownership.read(self.cache / (digit * 64 + ".json"))["last_tag_time"])
         self.site.ok(self.site.call("release", *self.site.cred(offer)))
         self.site.clock.advance(600)
         self.assertEqual(self.gc(), {"eligible": 0, "removed": 0})
-        self.assertIsNotNone(self.docker.image_inspect(new_ref))
+        for ref, _, _ in cases:
+            self.assertIsNotNone(self.docker.image_inspect(ref))
+
+    def test_a_pull_tag_and_digest_from_a_registry_with_a_port_are_one_name(self):
+        repository = "example.test:5000/owned"
+        tag = repository + ":old"
+        digest = repository + "@sha256:" + "a" * 64
+        image_id = "sha256:" + "f" * 64
+        image = {"Id": image_id, "Metadata": {"LastTagTime": store.iso(self.site.clock.now)}}
+        self.docker.images.update({tag: image, digest: image})
+        before = (self.docker.info["ID"], set())
+        imageownership.note_pull(self.cache, self.site.root, self.docker.image_inspect(tag), tag, digest, before,
+                                 self.site.clock.now)
+
+        self.site.clock.advance(61)
+        self.assertEqual(self.gc("--dry-run"), {"eligible": 1, "removed": 0})
+        self.assertIsNotNone(self.docker.image_inspect(image_id))
 
     def test_an_unusable_image_store_does_not_break_pull_or_grant_gc(self):
         grant_id = self.site.grant()["grant_id"]
