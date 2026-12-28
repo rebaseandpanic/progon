@@ -795,7 +795,7 @@ class JsProgressTest(unittest.TestCase):
     def live(self):
         """A running filter, fed line by line (one runner's console, as in a run): feed(line) returns once the filter
         has passed the line through, so the line before it is published."""
-        directory = Path(tempfile.mkdtemp())
+        directory = Path(tempfile.mkdtemp(prefix="progon JS's "))
         self.addCleanup(shutil.rmtree, directory)
         program = directory / "progress.awk"
         program.write_text(JsAdapter().progress_awk())
@@ -822,13 +822,20 @@ class JsProgressTest(unittest.TestCase):
 
     def test_playwright_files_are_written_before_the_end_of_the_console(self):
         directory, feed = self.live()
+        failures = directory / "failures.tsv"
         feed("PROGON-PW fail\tid-1\ttests/a.spec.js [c]\ty")
+        feed("PROGON-PW fail\tid-2\ttests/a.spec.js [c]\tz")
         feed("noise")
-        self.assertEqual((directory / "failures.tsv").read_text(), "tests/a.spec.js [c]\ty\n")
-        feed("PROGON-PW pass\tid-1\ttests/a.spec.js [c]\ty")
-        feed("noise")
-        self.assertEqual((directory / "counts.tsv").read_text(), "tests/a.spec.js [c]\t1\t0\t0\t-\n")
-        self.assertEqual((directory / "failures.tsv").read_text(), "")
+        with failures.open() as both:
+            feed("PROGON-PW pass\tid-1\ttests/a.spec.js [c]\ty")
+            feed("noise")
+            with failures.open() as one:
+                feed("PROGON-PW pass\tid-2\ttests/a.spec.js [c]\tz")
+                feed("noise")
+                self.assertEqual(one.read(), "tests/a.spec.js [c]\tz\n")
+            self.assertEqual(both.read(), "tests/a.spec.js [c]\ty\ntests/a.spec.js [c]\tz\n")
+        self.assertEqual((directory / "counts.tsv").read_text(), "tests/a.spec.js [c]\t2\t0\t0\t-\n")
+        self.assertEqual(failures.read_text(), "")
 
 
 if __name__ == "__main__":

@@ -24,6 +24,15 @@ function writecounts(    i, s) {
 	close(cf)
 }
 
+function sh_quoted(s,    out, i) {
+	out = "'"
+	while ((i = index(s, "'")) > 0) {
+		out = out substr(s, 1, i - 1) "'\"'\"'"
+		s = substr(s, i + 1)
+	}
+	return out s "'"
+}
+
 function suite(s) {
 	if (!(s in seen)) {
 		seen[s] = 1
@@ -73,17 +82,20 @@ function outcome(s, id, name, kind,    k, was, i) {
 	}
 	writecounts()
 	if (kind == "fail" || was == "fail") {
-		printf "" > ff
+		printf "" > ft
 		for (i = 1; i <= nf; i++)
 			if (state[forder[i]] == "fail")
-				printf "%s\n", fname[forder[i]] > ff
-		close(ff)
+				printf "%s\n", fname[forder[i]] > ft
+		if (close(ft) == 0)
+			system(publish_failures)
 	}
 }
 
 BEGIN {
 	cf = P "/counts" SUFFIX ".tsv"
 	ff = P "/failures" SUFFIX ".tsv"
+	ft = ff ".tmp"
+	publish_failures = "mv -f " sh_quoted(ft) " " sh_quoted(ff) " 2>/dev/null"
 	ns = 0
 	jestfile = "tests"
 	runner = ENVIRON["PROGON_JS_RUNNER"]  # the runner whose lines are read; any, when unset
