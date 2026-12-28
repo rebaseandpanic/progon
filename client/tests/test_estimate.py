@@ -295,12 +295,14 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(small.works[0]["weight"], 1)
         self.assertFalse(any("will not finish" in line for line in small.lines))
 
-    def stryker_history(self, name, source, statuses, elapsed, budget=None):
+    def stryker_history(self, name, source, statuses, elapsed, budget=None, *,
+                        options=None, plan_size=None, work_comparable=True):
         source_name = "large.ts"
         path = self.runs / name
         path.mkdir()
         store.write_json(path / "plan.json", {
-            "project": "p", "kind": "m", "adapter": "stryker-js", "options": {}, "timeout_seconds": 1800,
+            "project": "p", "kind": "m", "adapter": "stryker-js", "options": options or {},
+            "timeout_seconds": 1800,
             "selection": {"targets": [source_name],
                           "split_sources": {source_name: "%d %d" % posix_cksum(source.read_bytes())}},
         })
@@ -311,7 +313,10 @@ class PlanTest(unittest.TestCase):
             mutant["location"]["end"] = {"line": line}
         partial = "Pending" in statuses
         report["mutation"] = model.new_mutation("stryker-js", mutants, model.PARTIAL if partial else model.COMPLETE,
-                                               "per-mutant", plan_size=len(mutants), reused=0)
+                                               "per-mutant",
+                                               plan_size=len(mutants) if plan_size is None else plan_size, reused=0)
+        if not work_comparable:
+            report["mutation"]["work_comparable"] = False
         if budget is not None:
             rate, remaining = budget
             report["mutation"].update(seconds_per_mutant_estimate=rate, budget_remaining_seconds=remaining)
@@ -389,6 +394,22 @@ class PlanTest(unittest.TestCase):
 
         self.assertFalse(plan.grouped)
         self.assertEqual(plan.selections[0]["targets"], ["large.ts"])
+
+    def test_stryker_auto_ignores_incompatible_timing_and_census(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("a-compatible", source, ["Pending"] * 10, 800, budget=(105, 1000))
+        cases = (
+            ("different options", {"options": {"workers": 2}}),
+            ("incomplete census", {"plan_size": 10}),
+            ("incomparable work", {"work_comparable": False}),
+        )
+        for index, (case, history_options) in enumerate(cases):
+            with self.subTest(case=case):
+                self.stryker_history("z-%d" % index, source, ["Pending"], 800,
+                                     budget=(400, 1000), **history_options)
+                plan = self.stryker_plan(source, 1800)
+                self.assertEqual([work["weight"] for work in plan.works], [5, 5])
 
     def test_stryker_auto_preserves_files_missing_from_the_previous_mutant_plan(self):
         source = self.root / "large.ts"
