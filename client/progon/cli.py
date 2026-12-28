@@ -156,7 +156,7 @@ def _group_args(args):
     if not 0 <= common.get("quota_wait_seconds", 0) <= 86400:
         raise UsageError("--quota-wait must be between 0 and 86400")
     if not parts:
-        raise UsageError("--group needs at least one --part PROJECT KIND; see progon --group --help")
+        raise UsageError("--group needs at least one --part PROJECT KIND (see progon --group --help)")
     return common, parts
 
 
@@ -174,7 +174,7 @@ def cmd_group(config, args):
         try:
             options, narrowing = _parse_run_args(part_args)
             if "background" in options or "split" in options:
-                raise UsageError("use --background before the first --part; a --part is one run and cannot take --split")
+                raise UsageError("use --background before the first --part. A --part is one run and cannot take --split")
             if "quota_wait_seconds" in common:
                 options.setdefault("quota_wait_seconds", common["quota_wait_seconds"])
             profile, adapter, selection, since = _resolve(config, project, kind, options, narrowing)
@@ -182,7 +182,9 @@ def cmd_group(config, args):
             if profile.netrc:
                 config.require_netrc()
             # Each entry is one ordinary run. Keep the work estimate without auto-splitting the entry.
-            plan = _plan(config, profile, adapter, selection, dict(options, no_split=True), narrowing, since)
+            if adapter.kind == "mutation":
+                options["no_split"] = True
+            plan = _plan(config, profile, adapter, selection, options, narrowing, since)
             notes.extend((number, line) for line in [_mode_line(since), *plan.lines] if line)
             if adapter.kind == "mutation":
                 options["resume_scope"] = dict(selection)
@@ -191,6 +193,9 @@ def cmd_group(config, args):
             specs.append(group.EmptyMutation(project, kind, str(exc)))
         except UsageError as exc:
             raise UsageError("part %d (%s %s): %s" % (number, project, kind, exc)) from exc
+        except ProgonError as exc:
+            raise ProgonError(exc.stage, "part %d (%s %s): %s" % (number, project, kind, exc.reason),
+                              exit_code=exc.exit_code, log=exc.log) from exc
 
     if any(isinstance(spec, group.RunSpec) for spec in specs):
         config.require_vm()
@@ -826,7 +831,7 @@ def _show_survivors(config, run_dir, report, selector, as_json):
     # mutation results, there is nothing to compare
     plan = store.read_json(run_dir / "plan.json")
     found = store.previous_run(config.runs_dir, run_dir, lambda p: p.get("project") == plan["project"]
-                               and p.get("kind") == plan["kind"])
+                               and p.get("kind") == plan["kind"] and not p.get("nothing_to_mutate"))
     previous = previous_id = unavailable = None
     if found is not None:
         previous_id = found.name

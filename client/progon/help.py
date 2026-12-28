@@ -31,8 +31,8 @@ COMMAND_HELP = {
 Run the named parts independently on the VM pool and print one summary. Each part is one run and takes the
 usual run options and narrowing. `--part` starts a new part even after a part's `--`. Pass `\--part` as one
 quoted argument to send a literal `--part` to a test tool after `--`.
-  --background   return the group id; use progon status, wait, show or cancel with it
-  --quota-wait S wait per part; a part's own override wins, then its profile, then 900 seconds
+  --background   return the group id for progon status, wait, show or cancel
+  --quota-wait S wait per part. A part's own override wins, then its profile, then 900 seconds
 Give --background before the first part. Splitting is disabled within each explicit part.
 A part that fails leaves the others running. The worst verdict decides the group's exit code.
 Use a part's run id for its full report or mutation results.""",

@@ -156,7 +156,8 @@ def _write_empty_mutation(run_dir, part, info, reason):
     meta = {key: part[key] for key in ("run_id", "project", "kind")}
     report = model.new_report(dict(meta, nothing_to_mutate=reason))
     lines, code = summary_lines(report)
-    store.write_json(run_dir / "plan.json", dict(meta, group=info, selection_text="", created=time.time()))
+    store.write_json(run_dir / "plan.json", dict(meta, group=info, selection_text="", created=time.time(),
+                                                nothing_to_mutate=True))
     model.write_report(run_dir / "report.json", report)
     (run_dir / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     store.update_state(run_dir, status="finished", exit=code, finished=time.time())
@@ -391,7 +392,7 @@ def _independent_summary(group, parts):
     for part in parts:
         details = []
         if part.report is not None:
-            details.extend(part_counts(part.report))
+            details.extend(part_counts(part.report, part.run_id))
         stages = part.failed_stages()
         if stages:
             details.append("stage %s: %s" % (stages[0]["name"], stages[0].get("reason", "unknown")))
@@ -399,6 +400,9 @@ def _independent_summary(group, parts):
             reason = part_failure(part.report)
             if reason:
                 details.append(reason)
+        warnings = (part.report or {}).get("meta", {}).get("warnings") or []
+        if warnings:
+            details.append("%d warning(s)" % len(warnings))
         lines.append("  %s: %s" % (part.heading(), " | ".join([part.label, *details])))
     if code != EXIT_GREEN:
         lines.append("details: progon show %s --failed or progon show <part-run-id>" % group["group_id"])

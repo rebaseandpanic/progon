@@ -96,6 +96,7 @@ or `progon top` changes.
 checkout client in one foreground command. It expects two failing parts and one green part, the group exit code 1,
 and counters and distinct run ids for all three. The shell row checks that its filter leaves the failing script
 out. The harness compares each run with its row and writes the evidence with the `-group` suffix under `e2e/.work/`.
+Run this scenario when changing `progon --group` or the collection of its results.
 
 ## Two roots of one VM
 

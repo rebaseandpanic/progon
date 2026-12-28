@@ -3,13 +3,14 @@
 import contextlib
 import io
 import json
+import os
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import cli, model, store
+from progon import cli, model, retention, store
 from progon.config import Config
 
 
@@ -122,6 +123,9 @@ class GroupCommandTest(unittest.TestCase):
             subprocess.run(["git", "-C", str(source), *args], check=True, capture_output=True)
         (self.root / "profiles" / "mutation.toml").write_text(
             'schema = 1\nroot = "../api"\n[defaults]\nadapter = "mutmut"\nimage = "python:3.12"\n[kind.mutation]\n')
+        older = store.create_run_dir(self.config.runs_dir, "earlier-mutation")
+        store.write_json(older / "plan.json", {"project": "mutation", "kind": "mutation"})
+        store.update_state(older, status="finished", finished=1, results_disk_bytes=42)
         with mock.patch("progon.orchestrate.start_background") as start:
             code, out, err = self.run_cli("--group", "--part", "mutation", "mutation", "--since", "HEAD")
         self.assertEqual(code, 1, out + err)
@@ -132,6 +136,48 @@ class GroupCommandTest(unittest.TestCase):
         part, = status["parts"]
         self.assertEqual(part["exit"], 1)
         self.assertIn("nothing_to_mutate", part["report"]["meta"])
+        self.assertEqual(retention.results_bytes(self.config, "mutation", "mutation"), (42, older.name))
         code, out, err = self.run_cli("show", part["run_id"])
         self.assertEqual(code, 0, err)
         self.assertIn("NOT GREEN (nothing to mutate)", out)
+
+    def test_a_launch_failure_leaves_the_other_part_running(self):
+        def finish(config, run_dir):
+            plan = store.read_json(run_dir / "plan.json")
+            if plan["project"] == "api":
+                raise OSError("cannot create process")
+            report = model.new_report(dict(run_id=run_dir.name, project=plan["project"], kind=plan["kind"]))
+            report["results"]["tests"].append(model.new_test("ran", model.PASSED, []))
+            model.write_report(run_dir / "report.json", report)
+            store.update_state(run_dir, status="finished")
+
+        with mock.patch("progon.orchestrate.start_background", side_effect=finish):
+            code, out, err = self.run_cli("--group", "--part", "api", "unit", "--part", "main", "integration")
+        self.assertEqual(code, 2, out + err)
+        self.assertIn("cannot create process", out)
+        code, out, err = self.run_cli("status", "last", "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([(p["project"], p["exit"]) for p in json.loads(out)["parts"]], [("api", 2), ("main", 0)])
+
+    def test_cache_keeps_a_group_that_holds_a_projects_latest_result(self):
+        def finish_group(name, when, keys):
+            directory = self.config.groups_dir / name
+            directory.mkdir(parents=True)
+            members = []
+            for number, (project, kind) in enumerate(keys, 1):
+                part = store.create_run_dir(self.config.runs_dir, "%s-p%d" % (name, number))
+                store.write_json(part / "plan.json", {"project": project, "kind": kind, "group": {"id": name}})
+                store.update_state(part, status="finished", finished=when)
+                members.append({"run_id": part.name})
+            store.write_json(directory / "group.json", {"independent": True, "parts": members})
+            return directory
+
+        finish_group("api-mixed", 100, [("api", "unit"), ("main", "integration")])
+        old_main = finish_group("old-main", 110, [("main", "integration")])
+        for n in range(retention.KEEP_NEWEST):
+            finish_group("main-%d" % n, 200 + n, [("main", "integration")])
+        # The group manifests' own mtimes also contribute to their age.
+        for manifest in self.config.groups_dir.glob("*/group.json"):
+            os.utime(manifest, (1, 1))
+        whole, _ = retention.due(retention.units(self.config), 3 * retention.DAY, 1, 1)
+        self.assertEqual([unit.path for unit in whole], [old_main])

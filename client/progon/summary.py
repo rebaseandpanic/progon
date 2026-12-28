@@ -112,7 +112,7 @@ def _counts_text(counts):
     return text
 
 
-def part_counts(report):
+def part_counts(report, run_id):
     """The counters of a part of an independent group, in compact form."""
     if report["meta"].get("nothing_to_mutate"):
         return ["0 mutants measured"]
@@ -121,16 +121,19 @@ def part_counts(report):
     if mutation is None:
         return [_counts_text(tests)]
     mutants = mutation["mutants"]
-    line = (partial_line(mutation, report["meta"]["run_id"]) if incomplete_mutants(mutation)
+    line = (partial_line(mutation, run_id) if incomplete_mutants(mutation)
             else mutation_line(mutants))
     return ([_counts_text(tests)] if tests["tests"] else []) + [line]
 
 
 def part_failure(report):
-    """The first test failure's location and reason, or the cause of a local no-work verdict."""
+    """The first test failure, or the reason no mutant was measured."""
     for test in report["results"]["tests"]:
         if model.is_counted(test) and (test["status"] == model.FAILED or test.get("rawStatus") == "timeout"):
             return failure_text(test)
+    mutation = report.get("mutation")
+    if mutation is not None and none_ran(mutation["mutants"]):
+        return unmeasured_reason(mutation["mutants"])
     return report["meta"].get("nothing_to_mutate")
 
 

@@ -163,14 +163,14 @@ Fix the profile until the run is green or fails only on real tests, then commit
 Long runs: `progon <project> <kind> --background` returns a run id at once;
 `progon status <run>` prints its state, what it tests (`source:`) and its live progress, `progon wait <run>` the
 summary.
-Several independent runs at once use one command and return one summary:
+Use `--group` to start several independent runs together and return one summary.
 
 ```sh
 progon --group --part api unit --part app integration
 ```
 
 Use the [group options](profiles.md#running-several-profiles-or-kinds-together) for
-per-part filters, quota waits and background groups. To wait for already started runs:
+per-part filters, quota waits and background groups. Use `wait` for already started runs.
 
 ```sh
 progon <project> unit --background          # started <run1> in the background

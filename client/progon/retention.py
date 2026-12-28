@@ -53,8 +53,9 @@ PATH_SHOWN = 100  # the most of a path a full disk's line shows: with its prefix
 CLEAN_ADVICE = "progon clean --days N (keeps runs younger than N days, not their raw results)"
 
 # A run or a group: `paths` are the run directories it holds (one for a run, every part for a group), `ended` the
-# time its last run ended (None while one may still be going), `key` its (project, kind) when known.
-Unit = namedtuple("Unit", "kind path paths ended key")
+# time its last run ended (None while one may still be going), `key` its (project, kind) when known, `part_keys`
+# the independent group's project and kind pairs for retention.
+Unit = namedtuple("Unit", "kind path paths ended key part_keys", defaults=((),))
 
 
 class Result:
@@ -224,8 +225,11 @@ def units(config, out_of_time=_no_deadline, retiring=()):
             own = max(own, summary)
         ended = None if None in times or own is None else max(times + [own])
         info = infos[path.name]
-        key = ("", "") if (info or {}).get("independent") else _key(info)
-        found.append(Unit("group", path, paths, ended, key))
+        if (info or {}).get("independent"):
+            keys = {_key(plans[part.name]) for part in paths} - {None}
+            found.append(Unit("group", path, paths, ended, None, tuple(sorted(keys))))
+        else:
+            found.append(Unit("group", path, paths, ended, _key(info)))
     for path in runs:
         _checkpoint(out_of_time)
         if path.name not in claimed:
@@ -538,8 +542,9 @@ def due(found, now, keep_days, keep_results_days):
     newest = set()
     by_key = {}
     for unit in ended:
-        if unit.key is not None:
-            by_key.setdefault(unit.key, []).append(unit)
+        keys = (unit.key,) if unit.key is not None else unit.part_keys
+        for key in keys:
+            by_key.setdefault(key, []).append(unit)
     for group in by_key.values():
         newest.update(u.path for u in sorted(group, key=lambda u: u.ended, reverse=True)[:KEEP_NEWEST])
     whole = sorted((u for u in ended if now - u.ended > keep_days * DAY and u.path not in newest),
@@ -860,7 +865,9 @@ def results_bytes(config, project, kind):
         finished = state.get("finished")
         if state.get("status") != "finished" or not _count(finished):
             continue
-        if _key(_json_object(path / "plan.json")) == (project, kind) and (last is None or finished > last[0]):
+        plan = _json_object(path / "plan.json") or {}
+        if (not plan.get("nothing_to_mutate") and _key(plan) == (project, kind)
+                and (last is None or finished > last[0])):
             size = state.get("results_disk_bytes")
             last = (finished, size if _count(size) else None, path.name)
     return (last[1], last[2]) if last else (None, None)
