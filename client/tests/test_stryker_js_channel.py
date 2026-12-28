@@ -64,6 +64,29 @@ class BudgetAndResumeTest(unittest.TestCase):
         self.assertEqual(kept, records[:1])
         self.assertEqual(adapter.filter_resume(INCREMENTAL, path, []), STATE_FAILED)
 
+    def test_repartitioning_drops_checkpoints_with_incompatible_sources(self):
+        checkpoints = []
+        for index, (test_source, mutant_source) in enumerate((("same", "old"), ("same", "new"), ("changed", "old"))):
+            path = self.root / str(index)
+            path.mkdir()
+            checkpoints.append(path)
+            mutant = {"id": str(index), "mutatorName": "m", "replacement": "0", "status": "Killed", "location": {
+                "start": {"line": index + 1, "column": 1}, "end": {"line": index + 1, "column": 2},
+            }}
+            report = {"schemaVersion": "1", "testFiles": {"app.test.js": {"source": test_source}}, "files": {
+                "app.js": {"source": "same", "mutants": [mutant]},
+                "other.js": {"source": mutant_source, "mutants": [mutant]},
+            }}
+            (path / INCREMENTAL).write_text(json.dumps(report), encoding="utf-8")
+        adapter = StrykerJsAdapter()
+        output = self.root / "output"
+        selection = {"targets": ["app.js", "other.js"]}
+        self.assertEqual(adapter.combine_resume(checkpoints, output, selection, None), [INCREMENTAL])
+        files = json.loads((output / INCREMENTAL).read_text(encoding="utf-8"))["files"]
+        self.assertEqual(list(files), ["app.js"])
+        self.assertEqual([mutant["id"] for mutant in files["app.js"]["mutants"]], ["0", "1"])
+        self.assertEqual(adapter.combine_resume(checkpoints, self.root / "too-large", selection, 1), [])
+
 
 @unittest.skipUnless(shutil.which("sh") and shutil.which("awk") and shutil.which("cksum"), "the fragment runs in sh")
 class EventsRunnerTest(unittest.TestCase):
