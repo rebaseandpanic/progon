@@ -45,6 +45,7 @@ env = { E2E_BUDGET_DELAY_MS = "8000" }
 prepare = [
     "test ! -e node_modules/@stryker-mutator/api",
     "node --test check-budget.mjs",
+    '''v=$(node --version) && echo "e2e-version: node $v"''',
     '''v=$(node -p 'require("./node_modules/@stryker-mutator/core/package.json").version') && echo "e2e-version: @stryker-mutator/core $v"''',
 ]
 [kind.mutationbudget.options]
