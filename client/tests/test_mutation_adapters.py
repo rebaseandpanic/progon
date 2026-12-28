@@ -1468,6 +1468,10 @@ class GomutantsChannelTest(unittest.TestCase):
                 GomutantsAdapter().validate_options({"args": args}, fail)
 
 
+needs_diagnostic_tools = unittest.skipUnless(shutil.which("timeout") and shutil.which("setsid"),
+                                             "the legacy baseline diagnostic needs timeout and setsid")
+
+
 class GomutantsBaselineRerunTest(unittest.TestCase):
     """A failed baseline of a gomutants before v0.8.0: the runner runs gomutants' go test again, as gomutants ran it,
     into baseline-rerun.log; from v0.8.0, which shows its output, it does not."""
@@ -1571,6 +1575,7 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
                 status.read_text().strip() if status.is_file() else None,
                 (report / "baseline-rerun.log").read_text() if ran else None, directory)
 
+    @needs_diagnostic_tools
     def test_the_go_test_of_the_baseline_runs_again_with_its_tags_and_test_flags(self):
         argv, cwd, status, log, directory = self.run_fragment(
             ["-w", "2", "--tags", "integration,db", "--test-flags=-short -run Test", "--test-flags", "-v"], watch=True)
@@ -1585,6 +1590,7 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
         self.assertEqual(rows[-3:], [["test", "done", "1"], ["baseline-diagnostic", "start", ""],
                                      ["baseline-diagnostic", "ok", "0"]])
 
+    @needs_diagnostic_tools
     def test_a_gomutants_that_shows_its_baseline_s_output_is_not_run_again(self):
         # (progon-356) from v0.8.0 gomutants prints the output of its failed baseline: no second go test; an earlier
         # version, or one whose number the runner cannot read, is run again
@@ -1626,6 +1632,7 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
                 self.assertEqual([(t["name"], t["rawStatus"]) for t in tests], [("baseline test run", "initial-run")])
                 self.assertFalse((directory / "results/gomutants/baseline-rerun.log").exists())
 
+    @needs_diagnostic_tools
     def test_a_bounded_diagnostic_reports_its_stop_and_keeps_the_failures_it_captured(self):
         cases = [(124, True, True), (137, True, True), (137, False, True), (125, False, False)]
         outcomes = []
@@ -1655,6 +1662,7 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
                 self.assertTrue(status.startswith("skipped: ") and named in status, status)
 
     @unittest.skipUnless(shutil.which("git") or shutil.which("patch"), "comparison needs git or patch")
+    @needs_diagnostic_tools
     def test_comparison_respects_the_budget_left_by_the_main_diagnostic(self):
         from progon import orchestrate
 
@@ -1682,6 +1690,7 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
 
     @unittest.skipUnless(Path("/proc/self/stat").is_file(), "requires Linux process state")
     @unittest.skipUnless(shutil.which("git") or shutil.which("patch"), "comparison needs git or patch")
+    @needs_diagnostic_tools
     def test_comparison_does_not_inherit_a_child_of_the_killed_diagnostic(self):
         # Kill only the diagnostic's main process, as a PID-only timeout does.
         go_script = self.GO.removesuffix("exit 1\n") + textwrap.dedent("""\
@@ -1712,6 +1721,7 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
             with contextlib.suppress(ProcessLookupError):
                 os.kill(pid, signal.SIGKILL)
 
+    @needs_diagnostic_tools
     def test_a_config_file_without_those_keys_is_no_reason_to_skip(self):
         # gomutants' example config lists those keys commented out: a comment sets nothing
         argv, _, status, _, _ = self.run_fragment(config='workers: 2\n# tags: "integration,debug"\n'
