@@ -214,21 +214,24 @@ def speed(runs_dir, project, kind, basis):
 
 
 def line_history(runs_dir, profile, tool):
-    """One location sample per cache entry, newest first, including entries without a usable sample."""
+    """One location sample per run of the same kind and options, newest first, or None if unusable."""
     root = Path(runs_dir)
     if not root.is_dir():
         return
     for path in sorted(root.iterdir(), reverse=True):
-        yield _line_sample(path, profile, tool)
+        try:
+            plan = store.read_json(path / "plan.json")
+            if (plan.get("project"), plan.get("kind"), plan.get("adapter")) != (profile.project, profile.kind, tool):
+                continue
+            if plan.get("options") is not None and plan["options"] != profile.options:
+                continue
+        except (OSError, ValueError, AttributeError, RecursionError):
+            continue
+        yield _line_sample(path, plan)
 
 
-def _line_sample(path, profile, tool):
+def _line_sample(path, plan):
     try:
-        plan = store.read_json(path / "plan.json")
-        if (plan.get("project"), plan.get("kind"), plan.get("adapter")) != (profile.project, profile.kind, tool):
-            return None
-        if plan.get("options") is not None and plan["options"] != profile.options:
-            return None
         report = model.read_report(path / "report.json")
         mutation = report.get("mutation") or {}
         mutants = [m for m in model.outcomes(mutation.get("mutants") or []) if m["status"] != "Ignored"]

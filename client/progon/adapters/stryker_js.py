@@ -75,7 +75,7 @@ BUDGET_REPORT = "mutation-budget.json"
 TIMING_REPORT = "mutation-timing.json"
 BUDGET_PLUGIN = "stryker_js_budget.mjs"
 BUDGET_ARGS_MARK = "@PROGON_SJS_BUDGET_ARGS@"
-TIMING_LOOKBACK = 50  # look farther back only if a requested span still needs a complete census
+TIMING_LOOKBACK = 50  # cap the extra search beyond the census and the usual timing window
 
 
 def _bool_option(value, fail, key):
@@ -185,7 +185,8 @@ def _observed_lines(history, local, checksums, requested):
                         crossing.setdefault(path, set()).update(range(start + 1, end + 1))
                 lines.update((line, measured[line]) for line in range(first, last + 1))
             missing -= covered
-        if not missing and (len(timings) == HISTORY or checked >= TIMING_LOOKBACK):
+        if not missing and (len(timings) == HISTORY or
+                            checked >= TIMING_LOOKBACK and len(timings) + len(inclusive_timings) >= HISTORY):
             break
     if missing:
         return {}, {}, [], 0

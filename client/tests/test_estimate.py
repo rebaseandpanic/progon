@@ -297,12 +297,12 @@ class PlanTest(unittest.TestCase):
 
     def stryker_history(self, name, source, statuses, elapsed, budget=None, *,
                         options=None, plan_size=None, work_comparable=True, first_line=1, target=None,
-                        test_seconds=None, phase_timing=None, timed_out=False):
+                        test_seconds=None, phase_timing=None, timed_out=False, kind="m"):
         source_name = "large.ts"
         path = self.runs / name
         path.mkdir()
         store.write_json(path / "plan.json", {
-            "project": "p", "kind": "m", "adapter": "stryker-js", "options": options or {},
+            "project": "p", "kind": kind, "adapter": "stryker-js", "options": options or {},
             "timeout_seconds": 1800,
             "selection": {"targets": [target or source_name],
                           "split_sources": {source_name: "%d %d" % posix_cksum(source.read_bytes())}},
@@ -424,6 +424,17 @@ class PlanTest(unittest.TestCase):
         plan = self.stryker_plan(source, 1800)
         self.assertEqual([work["weight"] for work in plan.works], [5, 5])
 
+    def test_stryker_retry_looks_past_unrelated_runs_to_find_separate_timings(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("p-m-20261229-000002-acde", source, ["Killed"] * 10, 3000)
+        self.stryker_history("p-m-20261229-000001-acde", source, ["Pending"] * 10, 800, budget=(105, 1000))
+        for index in range(50):
+            self.stryker_history(f"p-unit-{index}", source, ["Killed"] * 10, 200, kind="unit")
+
+        plan = self.stryker_plan(source, 1800)
+        self.assertEqual([work["weight"] for work in plan.works], [5, 5])
+
     def test_stryker_retry_bounds_the_search_for_separate_timings_with_a_known_census(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)
@@ -431,8 +442,18 @@ class PlanTest(unittest.TestCase):
             self.stryker_history(f"z-legacy-{index}", source, ["Killed"] * 10, 3000)
         self.stryker_history("y-sixth-legacy", source, ["Killed"] * 10, 60_000)
         for index in range(44):
-            (self.runs / f"b-other-{index}").mkdir()
+            self.stryker_history(f"b-incomplete-{index}", source, ["Pending"], 10, plan_size=2)
         self.stryker_history("a-outside-window", source, ["Pending"] * 10, 800, budget=(105, 1000))
+
+        self.assertEqual(len(self.stryker_plan(source, 1800).selections), 3)
+
+    def test_stryker_retry_can_fill_its_legacy_fallback_past_the_search_window(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("z-recent-legacy", source, ["Killed"] * 10, 300)
+        for index in range(49):
+            self.stryker_history(f"b-incomplete-{index}", source, ["Pending"], 10, plan_size=2)
+        self.stryker_history("a-older-legacy", source, ["Killed"] * 10, 3000)
 
         self.assertEqual(len(self.stryker_plan(source, 1800).selections), 3)
 
