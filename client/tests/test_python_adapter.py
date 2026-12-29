@@ -242,6 +242,29 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
         self.assertEqual((first["name"], first["status"]), ("C.test_a", model.PASSED))
         self.assertEqual((doctest["name"], doctest["status"]), ("mymod", model.PASSED))
 
+    def test_failed_subtest_evidence_prevents_a_passing_parent_candidate(self):
+        legacy = ("test_a (m.C) ... starting\nConnecting ... ok\n", "",
+                  "=" * 70 + "\nFAIL: test_a (m.C) (i=1)\n" + "-" * 70 + "\nAssertionError: first row\n")
+        modern = ("test_a (m.C.test_a) ... starting\nConnecting ... ok\n",
+                  "  test_a (m.C.test_a) (i=1) ... FAIL\n", "")
+        for opening, subtest, details in (legacy, modern):
+            for following, name in (("test_b (m.C.test_b) ... ok\n", "C.test_b"),
+                                    ("add (mymod)\nDoctest: mymod.add ... ok\n", "mymod")):
+                with self.subTest(opening=opening, following=following):
+                    stream = ("PROGON-FILE tests\n" + opening + subtest + following + details
+                              + "-" * 70 + "\nRan 2 tests in 0.0s\nFAILED (failures=1)\nPROGON-EXIT 1\n")
+
+                    results = parse_stream(stream, by_module=True)
+
+                    self.assertEqual([(t["name"], t["status"]) for t in results if t["status"] == model.PASSED],
+                                     [(name, model.PASSED)])
+                    if subtest:
+                        failed, _ = results
+                        self.assertEqual((failed["name"], failed["status"]), ("C.test_a (i=1)", model.FAILED))
+                    else:
+                        _, missing = results
+                        self.assertEqual(missing["rawStatus"], "count-mismatch")
+
     def test_next_docstring_can_open_a_test_after_an_unfinished_parent(self):
         for previous in ("", "  test_a (m.C.test_a) (i=1) ... FAIL\n"):
             with self.subTest(previous=previous):

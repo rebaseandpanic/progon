@@ -819,7 +819,8 @@ def parse_stream(text, by_module=False, facts=None):
                     if (not next_header and not indented and active is not None
                             and not _is_subtest(desc, active) and sub_header is None and sub_open is None
                             and not _starts_test(header, active, details)):
-                        candidates.append((desc, match.group("result"), match.group("reason")))
+                        if _test_id(active, parent_only=True) not in failed_subtest_parents:
+                            candidates.append((desc, match.group("result"), match.group("reason")))
                         header = None
                         continue
                     # the line after a header without its result is that test's docstring line, whatever it holds
@@ -839,6 +840,7 @@ def parse_stream(text, by_module=False, facts=None):
                 if indented and open_desc is not None:
                     sub_parents.add(open_desc)  # the parent gets no result line of its own
                     subtest_parent = open_desc
+                    candidates.clear()
                 results.append((desc, match.group("result"), match.group("reason"), indented,
                                 sure and _test_id(desc) is not None))
                 header = None
