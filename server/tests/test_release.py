@@ -609,6 +609,81 @@ class ReleaseTest(unittest.TestCase):
             self.assertIsNotNone(docker.image_inspect(ref))
         self.assertEqual(self.untagged, [])
 
+    def test_gc_reports_a_deep_family_without_using_old_absence_to_remove_its_base(self):
+        site = self.site
+        docker = site.docker
+        site.ok(site.call("release", *self.cred))
+        base, independent = ("sha256:" + digit * 64 for digit in "12")
+        for image_id in (base, independent):
+            docker.images[image_id] = {"Id": image_id, "Config": {"Labels": dict(self.labels)}}
+
+        children = ["sha256:" + digit * 64 for digit in "345678"]
+        record = site.stored(self.grant)
+        record["images_left"] = {
+            "tags": [], "images": {base: None, independent: None}, "incomplete": False,
+            "parents": {base: None, independent: None, **dict(zip(children, [base, *children]))},
+        }
+        store.write_grant(site.root, record)
+        inspect = docker.image_inspect
+
+        def slow_descendant(ref, stop=None):
+            if ref in children:
+                site.clock.advance(0.5)
+            return inspect(ref, stop=stop)
+
+        with mock.patch.object(docker, "image_inspect", side_effect=slow_descendant):
+            for _ in range(3):
+                started = site.clock.now
+                report = site.ok(site.call("gc"))["build_cache"]
+                self.assertEqual(report["ancestry_budget_deferred"], [{"grant_id": self.gid, "image_id": base}])
+                self.assertLessEqual(site.clock.now - started, buildcache.GC_SECONDS)
+            self.assertIsNone(inspect(independent))
+
+            # A previously absent descendant can come back with the same ID under a new name.
+            external = "team/reintroduced:1"
+            docker.images[external] = {"Id": children[-1], "Parent": children[-2], "Config": {}}
+            site.ok(site.call("gc"))
+            self.assertIsNotNone(inspect(base))
+
+        site.ok(site.call("gc"))
+        site.ok(site.call("gc"))
+        self.assertIsNotNone(inspect(external))
+        self.assertIsNotNone(inspect(base))
+        self.assertNotIn("images_left", site.stored(self.grant))
+
+    def test_gc_reports_the_tagged_ancestor_when_a_descendant_check_uses_its_budget(self):
+        site = self.site
+        docker = site.docker
+        tags, step, accept = self.refused_tags()
+        base_id = docker.images[tags[0]]["Id"]
+        child = docker.images[tags[1]]
+        child_id = child["Id"]
+        site.ok(site.call("release", *self.cred))
+        accept()
+        docker.images.pop(tags[1])
+
+        record = site.stored(self.grant)
+        left = record["images_left"]
+        left["tags"] = [tags[0]]
+        left["retry"] = {"order": [plan for plan in left["tag_plan"] if plan[0] == tags[0]]}
+        store.write_grant(site.root, record)
+        inspect = docker.image_inspect
+
+        def slow_descendant(ref, stop=None):
+            if ref == child_id:
+                site.clock.advance(buildcache.GC_SECONDS)
+            return inspect(ref, stop=stop)
+
+        with mock.patch.object(docker, "image_inspect", side_effect=slow_descendant):
+            report = site.ok(site.call("gc"))["build_cache"]
+        self.assertEqual(report["ancestry_budget_deferred"], [{"grant_id": self.gid, "image_id": base_id}])
+        self.assertIsNotNone(inspect(tags[0]))
+
+        docker.images["team/reintroduced:1"] = child
+        site.ok(site.call("gc"))
+        for ref in (tags[0], step, "team/reintroduced:1"):
+            self.assertIsNotNone(inspect(ref), ref)
+
     def test_a_slow_image_family_does_not_block_independent_tags_on_later_turns(self):
         tags, step, accept = self.refused_tags()
         independent = "pg-%s/extra:1" % self.gid[:12]
@@ -1075,6 +1150,49 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(retry["removed"], 1)
         self.assertIsNone(site.docker.image_inspect(recovered))
 
+    def test_gc_discovers_new_orphans_while_an_unreadable_candidate_stays_queued(self):
+        site = self.site
+        docker = site.docker
+        imagestore.bind(config.load(site.root), docker)
+        start = self.leave_recoverable_build_history()
+        unreadable, orphan = ("sha256:" + digit * 64 for digit in "89")
+        self.add_orphaned_classic_step(unreadable, start)
+        command = docker.image_creation_command
+        failures = []
+
+        def image_history(image_id):
+            if image_id == unreadable:
+                failures.append(image_id)
+                raise ProgonError("docker_unavailable", "image history unavailable")
+            return command(image_id)
+
+        with mock.patch.object(docker, "image_creation_command", side_effect=image_history):
+            first = site.ok(site.call("gc"))["legacy_recovery"]
+            self.assertEqual(first["error"], "docker_unavailable")
+            self.assertEqual(first["removed"], 0)
+            self.add_orphaned_classic_step(orphan, start)
+
+            site.clock.advance(3599)
+            before_refresh = site.ok(site.call("gc"))["legacy_recovery"]
+            self.assertEqual(before_refresh["error"], "docker_unavailable")
+            self.assertIsNotNone(docker.image_inspect(orphan))
+
+            site.clock.advance(1)
+            after_refresh = site.ok(site.call("gc"))["legacy_recovery"]
+            self.assertEqual(after_refresh["error"], "docker_unavailable")
+            self.assertEqual(after_refresh["removed"], 1)
+            self.assertIsNone(docker.image_inspect(orphan))
+            self.assertIsNotNone(docker.image_inspect(unreadable))
+            self.assertEqual(failures, [unreadable] * 3)
+
+            site.clock.advance(3600)
+            with mock.patch.object(docker, "dangling_image_summaries",
+                                   side_effect=ProgonError("docker_error", "image inventory unavailable")):
+                self.assertEqual(site.ok(site.call("gc"))["legacy_recovery"]["error"], "docker_error")
+                self.assertEqual(site.ok(site.call("gc"))["legacy_recovery"]["error"], "docker_unavailable")
+            self.assertEqual(failures, [unreadable] * 4)
+            self.assertIsNotNone(docker.image_inspect(unreadable))
+
     def test_gc_waits_an_hour_before_scanning_again_after_an_empty_or_finished_recovery(self):
         site = self.site
         imagestore.bind(config.load(site.root), site.docker)
@@ -1483,8 +1601,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(step, self.site.docker.images)
 
     def test_slow_terminal_peer_tag_inspect_defers_before_inspecting_another_tag(self):
-        for deferred in (False, True):
-            with self.subTest(deferred=deferred):
+        for deferred, malformed in ((False, False), (True, False), (True, True)):
+            with self.subTest(deferred=deferred, malformed=malformed):
                 self.setUp()
                 final, step, _ = self.grant_build()
                 docker = self.site.docker
@@ -1511,6 +1629,8 @@ class ReleaseTest(unittest.TestCase):
                     if ref in (first, second):
                         inspected.append(ref)
                     if ref == first:
+                        if malformed:
+                            return {"Id": None}
                         self.site.clock.advance(buildcache.GC_SECONDS)
                         if stop is not None:
                             imagestore.check_stop(stop)
@@ -1521,10 +1641,10 @@ class ReleaseTest(unittest.TestCase):
                 with mock.patch.object(docker, "image_inspect", side_effect=sometimes_slow):
                     if deferred:
                         report = self.site.ok(self.site.call("gc"))
-                        self.assertEqual(report["build_cache"]["inspect_budget_deferred"], 1)
+                        self.assertEqual(report["build_cache"].get("inspect_budget_deferred", 0), int(not malformed))
                     else:
                         self.site.ok(self.site.call("release", *self.cred))
-                self.assertEqual(self.site.clock.now - started, buildcache.GC_SECONDS)
+                self.assertEqual(self.site.clock.now - started, 0 if malformed else buildcache.GC_SECONDS)
                 self.assertEqual(inspected, [first])
                 self.assertIsNotNone(docker.image_inspect(local_tag))
                 self.assertIsNotNone(docker.image_inspect(step))
@@ -1708,6 +1828,72 @@ class ReleaseTest(unittest.TestCase):
                     self.assertIsNone(docker.image_inspect(ref), ref)
                 self.assertIsNotNone(docker.image_inspect(unrelated))
 
+    def test_terminal_peers_resume_tag_checks_and_reclaim_unrelated_images(self):
+        site = self.site
+        docker = site.docker
+        peer = Site(self, toml=site.toml)
+        peer.docker = docker
+        other = peer.grant()
+        active = peer.grant(key="active")
+        roots = ((site, self.grant), (peer, other))
+        tags = {}
+        for index, (root, offer) in enumerate(roots):
+            gid = offer["grant_id"]
+            tags[root] = []
+            loaded = []
+            for number in range(5):
+                tag = "pg-%s/load:%s" % (gid[:12], number)
+                image_id = "sha256:%064x" % (index * 10 + number + 1)
+                docker.images[tag] = {"Id": image_id, "Config": {}}
+                tags[root].append(tag)
+                loaded.append({"id": image_id})
+            write_job(root.root, "a" * 24, gid, state="succeeded", kind="load", images=loaded)
+            write_job(root.root, "b" * 24, gid, state="failed", kind="build")
+        live_tag, cache_tag = tags[site][-2:]
+        live, cached = (docker.images[tag]["Id"] for tag in (live_tag, cache_tag))
+        write_job(peer.root, "c" * 24, active["grant_id"], state="succeeded", kind="load", images=[{"id": live}])
+        buildcache.write(peer.root, {cached: {"parent": None, "used_at": peer.clock.now}})
+
+        with imagestore.hold(site.image_store / "builds.lock", shared=True):
+            for root, offer in roots:
+                root.ok(root.call("release", *root.cred(offer)))
+
+        inspect = docker.image_inspect
+
+        def turn(root, peer_tags):
+            def slow_peer_tag(ref, stop=None):
+                info = inspect(ref, stop=stop)
+                if ref in peer_tags:
+                    root.clock.advance(0.75)
+                return info
+
+            def bounded_untag(tag):
+                self.assertLess(root.clock.now - started, buildcache.GC_SECONDS)
+                return untag(tag)
+
+            started = root.clock.now
+            with mock.patch.object(docker, "image_inspect", side_effect=slow_peer_tag), \
+                    mock.patch.object(docker, "untag_image", side_effect=bounded_untag):
+                return root.ok(root.call("gc"))
+
+        untag = docker.untag_image
+        docker.images.pop(tags[peer][2])
+        self.assertEqual(turn(site, tags[peer])["build_cache"]["inspect_budget_deferred"], 1)
+        self.assertEqual(turn(peer, tags[site])["build_cache"]["inspect_budget_deferred"], 1)
+        missing, moved = tags[peer][:2]
+        docker.images.pop(missing)
+        docker.images[moved] = docker.images[live_tag]
+
+        turn(site, tags[peer])
+        self.assertIsNone(inspect(tags[site][0]))
+        for _ in range(7):
+            turn(site, tags[peer])
+            turn(peer, tags[site])
+        for tag in (*tags[site][:-2], *tags[peer]):
+            self.assertIsNone(inspect(tag), tag)
+        for tag, image_id in ((live_tag, live), (cache_tag, cached)):
+            self.assertEqual(inspect(tag)["Id"], image_id)
+
     def test_interrupted_discovery_rechecks_a_descendant_when_its_peer_hold_ends(self):
         for external_name in (False, True):
             with self.subTest(external_name=external_name):
@@ -1752,13 +1938,16 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(docker.image_inspect("team/retained:1") is not None, external_name)
 
     def test_original_grant_reclaims_peer_descendant_that_survives_its_last_tag(self):
-        for deferred, external in ((False, False), (True, False), (True, True)):
-            with self.subTest(deferred=deferred, external=external):
+        for deferred, external, repeat in (
+                (False, False, None), (True, False, None), (True, True, None),
+                (False, False, "current"), (False, True, "old")):
+            with self.subTest(deferred=deferred, external=external, repeat=repeat):
                 self.setUp()
                 tags, step = self.stacked_builds()
                 docker = self.site.docker
                 child = docker.images[tags[1]]
                 child_id = child["Id"]
+                added = "pg-%s/extra:1" % self.gid[:12]
                 write_job(self.site.root, "b" * 24, self.gid, state="succeeded", kind="build", seq=2,
                           image_id=child_id, grant_steps=[step], grant_steps_complete=False)
                 peer = Site(self, toml=self.site.toml)
@@ -1773,10 +1962,22 @@ class ReleaseTest(unittest.TestCase):
                 fence = (imagestore.hold(self.site.image_store / "builds.lock", shared=True)
                          if deferred else contextlib.nullcontext())
                 with fence:
+                    if repeat:
+                        with mock.patch.object(release, "_remove_files", side_effect=OSError(errno.EBUSY, "busy")):
+                            _, response, _ = self.site.call("release", *self.cred)
+                            self.assertEqual(response["error"]["code"], "cleanup_pending")
+                        self.assertIsNone(docker.image_inspect(tags[1]))
+                        record = self.site.stored(self.grant)
+                        if repeat == "old":
+                            del record["images_left"]["incomplete"]
+                        record["images_left"]["retry"] = {"order": [], "peer_holds": [child_id]}
+                        store.write_grant(self.site.root, record)
+                        docker.images[added] = {"Id": "sha256:" + "4" * 64, "Config": {}}
                     self.site.ok(self.site.call("release", *self.cred))
                 self.site.ok(self.site.call("gc"))
                 self.assertIsNone(docker.image_inspect(tags[1]))
                 self.assertIsNotNone(docker.image_inspect(tags[0]))
+                self.assertIsNone(docker.image_inspect(added))
 
                 untag = docker.untag_image
 
@@ -1798,6 +1999,106 @@ class ReleaseTest(unittest.TestCase):
                     peer.ok(peer.call("gc"))
                     self.site.ok(self.site.call("gc"))
                 for ref in (child_id, tags[0], step):
+                    self.assertEqual(docker.image_inspect(ref) is not None, external, ref)
+
+    def test_original_grant_reclaims_an_untagged_step_directly_held_by_a_peer(self):
+        for deferred in (False, True):
+            with self.subTest(deferred=deferred):
+                self.setUp()
+                tags, step = self.stacked_builds()
+                docker = self.site.docker
+                base = docker.images.pop(tags[0])
+                docker.images[base["Id"]] = base
+                child = docker.images[tags[1]]
+                child_id = child["Id"]
+                write_job(self.site.root, "b" * 24, self.gid, state="succeeded", kind="build", seq=2,
+                          image_id=child_id, grant_steps=[step], grant_steps_complete=False)
+                peer = Site(self, toml=self.site.toml)
+                peer.docker = docker
+                offer = peer.grant()
+                peer_id = offer["grant_id"]
+                peer_tag = "pg-%s/load:1" % peer_id[:12]
+                docker.images[peer_tag] = docker.images[child_id] = child
+                write_job(peer.root, "c" * 24, peer_id, state="succeeded", kind="load",
+                          images=[{"id": child_id}, {"id": step}])
+
+                fence = (imagestore.hold(self.site.image_store / "builds.lock", shared=True)
+                         if deferred else contextlib.nullcontext())
+                with fence:
+                    self.site.ok(self.site.call("release", *self.cred))
+                self.site.ok(self.site.call("gc"))
+                self.assertIsNone(docker.image_inspect(tags[1]))
+                for ref in (peer_tag, step, base["Id"]):
+                    self.assertIsNotNone(docker.image_inspect(ref), ref)
+
+                peer.ok(peer.call("release", *peer.cred(offer)))
+                for _ in range(3):
+                    self.site.ok(self.site.call("gc"))
+                    peer.ok(peer.call("gc"))
+                for ref in (peer_tag, child_id, step, base["Id"]):
+                    self.assertIsNone(docker.image_inspect(ref), ref)
+
+    def test_interrupted_release_remembers_a_descendant_after_untagging_it(self):
+        for external, gc_before_peer, removed_with_tag, failure in (
+                (False, False, False, False), (True, False, False, False), (False, True, False, False),
+                (True, True, False, False), (False, False, True, False), (False, False, False, True)):
+            with self.subTest(external=external, gc_before_peer=gc_before_peer, removed_with_tag=removed_with_tag,
+                              failure=failure):
+                self.setUp()
+                tags, step = self.stacked_builds()
+                docker = self.site.docker
+                lower = tags[0]
+                if gc_before_peer:
+                    base = docker.images.pop(lower)
+                    lower = base["Id"]
+                    docker.images[lower] = base
+                child = docker.images[tags[1]]
+                child_id = child["Id"]
+                write_job(self.site.root, "b" * 24, self.gid, state="succeeded", kind="build", seq=2,
+                          image_id=child_id, grant_steps=[step], grant_steps_complete=False)
+                peer = Site(self, toml=self.site.toml)
+                peer.docker = docker
+                offer = peer.grant()
+                peer_id = offer["grant_id"]
+                peer_tag = "pg-%s/load:1" % peer_id[:12]
+                docker.images[peer_tag] = docker.images[child_id] = child
+                if external:
+                    docker.images["team/retained:1"] = child
+                write_job(peer.root, "c" * 24, peer_id, state="succeeded", kind="load", images=[{"id": child_id}])
+                write_job(peer.root, "a" * 24, peer_id, state="failed", kind="build")
+                untag = docker.untag_image
+
+                def stop_after_untag(tag):
+                    removed = untag(tag)
+                    if tag == tags[1]:
+                        if failure:
+                            raise ProgonError("docker_unavailable", "daemon stopped answering after untag")
+                        self.site.clock.advance(buildcache.GC_SECONDS)
+                    return removed
+
+                with mock.patch.object(docker, "untag_image", side_effect=stop_after_untag):
+                    result = self.site.call("release", *self.cred)
+                if failure:
+                    self.assertEqual(result[1]["error"]["code"], "cleanup_pending")
+                    self.site.ok(self.site.call("release", *self.cred))
+                else:
+                    self.site.ok(result)
+                self.assertIsNone(docker.image_inspect(tags[1]))
+                self.assertIsNotNone(docker.image_inspect(lower))
+                if gc_before_peer:
+                    self.site.ok(self.site.call("gc"))
+                    self.assertIsNotNone(docker.image_inspect(peer_tag))
+                    self.assertIsNotNone(docker.image_inspect(step))
+
+                peer.ok(peer.call("release", *peer.cred(offer)))
+                self.assertIsNone(docker.image_inspect(peer_tag))
+                if removed_with_tag:
+                    # The last untag can also remove the image before discovery examines it again.
+                    docker.images.pop(child_id)
+                self.assertEqual(docker.image_inspect(child_id) is not None, not removed_with_tag)
+                for _ in range(3):
+                    self.site.ok(self.site.call("gc"))
+                for ref in (child_id, lower, step, "team/retained:1"):
                     self.assertEqual(docker.image_inspect(ref) is not None, external, ref)
 
     def test_a_build_whose_record_lost_its_result_is_walked_down_from_its_tag(self):

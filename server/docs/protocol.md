@@ -1184,7 +1184,8 @@ verified dangling steps of finished grants while other grants are live, before i
 Ordinary GC returns `legacy_recovery{eligible, removed, protected?, skipped?, error?}`. `protected` counts images
 excluded by recorded ownership. With no removal the report names the skip or error, such as `builds_busy`,
 `recent` or `no_safe_candidates`. A candidate whose grant record or image history cannot be read is retried in a
-later turn. The timer logs this result. `gc --dry-run` reports the periodic plan, the legacy
+later turn. The next hourly inventory still adds newly found candidates to the queue. The timer logs this result.
+`gc --dry-run` reports the periodic plan, the legacy
 dangling-image inventory candidates and the last recorded `legacy_recovery` result, when available, without
 changing state. These operator options preserve the client-server protocol version.
 
@@ -2058,15 +2059,24 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   image id and ancestors at release. Old records without it build the plan on retry. GC retains the ancestry of
   tags it has already removed, since another root can still own the tagged image. Optional `parents` retains
   links through inspected images, including peer-held descendants that have already lost the releasing grant's
-  tag. Optional `peer_wait` keeps labelled images whose grant tag was removed for reconsideration after the peer
-  releases them. These entries do not themselves create peer ownership. The optional `retry` object saves
+  tag. Optional `peer_wait` keeps images whose grant tag was removed and any locally owned steps below them
+  that a peer also holds directly. GC reconsiders these entries after the peer releases them. A repeated
+  release preserves this queue and its ancestry for GC. These entries do not
+  themselves create peer ownership. If immediate cleanup runs out of budget after removing a shared image's tag,
+  the deferred record retains its ID and ancestry from before the removal. The optional `retry` object saves
   image identity and ancestry checks, tag order, the cursor and ancestors blocked by a refusal or a peer hold.
   Before untagging or adopting a family, GC inspects the relevant image names within the current turn. A moved
   tag is planned again before it is removed. If an inspect spends the remaining budget, only previously verified
   work can be completed in that turn. The next turn can resume at an independent family while the deferred
   family's ancestors remain pending. A nonzero `build_cache.inspect_budget_deferred` counts the grant turns
   whose final inspect spent the remaining budget.
-  Inspecting a finished peer's pending tags uses the same turn budget during grant cleanup.
+  When that inspect was checking a descendant's names, `build_cache.ancestry_budget_deferred` lists the
+  affected ancestors as `{grant_id, image_id}` entries. The entry is omitted when no ancestry check exhausted
+  the turn. Even a descendant that was previously absent needs a fresh check because its ID can reappear under a name.
+  Inspecting a finished peer's pending tags uses the same turn budget during grant cleanup. GC records
+  completed peer tag lookups in `peer_scan` when the scan needs another turn. Each turn still reads live
+  preparation records and build caches. A fresh name check that finds a pending peer tag on a different
+  image restarts the scan, and the next scan starts over after a cleanup attempt.
   Each pass resumes under the same time limit and atomically saves its progress. A tag whose removal was
   refused has its names and ancestry checked again on the next attempt. GC rotates through grants with pending
   images and through the build cache. A pass starts after the last turn attempted by the previous pass, even

@@ -666,6 +666,12 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: a release retried after a file cleanup failure preserves shared descendants for later image cleanup. (progon-718)
+- Fixed: legacy grant image recovery finds newly orphaned steps even while an unreadable candidate is waiting for retry. (progon-730)
+- Fixed: image cleanup resumes large pending peer tag scans across GC turns so terminal grants in different roots can make progress. (progon-723)
+- Added: GC identifies images whose descendant checks exhaust the cleanup budget. (progon-717)
+- Fixed: the original grant can reclaim untagged build steps after a peer releases its direct hold on them. (progon-719)
+- Fixed: release remembers a shared image after removing its tag even if the image cleanup turn ends immediately afterward. (progon-724)
 - Fixed: image admission excludes folder backing when recorded key images have no verified Docker filesystem, and eviction identifies the directory problem. (progon-767)
 - Fixed: image steps skip Docker filesystem discovery when the local inventory already backs all peer claims. (progon-764)
 - Fixed: preparation records completed image evictions when a later Docker lookup fails, and source-room recovery uses the partial progress. (progon-763)

@@ -523,6 +523,8 @@ pass also removes proven dangling grant build steps using retained history and t
 It can reclaim a finished grant's steps while other grants are active. It checks recorded peer ownership and
 the classic build fence independently of image store housekeeping. The timer logs the `legacy_recovery` result,
 including a skip or error when it cannot proceed. `gc --dry-run` includes the latest recorded result when available.
+If a grant's deferred image ancestry checks exhaust the cleanup turn, `gc` reports the affected grant and
+ancestor image IDs under `build_cache.ancestry_budget_deferred`.
 The classic Docker image store can omit the tag timestamp. A named pull with an absent or changed timestamp stays
 because another client could have pulled the same ID and name again. `owned_images.retained_unproven_pull` in `gc`
 and `gc --dry-run` counts images this check alone kept in that pass, when the count is nonzero.
