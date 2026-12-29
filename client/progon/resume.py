@@ -52,6 +52,14 @@ def _entry(name, path):
     return _encoded([name, mode, content])
 
 
+def snapshot_inputs_key(paths, settings):
+    """Identity of the settings, paths, modes, contents and links that can affect a run's tests."""
+    digest = hashlib.sha256(_encoded(settings))
+    for name in sorted(paths):
+        digest.update(_entry(name, Path(paths[name])))
+    return digest.hexdigest()
+
+
 def _planning_key(profile, selection, narrowing, records, image, history):
     digest = hashlib.sha256(_encoded([_settings(profile, narrowing), _selection(selection)]))
     if image or profile.image_setup or history:

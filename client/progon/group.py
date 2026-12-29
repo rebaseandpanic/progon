@@ -46,9 +46,9 @@ class EmptyMutation:
 def partition(units, parts):
     """Divide [(target, weight)] into `parts` lists of targets, deterministically.
 
-    The heaviest unit goes first to the lightest part (ties: the earlier unit, the
-    an empty part, then the lower part), so the parts' weights end as even as the units allow; within a
-    part the units keep their given order.
+    The heaviest unit goes first, with ties in input order. Assign it to the lightest part,
+    preferring an empty part and then the earlier part in a tie. Within a part the units keep
+    their input order.
     """
     if parts < 2:
         raise UsageError("--split needs at least 2 parts")

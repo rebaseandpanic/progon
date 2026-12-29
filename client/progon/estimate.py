@@ -300,7 +300,7 @@ def _line_sample(path, plan):
                 density = candidates / len(mutants)
                 timing = LineTiming(rate * density, weighted / candidates, weighted, whole_seconds,
                                     len(mutants), density=density)
-        return targets, counts, uncovered, checksums, timing, overhead
+        return targets, counts, uncovered, checksums, timing, overhead, selection.get("split_coverage")
     except (OSError, ValueError, KeyError, TypeError, ArithmeticError, RecursionError):
         return None
 

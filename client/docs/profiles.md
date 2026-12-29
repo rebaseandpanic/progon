@@ -2167,8 +2167,9 @@ locations with no test coverage. The per-scheduled-mutant estimate still informs
 For an interrupted execution timing, the planner also spreads the estimate over the full census, treating explicit
 `NoCoverage` outcomes as having no execution cost and pending outcomes as potential work.
 The complete plan supplies mutant locations for splitting, including for literal source names that begin with two dots.
-When matching saved locations distinguish potential tests from `NoCoverage`, the planner can balance ranges by
-potential tests and estimate each part's time from that balance. Every selected location remains in a part.
+When matching saved locations distinguish potential tests from `NoCoverage`, and the saved test input fingerprint
+matches the current snapshot and runner settings, the planner can balance ranges by potential tests. Older reports
+without the fingerprint and changed inputs use the full census to balance parts. Every selected location remains in a part.
 The early check applies to the command runner, runs without test bail, and plans with one test per mutant
 when no mutation checker can discard work. Use `--no-split` to run a selection as given with a warning
 from available history.
