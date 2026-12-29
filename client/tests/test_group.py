@@ -197,12 +197,13 @@ class GroupCommandTest(unittest.TestCase):
         source = self.root / "api"
         (self.root / "profiles" / "mutation.toml").write_text(
             'schema = 1\nroot = "../api"\n[defaults]\nadapter = "stryker-js"\nimage = "node:24"\n'
-            '[kind.mutation.options]\nsince = "base"\n')
+            '[kind.mutation.options]\nsince = "compare-here"\n')
         for name in ("left.js", "right.js"):
             (source / name).write_text("1;\nexport {};\n")
         git(source, "add", "-A")
         git(source, "commit", "-qm", "base")
-        git(source, "branch", "base")
+        git(source, "branch", "compare-here")
+        base = subprocess.check_output(["git", "-C", str(source), "rev-parse", "compare-here"], text=True).strip()
         for name in ("left.js", "right.js"):
             (source / name).write_text("2;\nexport {};\n")
 
@@ -242,6 +243,7 @@ class GroupCommandTest(unittest.TestCase):
         with mock.patch("progon.orchestrate.start_background", side_effect=lambda config, run: started.append(run)):
             code, out, err = self.run_cli("--group", "--background", "--part", "mutation", "mutation")
         self.assertEqual(code, 0, out + err)
+        self.assertRegex(out, r"(?m)^part 1: .*\b%s\b.*\bcompare-here\b" % base[:12])
         retry, = started
         plan = store.read_json(retry / "plan.json")
         self.assertEqual(plan["selection"]["targets"], ["left.js:1-1", "right.js:1-1"])
