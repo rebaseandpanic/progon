@@ -1949,7 +1949,8 @@ checkpoint. Changes to the image build inputs or the included Git history allow 
 Use `--split auto`
 to plan the parts again. A StrykerJS group can reuse matching outcomes when the same selection is repartitioned.
 An exact retry can carry verified Survived outcomes. The client skips missing, unreadable or oversized checkpoints,
-then tries other matching checkpoints. If a read failure or the remaining `snapshot.max_mib` budget prevents
+then tries other matching checkpoints. It also skips cache entries whose checkpoint metadata cannot be decoded.
+If a read failure or the remaining `snapshot.max_mib` budget prevents
 reuse, the client says so and remeasures. The budget also applies to the merged checkpoint of a repartitioned retry.
 StrykerJS also remeasures mutants whose results only reached the event stream
 before the run stopped. If a group's part timed out, was cancelled or encountered an infrastructure failure, its
