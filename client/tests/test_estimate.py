@@ -730,6 +730,7 @@ class PlanTest(unittest.TestCase):
     def test_stryker_does_not_size_a_retry_from_stale_no_coverage_outcomes(self):
         source = self.root / "large.ts"
         cases = ((["Killed"] * 50 + ["Pending"] * 50, {"phase_timing": (300, 500), "timed_out": True}),
+                 (["Killed"] * 100, {"phase_timing": (300, 1000)}),
                  (["Pending"] * 100, {"budget": (10, 900), "budget_mutants": 100, "original_timeout": 1200}))
         for index, (statuses, timing) in enumerate(cases):
             with self.subTest(timing=timing):
@@ -746,6 +747,25 @@ class PlanTest(unittest.TestCase):
                 self.assertEqual(len(replanned.selections), 19)
                 self.assertEqual(sum(work["weight"] for work in replanned.works), 1000)
 
+    def test_stryker_stale_coverage_blends_the_partial_measurement_over_the_full_census(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-legacy", source, ["Killed"] * 100, 2130)
+        run = self.stryker_history("b-partial", source, ["Killed"] * 8 + ["Pending"] * 2 + ["NoCoverage"] * 90,
+                                   410, phase_timing=(130, 280))
+        self.save_stryker_coverage_inputs(run, source)
+        added = self.root / "large.test.ts"
+        added.write_text("test('covers the rest', coverTheRest);\n")
+        files = {added.name: added}
+
+        # Eight measured mutants at 35 s and 92 at the 20 s reference give a
+        # 21.2 s fit estimate and 2120 s of expected execution.
+        tight = self.stryker_plan(source, 151, files=files)
+        self.assertFalse(tight.grouped)
+        self.assertTrue(any("setup" in line and "raise --timeout" in line for line in tight.lines))
+        self.assertTrue(self.stryker_plan(source, 152, files=files).grouped)
+        self.assertFalse(self.stryker_plan(source, 3800, files=files).grouped)
+
     def test_stryker_keeps_explicit_parts_when_only_one_line_can_run_tests(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 100)
@@ -758,6 +778,55 @@ class PlanTest(unittest.TestCase):
         self.assertEqual([work["weight"] for work in plan.works], [50, 50])
         self.assertCountEqual([target for part in plan.selections for target in part["targets"]],
                               ["large.ts:1-50", "large.ts:51-100"])
+
+    def test_stryker_split_accumulates_uncovered_mutants_sharing_a_start_line(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 5)
+        run = self.stryker_history("budget-refusal", source, ["NoCoverage", "NoCoverage", "Pending", "Pending"],
+                                   300, budget=(10, 900), budget_mutants=2, original_timeout=1200)
+        path = run / "report.json"
+        report = model.read_report(path)
+        locations = ((1, 1), (1, 2), (4, 4), (5, 5))
+        for mutant, (first, last) in zip(report["mutation"]["mutants"], locations):
+            mutant["location"]["start"]["line"] = first
+            mutant["location"]["end"]["line"] = last
+        model.write_report(path, report)
+        self.save_stryker_coverage_inputs(run, source)
+
+        plan = self.stryker_plan(source, 1200, split=2)
+
+        self.assertCountEqual([target for part in plan.selections for target in part["targets"]],
+                              ["large.ts:1-4", "large.ts:5-5"])
+        self.assertCountEqual([work["weight"] for work in plan.works], [3, 1])
+
+    def test_stryker_uses_the_census_when_no_mutants_can_run_or_no_timing_is_known(self):
+        source = self.root / "large.ts"
+        for timed in (False, True):
+            with self.subTest(timed=timed):
+                source.write_text(f"x += {int(timed)};\n" * 8)
+                if timed:
+                    self.stryker_history("older-phase", source, ["Killed"] * 8, 460, phase_timing=(300, 160))
+                statuses = ["NoCoverage"] * 8 if timed else ["Pending"] * 2 + ["NoCoverage"] * 6
+                run = self.stryker_history(f"recent-{int(timed)}", source, statuses, 300)
+                self.save_stryker_coverage_inputs(run, source)
+
+                plan = self.stryker_plan(source, 1200, split=2)
+
+                self.assertCountEqual([target for part in plan.selections for target in part["targets"]],
+                                      ["large.ts:1-4", "large.ts:5-8"])
+                self.assertEqual([work["weight"] for work in plan.works], [4, 4])
+
+    def test_stryker_does_not_use_census_boundaries_to_split_one_scheduled_test_automatically(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        run = self.stryker_history("budget-refusal", source, ["Pending"] + ["NoCoverage"] * 9,
+                                   300, budget=(70, 50), budget_mutants=1, original_timeout=350)
+        self.save_stryker_coverage_inputs(run, source)
+
+        plan = self.stryker_plan(source, 400)
+
+        self.assertFalse(plan.grouped)
+        self.assertEqual(plan.works, [{"weight": 10, "basis": "mutants"}])
 
     def test_stryker_treats_a_renamed_test_input_as_changed_coverage(self):
         source = self.root / "large.ts"
@@ -1046,6 +1115,90 @@ class PlanTest(unittest.TestCase):
                 self.assertFalse(plan.grouped)
                 self.assertEqual(plan.selections[0]["targets"], ["large.ts"])
                 self.assertTrue(any("setup" in line and "raise --timeout" in line for line in plan.lines))
+
+    def test_stryker_complete_phase_checks_one_tested_mutant_against_the_budget(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        run = self.stryker_history("complete", source, ["Killed"] * 10 + ["NoCoverage"] * 90, 480,
+                                   phase_timing=(130, 350))
+        self.save_stryker_coverage_inputs(run, source)
+
+        # A tested mutant took 35 s. The unchanged census still costs 350 s, not 3500 s.
+        tight = self.stryker_plan(source, 160)
+        self.assertFalse(tight.grouped)
+        self.assertTrue(any("setup" in line and "raise --timeout" in line for line in tight.lines))
+        self.assertFalse(self.stryker_plan(source, 730).grouped)
+
+    def test_stryker_partial_phase_uses_blended_fit_rate_with_or_without_uncovered_mutants(self):
+        source = self.root / "large.ts"
+        for uncovered in (0, 1):
+            with self.subTest(uncovered=uncovered):
+                source.write_text(f"x += {uncovered};\n" * 100)
+                self.stryker_history(f"legacy-{uncovered}", source, ["Killed"] * 100, 1130)
+                self.stryker_history(f"partial-{uncovered}", source,
+                                     ["Killed"] * 10 + ["Pending"] * (90 - uncovered) + ["NoCoverage"] * uncovered,
+                                     480, phase_timing=(130, 350))
+
+                plan = self.stryker_plan(source, 160)
+
+                self.assertTrue(plan.grouped)
+                self.assertEqual(sum(work["weight"] for work in plan.works), 100)
+
+    def test_stryker_fit_blends_samples_in_tested_mutant_units(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-sparse", source, ["Killed"] * 10 + ["NoCoverage"] * 90, 480,
+                             phase_timing=(130, 350))
+        self.stryker_history("b-dense", source, ["Killed"] * 5, 330, phase_timing=(130, 200),
+                             target="large.ts:1-5")
+
+        # Even the slower dense sample takes 40 s per tested mutant, within the 270 s left.
+        plan = self.stryker_plan(source, 400)
+
+        self.assertTrue(plan.grouped)
+        self.assertEqual(sum(work["weight"] for work in plan.works), 100)
+
+    def test_stryker_fit_with_legacy_only_uses_its_tested_mutant_share(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-legacy", source, ["Killed"] * 10 + ["NoCoverage"] * 90, 480)
+        self.stryker_history("b-partial", source, ["Killed"] * 5 + ["Pending"] * 5 + ["NoCoverage"] * 90, 305,
+                             phase_timing=(130, 175))
+
+        # Both samples took 35 s per mutant with tests, over the remaining 30 s.
+        plan = self.stryker_plan(source, 160)
+
+        self.assertFalse(plan.grouped)
+        self.assertTrue(any("setup" in line and "raise --timeout" in line for line in plan.lines))
+
+    def test_stryker_fit_blends_a_slower_partial_phase_into_its_legacy_reference(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-legacy", source, ["Killed"] * 100, 1130)
+        self.stryker_history("b-partial", source, ["Killed"] * 8 + ["Pending"] * 2 + ["NoCoverage"] * 90, 410,
+                             phase_timing=(130, 280))
+
+        # A phase at 35 s covers eight of the ten scheduled mutants. Its 30 s
+        # blended rate is just above the 29 s left for a test.
+        tight = self.stryker_plan(source, 159)
+        self.assertFalse(tight.grouped)
+        self.assertTrue(any("setup" in line and "raise --timeout" in line for line in tight.lines))
+        self.assertTrue(self.stryker_plan(source, 161).grouped)
+
+    def test_stryker_complete_census_with_uncovered_mutants_is_a_full_scope_reference(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-legacy", source, ["Killed"] * 100, 1130)
+        self.stryker_history("b-complete", source, ["Killed"] * 10 + ["NoCoverage"] * 90, 480,
+                             phase_timing=(130, 350))
+        self.stryker_history("c-partial", source, ["Killed"] * 5 + ["Pending"] * 5 + ["NoCoverage"] * 90, 305,
+                             phase_timing=(130, 175))
+
+        # The complete phase covers the whole census. Its 350 s fit inside the fill target of 360 s.
+        plan = self.stryker_plan(source, 730)
+
+        self.assertFalse(plan.grouped)
+        self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
 
     def test_stryker_weights_narrow_phase_timings_by_the_current_selection(self):
         source = self.root / "large.ts"

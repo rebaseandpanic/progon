@@ -1031,7 +1031,7 @@ def cmd_show(config, args):
         if as_json:
             _emit(json.dumps(_infra_object(report), indent=1, ensure_ascii=False))
             return 0
-        for line in infra_lines(report):
+        for line in infra_lines(report, run_id=run_dir.name):
             _emit(line)
         return 0
     if selector.only("--failed"):
@@ -1297,7 +1297,7 @@ def _show_group(config, group_dir, selector, as_json):
                 _emit("part %d %s: no report (%s)" % (part.number, part.run_id, part.status))
                 continue
             _emit("part %d %s:" % (part.number, part.run_id))
-            for line in infra_lines(part.report):
+            for line in infra_lines(part.report, run_id=part.run_id):
                 _emit("  " + line)
         return 0
     if selector.only("--failed"):

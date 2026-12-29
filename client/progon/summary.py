@@ -471,11 +471,11 @@ def stage_tail(stage, count, drop_reason=True):
     return [line if n == 1 else "%s  \u00d7%d" % (line, n) for i, (line, n) in enumerate(runs) if i in chosen]
 
 
-def infra_lines(report):
+def infra_lines(report, *, run_id=None):
     """`show --infra`: where the run ran, each failed stage with its log tail, and the grant diagnostics digest."""
     meta = report["meta"]
     vm = model.vm_text(meta.get("vm"), meta.get("vm_host"))
-    lines = ["run %s: %s, grant %s" % (meta["run_id"], vm or "no VM", meta.get("grant_id") or "none")]
+    lines = ["run %s: %s, grant %s" % (meta.get("run_id") or run_id, vm or "no VM", meta.get("grant_id") or "none")]
     if meta.get("cleanup"):
         lines[0] += ", cleanup %s" % meta["cleanup"]
     failed = [stage for stage in report["stages"] if stage["status"] == "fail"]
@@ -1322,7 +1322,7 @@ def build_log_lines(run_dir, report):
     image_build = meta.get("image_build")
     if not image_build:
         return ["run %s has no image stage: its kind builds no image (image_build), or the stage never began"
-                % meta.get("run_id")]
+                % (meta.get("run_id") or Path(run_dir).name)]
     images = {image["folder"]: image for image in image_build.get("images") or []}
     logs = {log["folder"]: log for log in image_build.get("logs") or []}
     error = image_build.get("error") or {}

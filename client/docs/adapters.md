@@ -365,6 +365,10 @@ its failure details arrive. While a modern test header is open, a
 legacy-shaped description needs a matching class or a failure heading to
 displace it. The timeout omits `lastActiveTest` if the active description
 cannot be normalized.
+Older unittest versions can leave a subtest's parent header on the same line
+as the next test. In a timed-out text report and in live progress, a qualified
+header with its own separator supplies the next result or active test. A
+joined standalone header still needs a corroborating docstring.
 While a test is open, `Connecting ... ok` could be output or an appended
 result. The same applies when it follows the opening separator on the
 test's own line. A later bare result takes precedence. The next qualified test or a

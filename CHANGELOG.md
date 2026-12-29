@@ -8,6 +8,9 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: text-only unittest reports and live progress attribute results after inline legacy headers to the last test in the line. (progon-842)
+- Fixed: StrykerJS uses tested mutants to check whether one can fit after setup and adjusts split sizing when earlier coverage is stale. (progon-848)
+- Fixed: malformed cached diagnostics no longer interrupt `progon show <group> --infra` or `--build-log` for healthy parts. (progon-847)
 - Fixed: `progon list` shows unknown elapsed time when a cached report has a null duration. (progon-835)
 - Fixed: `progon list` skips a run retired by cache cleanup between reading its plan and reading its report. (progon-829)
 - Fixed: split mutation retries skip cached checkpoint metadata in deeply nested JSON and can reuse other checkpoints. (progon-826)

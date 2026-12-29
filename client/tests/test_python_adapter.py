@@ -160,6 +160,36 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                 self.assertEqual(timeout["rawStatus"], "timeout")
                 self.assertEqual(timeout["extra"].get("lastActiveTest"), active)
 
+    def test_timeout_attributes_inline_joined_legacy_headers_to_the_tail(self):
+        prefix = "PROGON-FILE tests\ntest_a (pkg.mod.A) ... test_b (pkg.mod.B) ... "
+        for tail, expected, active in (
+                ("ok\ntest_c (pkg.mod.C) ... waiting\n",
+                 ("pkg.mod.B", model.PASSED, "pkg.mod.B.test_b"), "pkg.mod.C.test_c"),
+                ("waiting\nFAIL\n", ("pkg.mod.B", model.FAILED, None), None),
+                ("waiting\n", None, "pkg.mod.B.test_b"),
+                ("test_c (pkg.mod.C) ... ok\n", ("pkg.mod.C", model.PASSED, "pkg.mod.C.test_c"), None)):
+            with self.subTest(tail=tail):
+                *results, timeout = parse_stream(prefix + tail + "PROGON-EXIT 124\n", by_module=True)
+
+                self.assertEqual([(t["name"], t["status"], t["extra"].get("key")) for t in results],
+                                 [expected] if expected else [])
+                self.assertEqual(timeout["rawStatus"], "timeout")
+                self.assertEqual(timeout["extra"].get("lastActiveTest"), active)
+
+    def test_inline_legacy_join_settles_the_previous_open_tests_result(self):
+        for header, name in (("test_z (m.Z)", "m.Z"), ("test_z (pkg.C.test_z)", "C.test_z")):
+            with self.subTest(header=header):
+                stream = (f"PROGON-FILE tests\n{header} ... \nConnecting ... ok\n"
+                          "test_a (m.A) ... test_b (m.B) ... ok\nPROGON-EXIT 124\n")
+
+                previous, joined, timeout = parse_stream(stream, by_module=True)
+
+                self.assertEqual((previous["name"], previous["status"], previous["extra"]["unsure"]),
+                                 (name, model.PASSED, True))
+                self.assertEqual((joined["name"], joined["status"], joined["extra"]["key"]),
+                                 ("m.B", model.PASSED, "m.B.test_b"))
+                self.assertEqual(timeout["rawStatus"], "timeout")
+
     def test_modern_subtest_keeps_its_parent_when_output_starts_like_the_next_header(self):
         text = ("PROGON-FILE tests\ntest_a (m.A.test_a) ... test_b (m.B.test_b)\n"
                 "  test_a (m.A.test_a) (i=1) ... FAIL\n"
@@ -262,6 +292,72 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                     self.assertEqual(result["name"], "C.test_a")
                 else:
                     self.assertEqual(result["rawStatus"], "count-mismatch")
+
+    def test_text_fixture_errors_keep_their_module_and_do_not_spend_the_test_count(self):
+        for header, suite in (("setUpClass (pkg.mod.C)", "pkg.mod"),
+                              ("tearDownClass (pkg.mod.C)", "pkg.mod"),
+                              ("setUpModule (pkg.mod.cases)", "pkg.mod.cases"),
+                              ("tearDownModule (pkg.mod.cases)", "pkg.mod.cases")):
+            with self.subTest(header=header):
+                result_line = "test_a (pkg.mod.other.C.test_a) ... "
+                if header.startswith("tearDown"):
+                    progress = result_line + f"ok\n{header} ... ERROR\n"
+                else:
+                    progress = f"{header} ... ERROR\n{result_line}working\nWrite ... ok\n"
+                failed, passed = sorted(parse_stream(
+                    "PROGON-FILE tests\n" + progress + "Ran 1 test in 0.0s\nPROGON-EXIT 1\n",
+                    by_module=True), key=lambda test: test["status"])
+
+                self.assertEqual((failed["name"], failed["suite"], failed["rawStatus"]), (header, [suite], "ERROR"))
+                self.assertEqual((passed["name"], passed["status"]), ("C.test_a", model.PASSED))
+
+    def test_legacy_and_modern_short_names_keep_their_reported_identity(self):
+        for header, name, key in (
+                ("test_a (deep.pkg.mod.C)", "deep.pkg.mod.C", "deep.pkg.mod.C.test_a"),
+                ("test_a (deep.pkg.mod.C.test_a)", "C.test_a", "deep.pkg.mod.C.test_a"),
+                ("test_a (C.test_a)", "C.test_a", "C.test_a"),
+                ("test_a (C)", "C", "C.test_a")):
+            with self.subTest(header=header):
+                result, = parse_stream("PROGON-FILE tests\n" + header + " ... ok\nRan 1 test in 0.0s\n"
+                                       "PROGON-EXIT 0\n", by_module=True)
+
+                self.assertEqual((result["name"], result["extra"]["key"]), (name, key))
+
+    def test_docstring_failure_section_retains_traceback_and_body_dashes(self):
+        heading = "test_write (pkg.mod.C.test_write)"
+        separator, dashes = "=" * 70 + "\n", "-" * 70 + "\n"
+        trace = ("Traceback (most recent call last):\n"
+                 '  File "pkg/mod.py", line 17, in test_write\n'
+                 "RuntimeError: write failed\n")
+        for docstring in ("", "Writes a row.\n"):
+            with self.subTest(docstring=docstring):
+                stream = (f"PROGON-FILE tests\n{heading} ... ERROR\n{separator}ERROR: {heading}\n"
+                          f"{docstring}{dashes}{trace}{dashes}output after the error\n"
+                          f"{dashes}Ran 1 test in 0.0s\nPROGON-EXIT 1\n")
+
+                failed, = parse_stream(stream, by_module=True)
+
+                self.assertEqual((failed["filePath"], failed["line"]), ("pkg/mod.py", 17))
+                self.assertEqual(failed["trace"].splitlines()[-2:], [dashes.rstrip(), "output after the error"])
+
+    def test_truncated_legacy_subtest_section_requires_its_body_delimiter(self):
+        heading = "test_a (pkg.mod.A)"
+        separator, dashes = "=" * 70 + "\n", "-" * 70 + "\n"
+        prefix = (f"PROGON-FILE tests\n{heading} ... Connecting ... ok\n"
+                  "test_b (pkg.mod.B) ... waiting\n")
+        for section, passed in (
+                (separator, True),
+                (f"{separator}FAIL: {heading} (i=1)\n", True),
+                (f"{separator}FAIL: {heading} (i=1)\nChecks a row.\n", True),
+                (f"{separator}FAIL: {heading} (i=1)\nChecks a row.\n{dashes}", False),
+                (f"{separator}FAIL: {heading} (i=1)\n{dashes}", False),
+                (f"{separator}FAIL: {heading} (i=1)\n{dashes}AssertionError: different\n{dashes}", False)):
+            with self.subTest(section=section):
+                *results, timeout = parse_stream(prefix + section + "PROGON-EXIT 124\n", by_module=True)
+
+                self.assertEqual([(t["name"], t["status"]) for t in results],
+                                 [("pkg.mod.A", model.PASSED)] if passed else [])
+                self.assertEqual(timeout["extra"].get("lastActiveTest"), "pkg.mod.B.test_b")
 
     def test_confirmed_appended_result_counts_as_one_test(self):
         prefix = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... ok\n"
@@ -963,6 +1059,18 @@ class PythonProgressTest(unittest.TestCase):
 
                 self.assertEqual(failures, expected)
                 self.assertEqual(counts["tests"], ("0", str(len(expected)), "0", "1"))
+
+    def test_unittest_live_failure_uses_the_last_inline_legacy_header(self):
+        for tail, expected in ((b"FAIL\n", "test_b (m.B)"),
+                               (b"waiting\nERROR\n", "test_b (m.B)"),
+                               (b"test_c (m.C) ... FAIL\n", "test_c (m.C)")):
+            with self.subTest(tail=tail):
+                stream = b"PROGON-FILE tests\ntest_a (m.A) ... test_b (m.B) ... " + tail + b"PROGON-EXIT 124\n"
+
+                counts, failures = self.filter(stream, "unittest")
+
+                self.assertEqual(counts["tests"], ("0", "1", "0", "1"))
+                self.assertEqual(failures, ["tests\t" + expected])
 
     def test_unittest_ellipsis_output_preserves_the_live_failure_name(self):
         for output, following, expected_name, passed in (
