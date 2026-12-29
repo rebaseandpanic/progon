@@ -570,6 +570,37 @@ class GroupResultTest(unittest.TestCase):
             self.show_build_log(as_json=True)
         self.assertIn("--build-log", str(caught.exception))
 
+    def test_a_part_with_malformed_build_log_metadata_leaves_the_next_log_visible(self):
+        self.image_build_part("a")
+        self.image_build_part("b")
+        first, second = [part["run_id"] for part in self.info["parts"]]
+        damaged = self.runs / first / "report.json"
+        report = model.read_report(damaged)
+        build = report["meta"]["image_build"]
+        for fields in ({"logs": "log"}, {"logs": {}}, {"logs": ["log"]}, {"logs": [{"size": 20}]},
+                       {"logs": [{"folder": "ci", "size": 20}], "log_incomplete": ["ci"]},
+                       {"logs": [{"folder": "invalid folder", "kept": 3, "size": 10}]},
+                       {"logs": [{"folder": "ci", "kept": False, "size": 10}]},
+                       {"logs": [{"folder": "ci", "kept": 0, "size": False}]},
+                       {"logs": [{"folder": "ci", "kept": 11, "size": 10}]},
+                       {"log_incomplete": 3}, {"log_incomplete": [None]}, {"final": []},
+                       {"error": {"folder": []}}, {"error": {"folder": "invalid folder"}}):
+            with self.subTest(fields=fields):
+                model.write_report(damaged, dict(report, meta=dict(report["meta"], image_build=dict(build, **fields))))
+
+                code, lines = self.show_build_log()
+
+                self.assertEqual(code, 0)
+                self.assertTrue(any(line.startswith("part 1 " + first + ": no report") for line in lines))
+                self.assertTrue(any(line.startswith("part 2 " + second + ":") for line in lines))
+                self.assertTrue(any("b" * 64 in line for line in lines))
+
+        failed_build = {"error": {"code": "image_build_failed", "folder": "ci", "tail": ["Step 1 failed"]}}
+        model.write_report(damaged, dict(report, meta=dict(report["meta"], image_build=failed_build)))
+        code, lines = self.show_build_log()
+        self.assertEqual(code, 0)
+        self.assertTrue(any(line.endswith("Step 1 failed") for line in lines))
+
     def test_the_image_the_parts_ran_on(self):
         image = {"reference": "golang:1.27", "id": "sha256:" + "a" * 64, "digest": "golang@sha256:" + "b" * 64,
                  "checked_at": "2026-11-29T10:00:00+00:00", "refreshed": False}
@@ -867,25 +898,42 @@ class GroupCountsTest(unittest.TestCase):
         cases = (
             ("seconds", "10"), ("tool", {"name": "mutmut", "version": []}),
             ("image", "busybox"), ("image", {"reference": "busybox", "id": 12}),
+            ("image", {"reference": "busybox", "digest": []}),
+            ("image", {"reference": "busybox", "check_failed": []}),
             ("image_build", {"images": ["base"]}),
+            ("image_build", {"images": [{}]}),
             ("image_build", {"images": [{"folder": "base", "key": []}]}),
+            ("image_build", {"images": [{"folder": "base", "result": []}]}),
+            ("image_build", {"images": [{"folder": "base", "seconds": "10"}]}),
             ("image_build", {"error": ["failed"]}),
             ("image_build", {"error": {"tail": [None]}}),
-            ("warnings", 123), ("warnings", [123]),
+            ("warnings", 123), ("warnings", [123]), ("memory_advice", []),
             ("death", {"cause": "killed", "observations": [None]}),
             ("files", "logs"), ("files", {"total": 1, "files": [{}]}),
+            ("files", {"dir": []}), ("files", {"incomplete": []}), ("files", {"not_placed": []}),
             ("files", {"total": True}), ("files", {"unmatched": [None]}),
             ("files", {"incomplete": "truncated", "skipped": [{"path": "a"}]}),
             ("vm", {"name": "VM"}), ("vm_host", ["host"]),
             ("runner_memory", {"state": "final", "peak": 1, "limit": "max", "oom_kills": "one"}),
             ("runner_memory", {"state": "final", "peak": 1, "limit": "max"}),
+            ("runner_memory", {"state": "last_known", "limit": "max"}),
+            ("runner_memory", {"state": "last_known", "peak": 1}),
+            ("runner_memory", {"state": "final", "peak": 1, "limit": "max", "oom_kills": 0, "oom_kills_test": "one"}),
             ("runner_memory", {"state": "last_known", "peak": 1, "limit": "unknown"}),
             ("runner_cpu", dict(measured_cpu, throttled_share="half")),
+            ("runner_cpu", dict(measured_cpu, throttled_share=-0.1)),
+            ("runner_cpu", dict(measured_cpu, throttled_share=1.1)),
             ("runner_cpu", dict(measured_cpu, pressure=-0.1)),
+            ("runner_cpu", dict(measured_cpu, pressure=1.1)),
+            ("runner_cpu", dict(measured_cpu, host_pressure=-0.1)),
             ("runner_cpu", dict(measured_cpu, host_pressure=1.1)),
+            ("runner_cpu", dict(measured_cpu, seconds=None)),
+            ("runner_cpu", dict(measured_cpu, scope=[])),
             ("runner_cpu", dict(measured_cpu, periods=None)),
-            ("runner_cpu", {key: value for key, value in measured_cpu.items() if key != "throttled_seconds"}),
         )
+        cases += tuple(("runner_cpu", {key: value for key, value in measured_cpu.items() if key != missing})
+                       for missing in ("scope", "seconds", "throttled_share", "pressure", "host_pressure",
+                                       "throttled_seconds"))
         for field, value in cases:
             with self.subTest(field=field, value=value):
                 model.write_report(damaged, dict(report, meta=dict(report["meta"], **{field: value})))
@@ -906,6 +954,67 @@ class GroupCountsTest(unittest.TestCase):
         model.write_report(damaged, dict(report, meta=dict(legacy, runner_cpu=measured_cpu)))
         rows = json.loads(self.show("--survived", "--json"))["mutants"]
         self.assertEqual([row["part"] for row in rows], [1, 2])
+
+    def test_group_infra_keeps_healthy_siblings_when_optional_diagnostics_are_damaged(self):
+        self.add_part(self.per_mutant(["Survived"], 1, model.COMPLETE))
+        self.add_part(self.per_mutant(["Survived"], 1, model.COMPLETE))
+        first, second = [part["run_id"] for part in self.info["parts"]]
+        damaged = self.runs / first / "report.json"
+        report = model.read_report(damaged)
+        cases = (
+            ("run_id", []),
+            ("export", "export"), ("export", {"declared": 1}),
+            ("export", {"marker": "partial"}), ("export", {"marker": {"unmatched": [1]}}),
+            ("export", {"marker": {"skipped": {}}}),
+            ("export", {"marker": {"changed": [{}]}}), ("export", {"marker": {"changed": [[]]}}),
+            ("export", {"marker": {"skipped_total": "5"}}), ("export", {"marker": {"skipped_total": -1}}),
+            ("broker", "broker"), ("broker", {"refused": "one"}), ("broker", {"refused": 1, "dropped": False}),
+            ("broker", {"refused": 1, "by": [], "dropped": "no"}),
+            ("broker", {"refused": 1, "by": [["budget_exceeded", 403]], "dropped": False}),
+            ("broker", {"refused": 1, "by": [], "dropped": False, "relay": {"events": 1}}),
+            ("broker", {"refused": 0, "benign": [[1, 404, 3]]}),
+            ("broker", {"refused": 0, "benign": [["not_found", 404, -3]]}),
+            ("broker", {"refused": 0, "latest": [1]}), ("broker", {"refused": 0, "containers": [1]}),
+            ("runner_cpu", {"state": "corrupt"}),
+        )
+        cases += tuple((field, []) for field in ("image", "image_build", "death", "files", "runner_memory",
+                                                 "runner_cpu", "export", "broker"))
+        for field, value in cases:
+            with self.subTest(field=field, value=value):
+                model.write_report(damaged, dict(report, meta=dict(report["meta"], **{field: value})))
+
+                self.assertIn("run " + second, self.show("--infra"))
+                view = json.loads(self.show("--infra", "--json"))
+                self.assertIsNone(view["parts"][0]["infra"])
+                self.assertIsNotNone(view["parts"][1]["infra"])
+                failure, = json.loads(self.show("--failed", "--json"))["stages"]
+                self.assertEqual((failure["part"], failure["reason_code"]), (1, "unreadable_report"))
+
+        # Older cached parts may omit their own identifier and optional fields inside the diagnostics.
+        broker = {"refused": 4, "by": [["budget_exceeded", 403, 4]], "dropped": False,
+                  "benign": [["not_found", 404, 3]]}
+        with_relay = dict(broker, by=[["budget_exceeded", 403, 3], ["relay_busy", None, 1]],
+                          relay={"events": 1, "connections": 7})
+        for state, digest, shown, changed in (
+                ("none", broker, "budget_exceeded 403 ×4", ["repo/result"]),
+                ("unavailable", with_relay, "7 relay connection(s)", [{"path": "repo/result"}])):
+            with self.subTest(state=state):
+                legacy = {"export": {"marker": {"changed": changed}}, "broker": digest,
+                          "runner_cpu": {"state": state}}
+                model.write_report(damaged, dict(report, meta=legacy))
+                view = self.show("--infra")
+                self.assertIn("run " + first, view)
+                self.assertIn("run " + second, view)
+                self.assertIn("not_found 404 ×3", view)
+                self.assertIn(shown, view)
+                part = json.loads(self.show("--infra", "--json"))["parts"][0]
+                self.assertEqual(part["infra"]["runner_cpu"]["state"], state)
+
+        missing_files = {"marker": {"skipped_total": 2}}
+        model.write_report(damaged, dict(report, meta=dict(report["meta"], export=missing_files)))
+        view = self.show("--infra")
+        self.assertIn("2 declared file(s) skipped", view)
+        self.assertIn("run " + second, view)
 
     def test_a_group_of_counters_makes_up_no_reason_why_none_ran(self):
         self.add_part(model.new_mutation("t", [], model.COUNTER, "counter", plan_size=4, done=2))

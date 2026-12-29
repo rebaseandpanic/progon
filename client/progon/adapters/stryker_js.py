@@ -175,7 +175,9 @@ def _observed_lines(history, local, checksums, requested, coverage_key):
     legacy_counts = Counter()
     overhead, census_size = 0, 0
     current_coverage = None
-    missing = {(path, first, last) for path, spans in requested.items() for first, last in spans}
+    requested_spans = {(path, first, last) for path, spans in requested.items() for first, last in spans}
+    missing = requested_spans.copy()
+    full_phase = False
     for checked, sample in enumerate(history, 1):
         if sample is not None:
             patterns, counts, uncovered, previous, timing, setup, saved_coverage = sample
@@ -206,6 +208,9 @@ def _observed_lines(history, local, checksums, requested, coverage_key):
                     if not timings:
                         overhead = setup
                     timings.append(timing)
+                    if not full_phase and timing.complete_rate is not None and timing.fraction == 1:
+                        full_phase = all(any(a <= first <= last <= b for a, b in matching.get(path, ()))
+                                         for path, first, last in requested_spans)
             covered = {(path, first, last) for path, first, last in missing
                        if any(a <= first <= last <= b for a, b in matching.get(path, ()))}
             for path, first, last in covered:
@@ -225,12 +230,12 @@ def _observed_lines(history, local, checksums, requested, coverage_key):
         if not missing:
             if checked >= TIMING_LOOKBACK and len(timings) + len(inclusive_timings) >= HISTORY:
                 break
-            if len(timings) == HISTORY:
-                reference_size, reference_fraction, _ = max(map(_timing_rank, timings))
-                if legacy_counts[False] == HISTORY or (reference_fraction == 1 and reference_size >= census_size):
-                    break
+            if len(timings) == HISTORY and (legacy_counts[False] == HISTORY or full_phase):
+                break
     if missing:
         return {}, {}, {}, [], [], 0, 0, None
+    if full_phase:
+        inclusive_timings = []
     return weights, testable, crossing, timings, inclusive_timings, overhead, census_size, current_coverage
 
 
@@ -247,8 +252,9 @@ def _representative_rate(timings, inclusive_timings, overhead, census_size):
         return None, 0, None
     reference_timing = max(timings, key=_timing_rank)
     reference_size, reference_fraction, reference = _timing_rank(reference_timing)
-    narrow_reference = (reference_fraction == 1 and 0 < reference_size < census_size
+    narrow_reference = (reference_fraction == 1 and reference_timing.census < census_size
                         and reference_timing.projected_rate is None)
+    tested_reference = reference_timing.projected_rate or reference / reference_timing.density
     legacy_references = []
     for timing in inclusive_timings:
         size = round(timing.size)
@@ -260,23 +266,23 @@ def _representative_rate(timings, inclusive_timings, overhead, census_size):
             # spent outside the runner cannot inflate the legacy reference.
             execution_rate = min(timing.rate, (timing.elapsed - overhead) / timing.size * timing.density)
             if execution_rate > 0:
-                legacy_references.append((size, timing.fraction, execution_rate))
+                legacy_references.append((size, timing.fraction, execution_rate, execution_rate / timing.density))
     if legacy_references:
-        _, _, reference = max(legacy_references)
+        _, _, reference, tested_reference = max(legacy_references)
     # Apply a partial report's observed rate to the share it measured. Estimate the
     # rest from a more representative sample if there is one.
-    candidates = []
+    candidates, tested_candidates = [], []
     for timing in timings:
         fraction = timing.fraction
         if legacy_references:
             # Even a complete sample of a smaller range leaves the rest of the selection unmeasured.
             fraction *= min(1, timing.census / census_size)
         candidates.append(reference + (timing.rate - reference) * fraction)
+        tested_rate = timing.projected_rate or timing.rate / timing.density
+        tested_candidates.append(tested_reference + (tested_rate - tested_reference) * fraction)
     rate = max(candidates)
-    scheduled_rate = max(timing.projected_rate or (timing.rate / timing.density
-                                                   if timing.fraction == 1 or timing.density < 1 else 0)
-                         for timing in timings)
-    return rate, len(timings) + len(legacy_references), max(rate, scheduled_rate)
+    scheduled_rate = max(timing.projected_rate or timing.complete_rate or 0 for timing in timings)
+    return rate, len(timings) + len(legacy_references), max(max(tested_candidates), scheduled_rate)
 
 
 def _line_parts(ranges, weights, cut_weights, capacity, crossing):

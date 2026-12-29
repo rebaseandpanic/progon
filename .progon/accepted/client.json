@@ -2325,6 +2325,50 @@
       "run": "client-mutation-20261229-055412-895e"
     },
     {
+      "date": "2026-12-29T21:37:40Z",
+      "digest": "sha256:ccbc1ca7f0412e12108d754ff267c54ca5abe54b7d53276b8db514dce51698f0",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c8ef5af7c52cc07250b208e2245089fb438631d232823e294dcd908c8f496e18",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    method = desc.partition(\" \")[0]",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 6,
+            "whole_lines": true
+          },
+          "replacement": "    method = desc.rpartition(\" \")[0]",
+          "scope": "progon.adapters.python.x__legacy_join",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rccbc1ca7f0412e12108d754ff267c54ca5abe54b7d53276b8db514dce51698f0",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 732,
+        "mutator": "mutmut",
+        "replacement": "    method = desc.rpartition(\" \")[0]",
+        "source": "    method = desc.partition(\" \")[0]"
+      },
+      "reason": "A recognized unittest header has one space between the method and its target, so either partition selects the same method. Unrecognized headers are rejected before it is used.",
+      "run": "client-mutation-20261229-203156-e2b4-p1"
+    },
+    {
       "date": "2026-12-29T09:05:20Z",
       "digest": "sha256:b23b5b655fbc6a93fc76b24a536c0c52f874b73a0a732fc322827687e8d7793f",
       "fingerprint": {
@@ -2589,6 +2633,226 @@
       "run": "client-mutation-20261229-055412-895e"
     },
     {
+      "date": "2026-12-29T21:37:41Z",
+      "digest": "sha256:a344912b2bf2c259f6f89f9f05505adcbe73f20371319ae66c668120fd58e74c",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                       executed=sum(1 for t in from_records if t[\"status\"] != model.SKIPPED), by_module=by_module)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 24,
+            "whole_lines": true
+          },
+          "replacement": "                       executed=sum(2 for t in from_records if t[\"status\"] != model.SKIPPED), by_module=by_module)",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra344912b2bf2c259f6f89f9f05505adcbe73f20371319ae66c668120fd58e74c",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 779,
+        "mutator": "mutmut",
+        "replacement": "                       executed=sum(2 for t in from_records if t[\"status\"] != model.SKIPPED), by_module=by_module)",
+        "source": "                       executed=sum(1 for t in from_records if t[\"status\"] != model.SKIPPED), by_module=by_module)"
+      },
+      "reason": "The execution count is used only to distinguish zero from nonzero. These changes keep it zero until a counted test has executed, and nonzero afterward.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
+      "date": "2026-12-29T21:37:42Z",
+      "digest": "sha256:1041ae9040588e2a1e4eb9e87e9ddd8af95079f29c8f727a86b9ffbf703d5ef5",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        header = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 28,
+            "whole_lines": true
+          },
+          "replacement": "        header = \"\"",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r1041ae9040588e2a1e4eb9e87e9ddd8af95079f29c8f727a86b9ffbf703d5ef5",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 783,
+        "mutator": "mutmut",
+        "replacement": "        header = \"\"",
+        "source": "        header = None"
+      },
+      "reason": "Both an empty description and None mean there is no header. The optional doctest lookup on empty text still returns no identifier.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
+      "date": "2026-12-29T21:37:44Z",
+      "digest": "sha256:938d52f1259b17345cd8d7ab71c86b70d2478d1abc64606650086ee4593d8912",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        subtest_parent = None  # a confirmed parent, kept across tentative custom openings",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 31,
+            "whole_lines": true
+          },
+          "replacement": "        subtest_parent = \"\"  # a confirmed parent, kept across tentative custom openings",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r938d52f1259b17345cd8d7ab71c86b70d2478d1abc64606650086ee4593d8912",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 786,
+        "mutator": "mutmut",
+        "replacement": "        subtest_parent = \"\"  # a confirmed parent, kept across tentative custom openings",
+        "source": "        subtest_parent = None  # a confirmed parent, kept across tentative custom openings"
+      },
+      "reason": "The initial empty subtest parent cannot match a stripped subtest candidate because the suffix starts with a space.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
+      "date": "2026-12-29T17:48:47Z",
+      "digest": "sha256:5cc80819a1d26d9246b4ba49543f76ac7a065211fc19292a230277c0b2bf9ff8",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:47679f445a8a331d31a9f89860af440987071b796c6b985ce7b27ec2f0d33baf",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            inline_join = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 37,
+            "whole_lines": true
+          },
+          "replacement": "            inline_join = None",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r5cc80819a1d26d9246b4ba49543f76ac7a065211fc19292a230277c0b2bf9ff8",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 788,
+        "mutator": "mutmut",
+        "replacement": "            inline_join = None",
+        "source": "            inline_join = False"
+      },
+      "reason": "Equivalent: the initial inline-join flag is only used as the left operand of or. None and False both select the ordinary header check.",
+      "run": "client-mutation-20261229-160118-bb0d-p1"
+    },
+    {
+      "date": "2026-12-29T21:37:45Z",
+      "digest": "sha256:5c13997af93ca026cb5472cda770e4c11e034bcd23e50350fa2f7b172bb716e4",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        unnamed_running = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 35,
+            "whole_lines": true
+          },
+          "replacement": "        unnamed_running = None",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r5c13997af93ca026cb5472cda770e4c11e034bcd23e50350fa2f7b172bb716e4",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 790,
+        "mutator": "mutmut",
+        "replacement": "        unnamed_running = None",
+        "source": "        unnamed_running = False"
+      },
+      "reason": "The replaced value signals absence through a truth test. The alternative false value keeps the same control and report result.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
       "date": "2026-12-29T09:05:25Z",
       "digest": "sha256:20553eaaeb14eea651e632e9dee95a1a2a665a7322766b97eabc4d971cee67f8",
       "fingerprint": {
@@ -2631,6 +2895,50 @@
       },
       "reason": "Equivalent: the report collector only tests sure for truthiness. False and None reach the same unsure path.",
       "run": "client-mutation-20261229-075508-8766-p1"
+    },
+    {
+      "date": "2026-12-29T21:37:47Z",
+      "digest": "sha256:37b50ba0af01993987e9c2000e0747815660ad1ec39f9cfada72860e2baf4fb0",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        last_summary = max(reported, default=-1)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 36,
+            "whole_lines": true
+          },
+          "replacement": "        last_summary = max(reported, default=-2)",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r37b50ba0af01993987e9c2000e0747815660ad1ec39f9cfada72860e2baf4fb0",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 791,
+        "mutator": "mutmut",
+        "replacement": "        last_summary = max(reported, default=-2)",
+        "source": "        last_summary = max(reported, default=-1)"
+      },
+      "reason": "A stream line index is nonnegative. Both default summary indices admit every line of a stream without a summary, and neither can be a key in the summary map.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
     },
     {
       "date": "2026-12-29T06:55:38Z",
@@ -2719,6 +3027,50 @@
       },
       "reason": "Only the capitalization or decoration of the unexpected-success explanation changes. Its failure status and raw outcome remain available and the diagnostic is still present.",
       "run": "client-mutation-20261229-055412-895e"
+    },
+    {
+      "date": "2026-12-29T21:37:45Z",
+      "digest": "sha256:d18c4382553e2a50b8372f46e8c388f4cde7655bcceeb91af4c0f46d8161c5b1",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            inline_join = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 38,
+            "whole_lines": true
+          },
+          "replacement": "            inline_join = None",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rd18c4382553e2a50b8372f46e8c388f4cde7655bcceeb91af4c0f46d8161c5b1",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 793,
+        "mutator": "mutmut",
+        "replacement": "            inline_join = None",
+        "source": "            inline_join = False"
+      },
+      "reason": "The replaced value signals absence through a truth test. The alternative false value keeps the same control and report result.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
     },
     {
       "date": "2026-12-29T06:55:33Z",
@@ -2853,6 +3205,50 @@
       "run": "client-mutation-20261229-055412-895e"
     },
     {
+      "date": "2026-12-29T17:48:48Z",
+      "digest": "sha256:8bd373f4baf852a30b505bde8e5a7b99909e4013a3581306a6be664a3bbb3616",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:47679f445a8a331d31a9f89860af440987071b796c6b985ce7b27ec2f0d33baf",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    header = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 44,
+            "whole_lines": true
+          },
+          "replacement": "                    header = \"\"",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8bd373f4baf852a30b505bde8e5a7b99909e4013a3581306a6be664a3bbb3616",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 795,
+        "mutator": "mutmut",
+        "replacement": "                    header = \"\"",
+        "source": "                    header = None"
+      },
+      "reason": "Equivalent: an empty saved header, like a missing header, cannot qualify as a test ID or corroborate a docstring and is ignored by legacy header matching.",
+      "run": "client-mutation-20261229-160118-bb0d-p1"
+    },
+    {
       "date": "2026-12-29T05:44:06Z",
       "digest": "sha256:eb6a6e44d6b7e58515389dfcad282a1683242cf6fa215bee7818fe0127402ead",
       "fingerprint": {
@@ -2939,6 +3335,50 @@
       },
       "reason": "The change decorates the count-mismatch explanation. The reported counts, the -b option, diagnostic output and machine status keep their meaning.",
       "run": "client-mutation-20261229-052436-82a7"
+    },
+    {
+      "date": "2026-12-29T21:37:42Z",
+      "digest": "sha256:545d51182538492c0a5e9a848be56db702ac3ecd3f4c5290b0e925b0338ecab8",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    header = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 45,
+            "whole_lines": true
+          },
+          "replacement": "                    header = \"\"",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r545d51182538492c0a5e9a848be56db702ac3ecd3f4c5290b0e925b0338ecab8",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 800,
+        "mutator": "mutmut",
+        "replacement": "                    header = \"\"",
+        "source": "                    header = None"
+      },
+      "reason": "Both an empty description and None mean there is no header. The optional doctest lookup on empty text still returns no identifier.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
     },
     {
       "date": "2026-12-29T06:55:39Z",
@@ -3161,6 +3601,50 @@
       "run": "client-mutation-20261229-052436-82a7"
     },
     {
+      "date": "2026-12-29T21:37:45Z",
+      "digest": "sha256:e2e7ded3848aeb9cfd5ddd28047616ab482752e610a4bb27227a278463ac349b",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            opening_candidate = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 54,
+            "whole_lines": true
+          },
+          "replacement": "            opening_candidate = \"\"",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "re2e7ded3848aeb9cfd5ddd28047616ab482752e610a4bb27227a278463ac349b",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 809,
+        "mutator": "mutmut",
+        "replacement": "            opening_candidate = \"\"",
+        "source": "            opening_candidate = None"
+      },
+      "reason": "The replaced value signals absence through a truth test. The alternative false value keeps the same control and report result.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
       "date": "2026-12-29T05:44:09Z",
       "digest": "sha256:a5c918dfb4e20f3ca58995e47a1298f27464d8e7c8c5459bad72cc6c5123908b",
       "fingerprint": {
@@ -3337,6 +3821,50 @@
       "run": "client-mutation-20261229-052436-82a7"
     },
     {
+      "date": "2026-12-29T21:37:45Z",
+      "digest": "sha256:acbc31c0f2b2cc10d98279619a82619225db340729957bf4588f3677788b4e4c",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    match = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 60,
+            "whole_lines": true
+          },
+          "replacement": "                    match = \"\"",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "racbc31c0f2b2cc10d98279619a82619225db340729957bf4588f3677788b4e4c",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 815,
+        "mutator": "mutmut",
+        "replacement": "                    match = \"\"",
+        "source": "                    match = None"
+      },
+      "reason": "The replaced value signals absence through a truth test. The alternative false value keeps the same control and report result.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
       "date": "2026-12-29T05:44:09Z",
       "digest": "sha256:f2355af856830e4d4e343cb5b763ad9de93fdf6e3678b27502225b14d63ced51",
       "fingerprint": {
@@ -3379,6 +3907,50 @@
       },
       "reason": "The change is limited to timeout message presentation. It preserves the failure kind, timeout scope, test identity, active test when available and captured output.",
       "run": "client-mutation-20261229-052436-82a7"
+    },
+    {
+      "date": "2026-12-29T21:37:45Z",
+      "digest": "sha256:6ab171deee9cd7e8f35d061cfb94aeb72f6d9cdff3cf713c49379b3e27a026b5",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    opened = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 62,
+            "whole_lines": true
+          },
+          "replacement": "                    opened = \"\"",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r6ab171deee9cd7e8f35d061cfb94aeb72f6d9cdff3cf713c49379b3e27a026b5",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 817,
+        "mutator": "mutmut",
+        "replacement": "                    opened = \"\"",
+        "source": "                    opened = None"
+      },
+      "reason": "The replaced value signals absence through a truth test. The alternative false value keeps the same control and report result.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
     },
     {
       "date": "2026-12-29T05:44:10Z",
@@ -3513,6 +4085,50 @@
       "run": "client-mutation-20261229-052436-82a7"
     },
     {
+      "date": "2026-12-29T21:37:45Z",
+      "digest": "sha256:c1078f1af78c63335a249c76ac208a12c31db13b1145aedc08dd572703595a83",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                unnamed_running = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 81,
+            "whole_lines": true
+          },
+          "replacement": "                unnamed_running = None",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rc1078f1af78c63335a249c76ac208a12c31db13b1145aedc08dd572703595a83",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 836,
+        "mutator": "mutmut",
+        "replacement": "                unnamed_running = None",
+        "source": "                unnamed_running = False"
+      },
+      "reason": "The replaced value signals absence through a truth test. The alternative false value keeps the same control and report result.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
       "date": "2026-12-29T09:05:26Z",
       "digest": "sha256:bf8ecae73d66bfd4ccb8410fb3028adc4c9d627b7522b26cff7beffdc253e41e",
       "fingerprint": {
@@ -3555,6 +4171,50 @@
       },
       "reason": "Equivalent: model.new_test omits both None and empty strings for these optional result fields.",
       "run": "client-mutation-20261229-075508-8766-p1"
+    },
+    {
+      "date": "2026-12-29T21:37:42Z",
+      "digest": "sha256:7c37783551c1d4d8d3d82e711dcc5b8b5125071303ffc38fbe5e1d53a9de9d78",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    header = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 98,
+            "whole_lines": true
+          },
+          "replacement": "                    header = \"\"",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r7c37783551c1d4d8d3d82e711dcc5b8b5125071303ffc38fbe5e1d53a9de9d78",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 853,
+        "mutator": "mutmut",
+        "replacement": "                    header = \"\"",
+        "source": "                    header = None"
+      },
+      "reason": "Both an empty description and None mean there is no header. The optional doctest lookup on empty text still returns no identifier.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
     },
     {
       "date": "2026-12-29T09:05:20Z",
@@ -3689,6 +4349,50 @@
       "run": "client-mutation-20261229-075508-8766-p1"
     },
     {
+      "date": "2026-12-29T21:37:48Z",
+      "digest": "sha256:973bf065501a6b03042a2d1ba6211ede625b1cc00b46178ba45f386471e30689",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            bare = None if match else (BARE_RESULT_RE.match(stripped) if open_desc is not None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 107,
+            "whole_lines": true
+          },
+          "replacement": "            bare = None if (match) and False else (BARE_RESULT_RE.match(stripped) if open_desc is not None",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r973bf065501a6b03042a2d1ba6211ede625b1cc00b46178ba45f386471e30689",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 862,
+        "mutator": "mutmut",
+        "replacement": "            bare = None if (match) and False else (BARE_RESULT_RE.match(stripped) if open_desc is not None",
+        "source": "            bare = None if match else (BARE_RESULT_RE.match(stripped) if open_desc is not None"
+      },
+      "reason": "A full result match still takes precedence when dispatching the result. Looking for a bare result as well does not affect that branch.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
       "date": "2026-12-29T09:05:27Z",
       "digest": "sha256:702b881b3e5cdd6123ddc5d5635810d76a17c47e7fe00123436a68396f9477ea",
       "fingerprint": {
@@ -3821,6 +4525,930 @@
       "run": "client-mutation-20261229-075508-8766-p1"
     },
     {
+      "date": "2026-12-29T21:37:42Z",
+      "digest": "sha256:d6d6d453258666089bfb892520a1b5f679f5146987973b6564979ebf7068e952",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                        header = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 118,
+            "whole_lines": true
+          },
+          "replacement": "                        header = \"\"",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rd6d6d453258666089bfb892520a1b5f679f5146987973b6564979ebf7068e952",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 873,
+        "mutator": "mutmut",
+        "replacement": "                        header = \"\"",
+        "source": "                        header = None"
+      },
+      "reason": "Both an empty description and None mean there is no header. The optional doctest lookup on empty text still returns no identifier.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
+      "date": "2026-12-29T21:37:45Z",
+      "digest": "sha256:43c42558a8feb3e0eba4da9952e2f26d062776562b21eeb2b90288aac99ba062",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                        sure = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 129,
+            "whole_lines": true
+          },
+          "replacement": "                        sure = None",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r43c42558a8feb3e0eba4da9952e2f26d062776562b21eeb2b90288aac99ba062",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 884,
+        "mutator": "mutmut",
+        "replacement": "                        sure = None",
+        "source": "                        sure = False"
+      },
+      "reason": "The replaced value signals absence through a truth test. The alternative false value keeps the same control and report result.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
+      "date": "2026-12-29T21:37:42Z",
+      "digest": "sha256:3c4f467206f71b67a583227feaa9b61ef81bc53329fc35746b43c81a4b1f053e",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                header = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 141,
+            "whole_lines": true
+          },
+          "replacement": "                header = \"\"",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r3c4f467206f71b67a583227feaa9b61ef81bc53329fc35746b43c81a4b1f053e",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 896,
+        "mutator": "mutmut",
+        "replacement": "                header = \"\"",
+        "source": "                header = None"
+      },
+      "reason": "Both an empty description and None mean there is no header. The optional doctest lookup on empty text still returns no identifier.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
+      "date": "2026-12-29T19:12:44Z",
+      "digest": "sha256:219bc799bdb4de980617e88293bcf415b0bf6e2d11ce62bf1880562989c43e79",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:ceaa539c5ddf1fbf5d89b334d332f629a00c3f524574b3e81dea7235e36a8464",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                if opening_candidate and _test_id(desc, parent_only=True) not in failed_subtest_parents:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 157,
+            "whole_lines": true
+          },
+          "replacement": "                if opening_candidate and _test_id(desc, parent_only=None) not in failed_subtest_parents:",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r219bc799bdb4de980617e88293bcf415b0bf6e2d11ce62bf1880562989c43e79",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 910,
+        "mutator": "mutmut",
+        "replacement": "                if opening_candidate and _test_id(desc, parent_only=None) not in failed_subtest_parents:",
+        "source": "                if opening_candidate and _test_id(desc, parent_only=True) not in failed_subtest_parents:"
+      },
+      "reason": "An opening candidate requires a standalone qualified header before its first separator. If the preceding header supplies the description instead, it is also standalone. Neither form can carry a subtest suffix, so parent-only projection returns the same ID.",
+      "run": "client-mutation-20261229-184147-8d12"
+    },
+    {
+      "date": "2026-12-29T19:12:44Z",
+      "digest": "sha256:26c325337f0949b5e01548eae7e1a88d945ee07aa8b8e6d48dee98714fad759c",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:ceaa539c5ddf1fbf5d89b334d332f629a00c3f524574b3e81dea7235e36a8464",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                if opening_candidate and _test_id(desc, parent_only=True) not in failed_subtest_parents:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 157,
+            "whole_lines": true
+          },
+          "replacement": "                if opening_candidate and _test_id(desc, ) not in failed_subtest_parents:",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r26c325337f0949b5e01548eae7e1a88d945ee07aa8b8e6d48dee98714fad759c",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 910,
+        "mutator": "mutmut",
+        "replacement": "                if opening_candidate and _test_id(desc, ) not in failed_subtest_parents:",
+        "source": "                if opening_candidate and _test_id(desc, parent_only=True) not in failed_subtest_parents:"
+      },
+      "reason": "An opening candidate requires a standalone qualified header before its first separator. If the preceding header supplies the description instead, it is also standalone. Neither form can carry a subtest suffix, so parent-only projection returns the same ID.",
+      "run": "client-mutation-20261229-184147-8d12"
+    },
+    {
+      "date": "2026-12-29T19:12:44Z",
+      "digest": "sha256:6dbadc3581b4c36f6cadde7727998eb8dc987d7da6a17dd67332c375ca09983e",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:ceaa539c5ddf1fbf5d89b334d332f629a00c3f524574b3e81dea7235e36a8464",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                if opening_candidate and _test_id(desc, parent_only=True) not in failed_subtest_parents:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 157,
+            "whole_lines": true
+          },
+          "replacement": "                if opening_candidate and _test_id(desc, parent_only=False) not in failed_subtest_parents:",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r6dbadc3581b4c36f6cadde7727998eb8dc987d7da6a17dd67332c375ca09983e",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 910,
+        "mutator": "mutmut",
+        "replacement": "                if opening_candidate and _test_id(desc, parent_only=False) not in failed_subtest_parents:",
+        "source": "                if opening_candidate and _test_id(desc, parent_only=True) not in failed_subtest_parents:"
+      },
+      "reason": "An opening candidate requires a standalone qualified header before its first separator. If the preceding header supplies the description instead, it is also standalone. Neither form can carry a subtest suffix, so parent-only projection returns the same ID.",
+      "run": "client-mutation-20261229-184147-8d12"
+    },
+    {
+      "date": "2026-12-29T21:37:42Z",
+      "digest": "sha256:87ad016892ce0839cdc4686fed1177c76c8bcabc6b975a08bfbd8ea96be0b4a8",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    header = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 156,
+            "whole_lines": true
+          },
+          "replacement": "                    header = \"\"",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r87ad016892ce0839cdc4686fed1177c76c8bcabc6b975a08bfbd8ea96be0b4a8",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 911,
+        "mutator": "mutmut",
+        "replacement": "                    header = \"\"",
+        "source": "                    header = None"
+      },
+      "reason": "Both an empty description and None mean there is no header. The optional doctest lookup on empty text still returns no identifier.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
+      "date": "2026-12-29T21:37:42Z",
+      "digest": "sha256:c3cde9bb3d8a8674be4bcc730c399b0e6fa25f3c8a232618245f155b970849b7",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                header = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 159,
+            "whole_lines": true
+          },
+          "replacement": "                header = \"\"",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rc3cde9bb3d8a8674be4bcc730c399b0e6fa25f3c8a232618245f155b970849b7",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 914,
+        "mutator": "mutmut",
+        "replacement": "                header = \"\"",
+        "source": "                header = None"
+      },
+      "reason": "Both an empty description and None mean there is no header. The optional doctest lookup on empty text still returns no identifier.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
+      "date": "2026-12-29T21:37:49Z",
+      "digest": "sha256:0599fda1dc7bbc1ad40f11966db80b0403ccca90ed81995d3bbae21ec195a2e5",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                if opening_candidate and _test_id(desc, parent_only=True) not in failed_subtest_parents:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 160,
+            "whole_lines": true
+          },
+          "replacement": "                if opening_candidate and _test_id(desc, parent_only=None) not in failed_subtest_parents:",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r0599fda1dc7bbc1ad40f11966db80b0403ccca90ed81995d3bbae21ec195a2e5",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 915,
+        "mutator": "mutmut",
+        "replacement": "                if opening_candidate and _test_id(desc, parent_only=None) not in failed_subtest_parents:",
+        "source": "                if opening_candidate and _test_id(desc, parent_only=True) not in failed_subtest_parents:"
+      },
+      "reason": "Opening candidates only carry qualified headers without subtest suffixes, so the parent-only projection yields the same identifier.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
+      "date": "2026-12-29T21:37:49Z",
+      "digest": "sha256:33ed468c8a6f0543ce1931f401123ed8adb6261ad48d2325b3ff3141c39c3626",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                if opening_candidate and _test_id(desc, parent_only=True) not in failed_subtest_parents:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 160,
+            "whole_lines": true
+          },
+          "replacement": "                if opening_candidate and _test_id(desc, parent_only=False) not in failed_subtest_parents:",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r33ed468c8a6f0543ce1931f401123ed8adb6261ad48d2325b3ff3141c39c3626",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 915,
+        "mutator": "mutmut",
+        "replacement": "                if opening_candidate and _test_id(desc, parent_only=False) not in failed_subtest_parents:",
+        "source": "                if opening_candidate and _test_id(desc, parent_only=True) not in failed_subtest_parents:"
+      },
+      "reason": "Opening candidates only carry qualified headers without subtest suffixes, so the parent-only projection yields the same identifier.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
+      "date": "2026-12-29T21:37:49Z",
+      "digest": "sha256:8ceafa6151dc677f67e7db5c4dbb498fa8a1eb054c3d07047f8658036200c41f",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                if opening_candidate and _test_id(desc, parent_only=True) not in failed_subtest_parents:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 160,
+            "whole_lines": true
+          },
+          "replacement": "                if opening_candidate and _test_id(desc, ) not in failed_subtest_parents:",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8ceafa6151dc677f67e7db5c4dbb498fa8a1eb054c3d07047f8658036200c41f",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 915,
+        "mutator": "mutmut",
+        "replacement": "                if opening_candidate and _test_id(desc, ) not in failed_subtest_parents:",
+        "source": "                if opening_candidate and _test_id(desc, parent_only=True) not in failed_subtest_parents:"
+      },
+      "reason": "Opening candidates only carry qualified headers without subtest suffixes, so the parent-only projection yields the same identifier.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
+      "date": "2026-12-29T21:37:42Z",
+      "digest": "sha256:e4a89f51315e78e7683ba580340788e75337e225fcd9a87fcd2167c00d9bfee3",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                header = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 174,
+            "whole_lines": true
+          },
+          "replacement": "                header = \"\"",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "re4a89f51315e78e7683ba580340788e75337e225fcd9a87fcd2167c00d9bfee3",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 929,
+        "mutator": "mutmut",
+        "replacement": "                header = \"\"",
+        "source": "                header = None"
+      },
+      "reason": "Both an empty description and None mean there is no header. The optional doctest lookup on empty text still returns no identifier.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
+      "date": "2026-12-29T21:37:50Z",
+      "digest": "sha256:904ab5cbe2175ea448eecb36fa9a546a837402579c012e73f9e9544fb81190d4",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            message = trace = file_path = line_no = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 185,
+            "whole_lines": true
+          },
+          "replacement": "            message = trace = file_path = line_no = \"\"",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r904ab5cbe2175ea448eecb36fa9a546a837402579c012e73f9e9544fb81190d4",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 940,
+        "mutator": "mutmut",
+        "replacement": "            message = trace = file_path = line_no = \"\"",
+        "source": "            message = trace = file_path = line_no = None"
+      },
+      "reason": "The report constructor omits None and empty strings in these optional fields. Report values for explicit skips and failures are assigned separately.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
+      "date": "2026-12-29T21:37:41Z",
+      "digest": "sha256:67670706a9d7e64d3a991cf661dc68081b5714e66d8ffe80cd0129309f637111",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                executed += 1",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 202,
+            "whole_lines": true
+          },
+          "replacement": "                executed -= 1",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r67670706a9d7e64d3a991cf661dc68081b5714e66d8ffe80cd0129309f637111",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 957,
+        "mutator": "mutmut",
+        "replacement": "                executed -= 1",
+        "source": "                executed += 1"
+      },
+      "reason": "The execution count is used only to distinguish zero from nonzero. These changes keep it zero until a counted test has executed, and nonzero afterward.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
+      "date": "2026-12-29T21:37:41Z",
+      "digest": "sha256:a4cedeacab36ccb25d666bbbd457dc215923a936d7e901a32f084764dec99d34",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                executed += 1",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 202,
+            "whole_lines": true
+          },
+          "replacement": "                executed += 2",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra4cedeacab36ccb25d666bbbd457dc215923a936d7e901a32f084764dec99d34",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 957,
+        "mutator": "mutmut",
+        "replacement": "                executed += 2",
+        "source": "                executed += 1"
+      },
+      "reason": "The execution count is used only to distinguish zero from nonzero. These changes keep it zero until a counted test has executed, and nonzero afterward.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
+      "date": "2026-12-29T21:37:41Z",
+      "digest": "sha256:e9930cb7af6102ea387b861e6a534a7bca139292f0ce10848911733f4bd06b98",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                executed += 1",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 202,
+            "whole_lines": true
+          },
+          "replacement": "                executed = 1",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "re9930cb7af6102ea387b861e6a534a7bca139292f0ce10848911733f4bd06b98",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 957,
+        "mutator": "mutmut",
+        "replacement": "                executed = 1",
+        "source": "                executed += 1"
+      },
+      "reason": "The execution count is used only to distinguish zero from nonzero. These changes keep it zero until a counted test has executed, and nonzero afterward.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
+      "date": "2026-12-29T21:37:52Z",
+      "digest": "sha256:68ae3f70fdb4dd2e17ed939c17e8cc793f1f39fed91bba03e54073f21a8c8442",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                                        line=line_no, rawStatus=result.split(\" \", 1)[0], extra=extra or None))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 210,
+            "whole_lines": true
+          },
+          "replacement": "                                        line=line_no, rawStatus=result.split(\" \", )[0], extra=extra or None))",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r68ae3f70fdb4dd2e17ed939c17e8cc793f1f39fed91bba03e54073f21a8c8442",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 965,
+        "mutator": "mutmut",
+        "replacement": "                                        line=line_no, rawStatus=result.split(\" \", )[0], extra=extra or None))",
+        "source": "                                        line=line_no, rawStatus=result.split(\" \", 1)[0], extra=extra or None))"
+      },
+      "reason": "The result grammar begins with a nonempty token separated by a space. Every listed split yields the same first token.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
+      "date": "2026-12-29T21:37:52Z",
+      "digest": "sha256:8252d9a863889417d35d9c597f5ebe30b7626eaee08e53d38f2402e57ddbb8b9",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                                        line=line_no, rawStatus=result.split(\" \", 1)[0], extra=extra or None))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 210,
+            "whole_lines": true
+          },
+          "replacement": "                                        line=line_no, rawStatus=result.split(None, 1)[0], extra=extra or None))",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8252d9a863889417d35d9c597f5ebe30b7626eaee08e53d38f2402e57ddbb8b9",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 965,
+        "mutator": "mutmut",
+        "replacement": "                                        line=line_no, rawStatus=result.split(None, 1)[0], extra=extra or None))",
+        "source": "                                        line=line_no, rawStatus=result.split(\" \", 1)[0], extra=extra or None))"
+      },
+      "reason": "The result grammar begins with a nonempty token separated by a space. Every listed split yields the same first token.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
+      "date": "2026-12-29T21:37:52Z",
+      "digest": "sha256:cd217a74a1f318d31facabcdac0d957219943d8420011c3d4307eca231f2390a",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:df8980d4f66273c1d414388a3d06c0438c2fc4e42746260235744ad81fd20b4b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                                        line=line_no, rawStatus=result.split(\" \", 1)[0], extra=extra or None))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 210,
+            "whole_lines": true
+          },
+          "replacement": "                                        line=line_no, rawStatus=result.split(\" \", 2)[0], extra=extra or None))",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rcd217a74a1f318d31facabcdac0d957219943d8420011c3d4307eca231f2390a",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 965,
+        "mutator": "mutmut",
+        "replacement": "                                        line=line_no, rawStatus=result.split(\" \", 2)[0], extra=extra or None))",
+        "source": "                                        line=line_no, rawStatus=result.split(\" \", 1)[0], extra=extra or None))"
+      },
+      "reason": "The result grammar begins with a nonempty token separated by a space. Every listed split yields the same first token.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
+      "date": "2026-12-29T21:37:53Z",
+      "digest": "sha256:76dbc577f05fbce09509f8dfda4509ac5e85acb0b79ca796df0061f2c617429e",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:1d691e06de2fb652b294486c73944ba6c53b62508377f51fa255d9f87916d581",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    full_phase = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 9,
+            "whole_lines": true
+          },
+          "replacement": "    full_phase = None",
+          "scope": "progon.adapters.stryker_js.x__observed_lines",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r76dbc577f05fbce09509f8dfda4509ac5e85acb0b79ca796df0061f2c617429e",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 180,
+        "mutator": "mutmut",
+        "replacement": "    full_phase = None",
+        "source": "    full_phase = False"
+      },
+      "reason": "The full-phase flag is read only through truth tests. None has the same initial false value for those checks.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
+      "date": "2026-12-29T19:12:37Z",
+      "digest": "sha256:8fd079221de6e7c53cb0b7d0b5f00a964d3bd82d074060dcb4a52698d5e9524e",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:268be3f28929fe17b7244bae5820a7fc8b3f8e054d27938bdcaed3b0ada41395",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    full_phase = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 9,
+            "whole_lines": true
+          },
+          "replacement": "    full_phase = None",
+          "scope": "progon.adapters.stryker_js.x__observed_lines",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8fd079221de6e7c53cb0b7d0b5f00a964d3bd82d074060dcb4a52698d5e9524e",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 180,
+        "mutator": "mutmut",
+        "replacement": "    full_phase = None",
+        "source": "    full_phase = False"
+      },
+      "reason": "The full-phase flag is only tested for truth before a Boolean assignment. Starting it at None has the same effect as starting it at False.",
+      "run": "client-mutation-20261229-184147-8d12"
+    },
+    {
       "date": "2026-12-29T04:11:33Z",
       "digest": "sha256:990cd786697e4c4c51d3ff5a07a9d3c63e63d092877f268c7caa0969ca4cb3e3",
       "fingerprint": {
@@ -3907,6 +5535,94 @@
       },
       "reason": "When the location census is incomplete, refine_split returns without using the setup duration.",
       "run": "client-mutation-20261229-060619-172b-p1"
+    },
+    {
+      "date": "2026-12-29T21:37:54Z",
+      "digest": "sha256:a351ecdf706bec26680265d931a4e892f1f8a0e09771d627ff0ae2cf914e64a3",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:1d691e06de2fb652b294486c73944ba6c53b62508377f51fa255d9f87916d581",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    elif timing.density < 1:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 26,
+            "whole_lines": true
+          },
+          "replacement": "                    elif timing.density <= 1:",
+          "scope": "progon.adapters.stryker_js.x__observed_lines",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra351ecdf706bec26680265d931a4e892f1f8a0e09771d627ff0ae2cf914e64a3",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 197,
+        "mutator": "mutmut",
+        "replacement": "                    elif timing.density <= 1:",
+        "source": "                    elif timing.density < 1:"
+      },
+      "reason": "The coverage density is at most one. Re-entering normalization at density one divides by one and recomputes the original measured fraction.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
+    },
+    {
+      "date": "2026-12-29T21:37:54Z",
+      "digest": "sha256:e4b439c0835ffd38ba089f6dda2ea94143a10a443119a9d99ce8797ce8eda236",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:1d691e06de2fb652b294486c73944ba6c53b62508377f51fa255d9f87916d581",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    elif timing.density < 1:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 26,
+            "whole_lines": true
+          },
+          "replacement": "                    elif timing.density < 2:",
+          "scope": "progon.adapters.stryker_js.x__observed_lines",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "re4b439c0835ffd38ba089f6dda2ea94143a10a443119a9d99ce8797ce8eda236",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 197,
+        "mutator": "mutmut",
+        "replacement": "                    elif timing.density < 2:",
+        "source": "                    elif timing.density < 1:"
+      },
+      "reason": "The coverage density is at most one. Re-entering normalization at density one divides by one and recomputes the original measured fraction.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
     },
     {
       "date": "2026-12-29T06:43:03Z",
@@ -4347,6 +6063,50 @@
       },
       "reason": "A missing rate produces no timing estimate or warning, so the sample count is unused.",
       "run": "client-mutation-20261229-073004-6fa1-p1"
+    },
+    {
+      "date": "2026-12-29T21:37:55Z",
+      "digest": "sha256:3eb92d1886a32f10fd0e8df4734416f3c3ad049a88766e3d377d489d60657ac3",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:1d691e06de2fb652b294486c73944ba6c53b62508377f51fa255d9f87916d581",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        return {}, {}, {}, [], [], 0, 0, None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 65,
+            "whole_lines": true
+          },
+          "replacement": "        return {}, {}, {}, [], [], 1, 0, None",
+          "scope": "progon.adapters.stryker_js.x__observed_lines",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r3eb92d1886a32f10fd0e8df4734416f3c3ad049a88766e3d377d489d60657ac3",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 236,
+        "mutator": "mutmut",
+        "replacement": "        return {}, {}, {}, [], [], 1, 0, None",
+        "source": "        return {}, {}, {}, [], [], 0, 0, None"
+      },
+      "reason": "The missing-range fallback has a zero census. The caller returns before using the setup value.",
+      "run": "client-mutation-20261229-203156-e2b4-p2"
     },
     {
       "date": "2026-12-29T08:37:49Z",
@@ -9404,6 +11164,622 @@
       "run": "client-mutation-20261229-074138-dc6f-p2"
     },
     {
+      "date": "2026-12-29T17:48:44Z",
+      "digest": "sha256:087291ee3deb9ec2c1e0d02d43bce394293f76472983299927b3f6f21639ba9a",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:64bfd4b0fd5d946c3d8b6046100e11df9d980f51482a84727869cda8422cb6bc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report run ID, VM, memory advice and warnings must be text\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 10,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(\"%s: report run id, vm, memory advice and warnings must be text\" % path)",
+          "scope": "progon.model.x__validate_report_metadata",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r087291ee3deb9ec2c1e0d02d43bce394293f76472983299927b3f6f21639ba9a",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 400,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(\"%s: report run id, vm, memory advice and warnings must be text\" % path)",
+        "source": "        raise ValueError(\"%s: report run ID, VM, memory advice and warnings must be text\" % path)"
+      },
+      "reason": "Equivalent in cached group views: the group reader converts these validation failures to the same unreadable_report collection failure. Its CLI never prints this exception text.",
+      "run": "client-mutation-20261229-160118-bb0d-p2"
+    },
+    {
+      "date": "2026-12-29T17:48:44Z",
+      "digest": "sha256:2a557f4069b749c19f73360bc5e87c41c4a221c07596ef087a69441ab81da4b9",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:64bfd4b0fd5d946c3d8b6046100e11df9d980f51482a84727869cda8422cb6bc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report run ID, VM, memory advice and warnings must be text\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 10,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(None)",
+          "scope": "progon.model.x__validate_report_metadata",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r2a557f4069b749c19f73360bc5e87c41c4a221c07596ef087a69441ab81da4b9",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 400,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(None)",
+        "source": "        raise ValueError(\"%s: report run ID, VM, memory advice and warnings must be text\" % path)"
+      },
+      "reason": "Equivalent in cached group views: the group reader converts these validation failures to the same unreadable_report collection failure. Its CLI never prints this exception text.",
+      "run": "client-mutation-20261229-160118-bb0d-p2"
+    },
+    {
+      "date": "2026-12-29T17:48:44Z",
+      "digest": "sha256:408037b39e7e57a11f3e8e6db52d6ee38deee36a5f2886fe8174c727d4a29f56",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:64bfd4b0fd5d946c3d8b6046100e11df9d980f51482a84727869cda8422cb6bc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report run ID, VM, memory advice and warnings must be text\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 10,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(\"XX%s: report run ID, VM, memory advice and warnings must be textXX\" % path)",
+          "scope": "progon.model.x__validate_report_metadata",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r408037b39e7e57a11f3e8e6db52d6ee38deee36a5f2886fe8174c727d4a29f56",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 400,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(\"XX%s: report run ID, VM, memory advice and warnings must be textXX\" % path)",
+        "source": "        raise ValueError(\"%s: report run ID, VM, memory advice and warnings must be text\" % path)"
+      },
+      "reason": "Equivalent in cached group views: the group reader converts these validation failures to the same unreadable_report collection failure. Its CLI never prints this exception text.",
+      "run": "client-mutation-20261229-160118-bb0d-p2"
+    },
+    {
+      "date": "2026-12-29T17:48:44Z",
+      "digest": "sha256:4171a3ae01783cf3aa16713f55acdcbf0076da660d9a9eeb1e00a4fe7978a41b",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:64bfd4b0fd5d946c3d8b6046100e11df9d980f51482a84727869cda8422cb6bc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report run ID, VM, memory advice and warnings must be text\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 10,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(\"%s: report run ID, VM, memory advice and warnings must be text\" / path)",
+          "scope": "progon.model.x__validate_report_metadata",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r4171a3ae01783cf3aa16713f55acdcbf0076da660d9a9eeb1e00a4fe7978a41b",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 400,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(\"%s: report run ID, VM, memory advice and warnings must be text\" / path)",
+        "source": "        raise ValueError(\"%s: report run ID, VM, memory advice and warnings must be text\" % path)"
+      },
+      "reason": "Equivalent in cached group views: the group reader converts these validation failures to the same unreadable_report collection failure. Its CLI never prints this exception text.",
+      "run": "client-mutation-20261229-160118-bb0d-p2"
+    },
+    {
+      "date": "2026-12-29T17:48:44Z",
+      "digest": "sha256:eaaa3d57db8ba015d9f1db1ada61713f9514a51584ad5f9b3ddcb24ac53a187e",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:64bfd4b0fd5d946c3d8b6046100e11df9d980f51482a84727869cda8422cb6bc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report run ID, VM, memory advice and warnings must be text\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 10,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(\"%S: REPORT RUN ID, VM, MEMORY ADVICE AND WARNINGS MUST BE TEXT\" % path)",
+          "scope": "progon.model.x__validate_report_metadata",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "reaaa3d57db8ba015d9f1db1ada61713f9514a51584ad5f9b3ddcb24ac53a187e",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 400,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(\"%S: REPORT RUN ID, VM, MEMORY ADVICE AND WARNINGS MUST BE TEXT\" % path)",
+        "source": "        raise ValueError(\"%s: report run ID, VM, memory advice and warnings must be text\" % path)"
+      },
+      "reason": "Equivalent in cached group views: the group reader converts these validation failures to the same unreadable_report collection failure. Its CLI never prints this exception text.",
+      "run": "client-mutation-20261229-160118-bb0d-p2"
+    },
+    {
+      "date": "2026-12-29T17:48:44Z",
+      "digest": "sha256:072f7019a8598996777527ac2e82e4ccb8dd784cd09185ae61d93511aca49156",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:64bfd4b0fd5d946c3d8b6046100e11df9d980f51482a84727869cda8422cb6bc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report adapter export metadata is malformed\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 15,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(None)",
+          "scope": "progon.model.x__validate_report_metadata",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r072f7019a8598996777527ac2e82e4ccb8dd784cd09185ae61d93511aca49156",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 405,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(None)",
+        "source": "        raise ValueError(\"%s: report adapter export metadata is malformed\" % path)"
+      },
+      "reason": "Equivalent in cached group views: the group reader converts these validation failures to the same unreadable_report collection failure. Its CLI never prints this exception text.",
+      "run": "client-mutation-20261229-160118-bb0d-p2"
+    },
+    {
+      "date": "2026-12-29T17:48:44Z",
+      "digest": "sha256:1d5c0e51513943834892a22868a8e572cad8d5afb93b6664d7814e6049aad6ff",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:64bfd4b0fd5d946c3d8b6046100e11df9d980f51482a84727869cda8422cb6bc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report adapter export metadata is malformed\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 15,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(\"XX%s: report adapter export metadata is malformedXX\" % path)",
+          "scope": "progon.model.x__validate_report_metadata",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r1d5c0e51513943834892a22868a8e572cad8d5afb93b6664d7814e6049aad6ff",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 405,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(\"XX%s: report adapter export metadata is malformedXX\" % path)",
+        "source": "        raise ValueError(\"%s: report adapter export metadata is malformed\" % path)"
+      },
+      "reason": "Equivalent in cached group views: the group reader converts these validation failures to the same unreadable_report collection failure. Its CLI never prints this exception text.",
+      "run": "client-mutation-20261229-160118-bb0d-p2"
+    },
+    {
+      "date": "2026-12-29T17:48:44Z",
+      "digest": "sha256:668eb5b1e96f0196cdf4ddeb6fa3eb3b488793216b150e5498f8c6ce16f10405",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:64bfd4b0fd5d946c3d8b6046100e11df9d980f51482a84727869cda8422cb6bc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report adapter export metadata is malformed\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 15,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(\"%s: report adapter export metadata is malformed\" / path)",
+          "scope": "progon.model.x__validate_report_metadata",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r668eb5b1e96f0196cdf4ddeb6fa3eb3b488793216b150e5498f8c6ce16f10405",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 405,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(\"%s: report adapter export metadata is malformed\" / path)",
+        "source": "        raise ValueError(\"%s: report adapter export metadata is malformed\" % path)"
+      },
+      "reason": "Equivalent in cached group views: the group reader converts these validation failures to the same unreadable_report collection failure. Its CLI never prints this exception text.",
+      "run": "client-mutation-20261229-160118-bb0d-p2"
+    },
+    {
+      "date": "2026-12-29T17:48:44Z",
+      "digest": "sha256:96a3d7614f54ba12d301e86f5d380268df8a3b75ebc1f4db4b0b901bd9f1d1ce",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:64bfd4b0fd5d946c3d8b6046100e11df9d980f51482a84727869cda8422cb6bc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report adapter export metadata is malformed\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 15,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(\"%S: REPORT ADAPTER EXPORT METADATA IS MALFORMED\" % path)",
+          "scope": "progon.model.x__validate_report_metadata",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r96a3d7614f54ba12d301e86f5d380268df8a3b75ebc1f4db4b0b901bd9f1d1ce",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 405,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(\"%S: REPORT ADAPTER EXPORT METADATA IS MALFORMED\" % path)",
+        "source": "        raise ValueError(\"%s: report adapter export metadata is malformed\" % path)"
+      },
+      "reason": "Equivalent in cached group views: the group reader converts these validation failures to the same unreadable_report collection failure. Its CLI never prints this exception text.",
+      "run": "client-mutation-20261229-160118-bb0d-p2"
+    },
+    {
+      "date": "2026-12-29T17:48:44Z",
+      "digest": "sha256:2c27bff4d070e9487a629cc2312ef760a08e7e531c55f639da7fd0ea5337d26e",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:64bfd4b0fd5d946c3d8b6046100e11df9d980f51482a84727869cda8422cb6bc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report broker metadata is malformed\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 17,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(\"%S: REPORT BROKER METADATA IS MALFORMED\" % path)",
+          "scope": "progon.model.x__validate_report_metadata",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r2c27bff4d070e9487a629cc2312ef760a08e7e531c55f639da7fd0ea5337d26e",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 407,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(\"%S: REPORT BROKER METADATA IS MALFORMED\" % path)",
+        "source": "        raise ValueError(\"%s: report broker metadata is malformed\" % path)"
+      },
+      "reason": "Equivalent in cached group views: the group reader converts these validation failures to the same unreadable_report collection failure. Its CLI never prints this exception text.",
+      "run": "client-mutation-20261229-160118-bb0d-p2"
+    },
+    {
+      "date": "2026-12-29T17:48:44Z",
+      "digest": "sha256:b842b38641c1026735e2e6404dbdc3fdd39b6e58c2745fb0b7ac70488ca66bea",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:64bfd4b0fd5d946c3d8b6046100e11df9d980f51482a84727869cda8422cb6bc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report broker metadata is malformed\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 17,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(\"XX%s: report broker metadata is malformedXX\" % path)",
+          "scope": "progon.model.x__validate_report_metadata",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb842b38641c1026735e2e6404dbdc3fdd39b6e58c2745fb0b7ac70488ca66bea",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 407,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(\"XX%s: report broker metadata is malformedXX\" % path)",
+        "source": "        raise ValueError(\"%s: report broker metadata is malformed\" % path)"
+      },
+      "reason": "Equivalent in cached group views: the group reader converts these validation failures to the same unreadable_report collection failure. Its CLI never prints this exception text.",
+      "run": "client-mutation-20261229-160118-bb0d-p2"
+    },
+    {
+      "date": "2026-12-29T17:48:44Z",
+      "digest": "sha256:cbb66463a4eb912d1106c3636be00fdb3ad428dd6fd84a6b9a91cc87d96e3961",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:64bfd4b0fd5d946c3d8b6046100e11df9d980f51482a84727869cda8422cb6bc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report broker metadata is malformed\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 17,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(None)",
+          "scope": "progon.model.x__validate_report_metadata",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rcbb66463a4eb912d1106c3636be00fdb3ad428dd6fd84a6b9a91cc87d96e3961",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 407,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(None)",
+        "source": "        raise ValueError(\"%s: report broker metadata is malformed\" % path)"
+      },
+      "reason": "Equivalent in cached group views: the group reader converts these validation failures to the same unreadable_report collection failure. Its CLI never prints this exception text.",
+      "run": "client-mutation-20261229-160118-bb0d-p2"
+    },
+    {
+      "date": "2026-12-29T17:48:44Z",
+      "digest": "sha256:d8defe25c3e37e9a6dc46af0780561423704880f4a7aad23ed3bef3722c8943d",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:64bfd4b0fd5d946c3d8b6046100e11df9d980f51482a84727869cda8422cb6bc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report broker metadata is malformed\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 17,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(\"%s: report broker metadata is malformed\" / path)",
+          "scope": "progon.model.x__validate_report_metadata",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rd8defe25c3e37e9a6dc46af0780561423704880f4a7aad23ed3bef3722c8943d",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 407,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(\"%s: report broker metadata is malformed\" / path)",
+        "source": "        raise ValueError(\"%s: report broker metadata is malformed\" % path)"
+      },
+      "reason": "Equivalent in cached group views: the group reader converts these validation failures to the same unreadable_report collection failure. Its CLI never prints this exception text.",
+      "run": "client-mutation-20261229-160118-bb0d-p2"
+    },
+    {
+      "date": "2026-12-29T17:48:45Z",
+      "digest": "sha256:1d91f98f2aa641ec153ad960f911fd45e7c0de4a3258b21abe3e958755fe3ad6",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:64bfd4b0fd5d946c3d8b6046100e11df9d980f51482a84727869cda8422cb6bc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            or not _optional_records(logs, \"folder\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 30,
+            "whole_lines": true
+          },
+          "replacement": "            or not _optional_records(logs, )",
+          "scope": "progon.model.x__validate_report_metadata",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r1d91f98f2aa641ec153ad960f911fd45e7c0de4a3258b21abe3e958755fe3ad6",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 420,
+        "mutator": "mutmut",
+        "replacement": "            or not _optional_records(logs, )",
+        "source": "            or not _optional_records(logs, \"folder\")"
+      },
+      "reason": "Equivalent in cached group views: a log entry without its folder is rejected by the subsequent required folder lookup. The group reader treats that KeyError as the same unreadable_report collection failure.",
+      "run": "client-mutation-20261229-160118-bb0d-p2"
+    },
+    {
       "date": "2026-12-29T15:18:01Z",
       "digest": "sha256:d9e1697c87f4e6b3e2e247f0d79c2e055f97e6b6de7f88dfd4b90bd99ca5966a",
       "fingerprint": {
@@ -9446,6 +11822,226 @@
       },
       "reason": "The sole caller catches the validation failure and uses its own part label and unreadable_report reason. The internal exception path is never exposed.",
       "run": "client-mutation-20261229-134527-4c03-p3"
+    },
+    {
+      "date": "2026-12-29T17:48:44Z",
+      "digest": "sha256:05dd06334bc38ac1cb1d0f0a31ea0ba4348bed6cfd69d16c029079a03bb5a33f",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:64bfd4b0fd5d946c3d8b6046100e11df9d980f51482a84727869cda8422cb6bc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report runner CPU metadata needs a recognized state\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 64,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(\"%S: REPORT RUNNER CPU METADATA NEEDS A RECOGNIZED STATE\" % path)",
+          "scope": "progon.model.x__validate_report_metadata",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r05dd06334bc38ac1cb1d0f0a31ea0ba4348bed6cfd69d16c029079a03bb5a33f",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 454,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(\"%S: REPORT RUNNER CPU METADATA NEEDS A RECOGNIZED STATE\" % path)",
+        "source": "        raise ValueError(\"%s: report runner CPU metadata needs a recognized state\" % path)"
+      },
+      "reason": "Equivalent in cached group views: the group reader converts these validation failures to the same unreadable_report collection failure. Its CLI never prints this exception text.",
+      "run": "client-mutation-20261229-160118-bb0d-p2"
+    },
+    {
+      "date": "2026-12-29T17:48:44Z",
+      "digest": "sha256:267298f8a22e713868f025fa9911d39d697b6bb20c5d90933038092e419ad261",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:64bfd4b0fd5d946c3d8b6046100e11df9d980f51482a84727869cda8422cb6bc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report runner CPU metadata needs a recognized state\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 64,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(\"%s: report runner cpu metadata needs a recognized state\" % path)",
+          "scope": "progon.model.x__validate_report_metadata",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r267298f8a22e713868f025fa9911d39d697b6bb20c5d90933038092e419ad261",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 454,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(\"%s: report runner cpu metadata needs a recognized state\" % path)",
+        "source": "        raise ValueError(\"%s: report runner CPU metadata needs a recognized state\" % path)"
+      },
+      "reason": "Equivalent in cached group views: the group reader converts these validation failures to the same unreadable_report collection failure. Its CLI never prints this exception text.",
+      "run": "client-mutation-20261229-160118-bb0d-p2"
+    },
+    {
+      "date": "2026-12-29T17:48:44Z",
+      "digest": "sha256:356ffbac72c1c981014b01afe847dd5b62a2101c4422ca497410bff3085f911e",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:64bfd4b0fd5d946c3d8b6046100e11df9d980f51482a84727869cda8422cb6bc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report runner CPU metadata needs a recognized state\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 64,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(None)",
+          "scope": "progon.model.x__validate_report_metadata",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r356ffbac72c1c981014b01afe847dd5b62a2101c4422ca497410bff3085f911e",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 454,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(None)",
+        "source": "        raise ValueError(\"%s: report runner CPU metadata needs a recognized state\" % path)"
+      },
+      "reason": "Equivalent in cached group views: the group reader converts these validation failures to the same unreadable_report collection failure. Its CLI never prints this exception text.",
+      "run": "client-mutation-20261229-160118-bb0d-p2"
+    },
+    {
+      "date": "2026-12-29T17:48:44Z",
+      "digest": "sha256:a1c30fd5a123b28b6668dc0609b397ff7eb0f1b12f60a012c865020f6c46c511",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:64bfd4b0fd5d946c3d8b6046100e11df9d980f51482a84727869cda8422cb6bc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report runner CPU metadata needs a recognized state\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 64,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(\"XX%s: report runner CPU metadata needs a recognized stateXX\" % path)",
+          "scope": "progon.model.x__validate_report_metadata",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra1c30fd5a123b28b6668dc0609b397ff7eb0f1b12f60a012c865020f6c46c511",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 454,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(\"XX%s: report runner CPU metadata needs a recognized stateXX\" % path)",
+        "source": "        raise ValueError(\"%s: report runner CPU metadata needs a recognized state\" % path)"
+      },
+      "reason": "Equivalent in cached group views: the group reader converts these validation failures to the same unreadable_report collection failure. Its CLI never prints this exception text.",
+      "run": "client-mutation-20261229-160118-bb0d-p2"
+    },
+    {
+      "date": "2026-12-29T17:48:44Z",
+      "digest": "sha256:d701eda3e2f5627de6cba061e78e287d43811cafcae022bcdf436d9d51510104",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:64bfd4b0fd5d946c3d8b6046100e11df9d980f51482a84727869cda8422cb6bc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report runner CPU metadata needs a recognized state\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 64,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(\"%s: report runner CPU metadata needs a recognized state\" / path)",
+          "scope": "progon.model.x__validate_report_metadata",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rd701eda3e2f5627de6cba061e78e287d43811cafcae022bcdf436d9d51510104",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 454,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(\"%s: report runner CPU metadata needs a recognized state\" / path)",
+        "source": "        raise ValueError(\"%s: report runner CPU metadata needs a recognized state\" % path)"
+      },
+      "reason": "Equivalent in cached group views: the group reader converts these validation failures to the same unreadable_report collection failure. Its CLI never prints this exception text.",
+      "run": "client-mutation-20261229-160118-bb0d-p2"
     },
     {
       "date": "2026-12-28T11:40:53Z",

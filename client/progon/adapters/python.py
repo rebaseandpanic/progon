@@ -478,7 +478,7 @@ def _parent_name(desc):
 
 
 def _module_of(desc):
-    """`test_x (pkg.mod.Class.test_x)` → `pkg.mod`, or None."""
+    """Modern and legacy test descriptions give the module before the class, if present."""
     loader_id = _loader_test_id(desc)
     if loader_id is not None:
         return _id_module(loader_id)
@@ -489,12 +489,14 @@ def _module_of(desc):
     match = re.match(r"^(\S+) \(([\w.]+)\)", desc)
     if not match:
         return None
-    parts = match.group(2).split(".")
-    if match.group(1) in ("setUpClass", "tearDownClass"):
+    name, target = match.groups()
+    parts = target.split(".")
+    if name in ("setUpClass", "tearDownClass"):
         return ".".join(parts[:-1]) or None  # pkg.mod.Class
-    if match.group(1) in ("setUpModule", "tearDownModule"):
-        return match.group(2)
-    return ".".join(parts[:-2]) if len(parts) > 2 else None
+    if name in ("setUpModule", "tearDownModule"):
+        return target
+    class_tail = 2 if len(parts) >= 2 and parts[-1] == name else 1
+    return ".".join(parts[:-class_tail]) or None
 
 
 UNITTEST_RUNNER = "python_unittest_runner.py"
@@ -721,7 +723,7 @@ def _is_subtest(desc, parent):
             and SUBTEST_SUFFIX_RE.fullmatch(desc, len(parent)) is not None)
 
 
-def _legacy_join(line, header):
+def _legacy_join(line, header, active=None):
     """A legacy opening followed on the same line by another plausible header."""
     opened = OPEN_RE.match(line)
     if opened is None:
@@ -735,6 +737,8 @@ def _legacy_join(line, header):
         return None
     tail = opened.group("noise")
     following = OPEN_RE.match(tail)
+    if following is None and active is not None and not _qualified_header(desc, active):
+        return None  # unrelated legacy-shaped output cannot end an open modern test
     if _qualified_header(following.group("desc") if following else tail):
         return parent, tail
     return None
@@ -766,12 +770,12 @@ def parse_stream(text, by_module=False, facts=None):
         proc = procs[taken[key]] if taken[key] < len(procs) else None
         failures = {k: list(v) for k, v in proc["failures"].items()} if proc else {}
         runs = proc["runs"] if proc else None
-        reported = [int(m.group(1)) for m in map(RAN_RE.match, lines) if m]
-        if runs is not None and [n for _, n in runs] == reported:
+        reported = {i: int(m.group(1)) for i, line in enumerate(lines) if (m := RAN_RE.match(line))}
+        if runs is not None and [n for _, n in runs] == list(reported.values()):
             # each run unittest reported here recorded every outcome: the tests are the records'
             from_records = [t for outcomes, _ in runs for t in _from_outcomes(outcomes, file, by_module)]
             tests += from_records
-            _block_end(tests, first_index, file, lines, exit_code, ran=sum(reported), running=None, lost=0,
+            _block_end(tests, first_index, file, lines, exit_code, ran=sum(reported.values()), running=None, lost=0,
                        executed=sum(1 for t in from_records if t["status"] != model.SKIPPED), by_module=by_module)
             continue
         results = []  # (description, result, skip reason, indented, named by its own id)
@@ -780,24 +784,24 @@ def parse_stream(text, by_module=False, facts=None):
         sub_header = None  # the indented header of a subtest of a test with a docstring
         sub_open = None  # such a subtest whose result follows its output
         subtest_parent = None  # a confirmed parent, kept across tentative custom openings
-        ran = None
         sub_parents = set()
-        top_level = 0
+        top_level = counted_at_summary = 0
         candidates = []  # possible results that may instead be output, in stream order
+        unnamed_running = False
+        last_summary = max(reported, default=-1)
         for index, line in enumerate(lines):
+            inline_join = False
             if failed_subtest_parents:
                 line, header = _after_hidden_subtests(line, header, failed_subtest_parents)
-            if exit_code == 124:
-                joined = _legacy_join(line, header)
-                if joined and _qualified_header(joined[1]):
-                    # The timeout can cut off the failure headings that explain this line.
-                    # A docstring line can corroborate the second header, but a bare word cannot.
-                    open_desc = header = sub_header = sub_open = subtest_parent = None
-                    candidates.clear()
-                    following = OPEN_RE.match(lines[index + 1]) if index + 1 < len(lines) else None
-                    if following and not _starts_test(following.group("desc"), None, details):
-                        header = joined[1]
-                    continue
+            if exit_code == 124 or (exit_code != 0 and index > last_summary):
+                joined = _legacy_join(line, header, open_desc if open_desc not in sub_parents else None)
+                if joined:
+                    # The interruption can cut off the failure headings that explain this line.
+                    header = None
+                    while joined:
+                        _, line = joined
+                        joined = _legacy_join(line, None)
+                    inline_join = True
             stripped = line.strip()
             indented = line.startswith((" ", "\t"))
             match = RESULT_RE.match(stripped)
@@ -811,7 +815,8 @@ def parse_stream(text, by_module=False, facts=None):
                     match = None
                 else:
                     opened = None
-            summary = RAN_RE.match(line)
+            summary_count = reported.get(index)
+            summary = summary_count is not None
             desc = (match or opened).group("desc") if match or opened else line
             if indented and _is_subtest(desc.strip(), subtest_parent):
                 open_desc = subtest_parent
@@ -819,17 +824,18 @@ def parse_stream(text, by_module=False, facts=None):
             # The standard doctest docstring repeats the ID, even for a single-module target.
             doctest_id = _test_id(header) if header is not None and desc.startswith("Doctest: ") else None
             doctest = doctest_id is not None and desc == "Doctest: " + doctest_id
-            qualified = _starts_test(desc, active, details)
+            qualified = inline_join or _starts_test(desc, active, details)
             pending_test = _starts_test(header, active, details)
             has_separator = bool(match or opened)
             docstring = not qualified and has_separator and pending_test
-            next_header = not indented and (doctest or docstring or
+            next_header = not indented and (inline_join or doctest or docstring or
                                             (qualified and (has_separator or
                                                             not _starts_test(active, None, details))))
             if next_header or summary:
                 sub_header = sub_open = subtest_parent = None
+                unnamed_running = False
             if candidates and (summary or next_header):
-                remaining = int(summary.group(1)) - top_level - len(sub_parents) if summary else None
+                remaining = summary_count - top_level - len(sub_parents) if summary else None
                 distinct = {(result, reason) for _, result, reason in candidates}
                 if (remaining == len(candidates) + 1 and not _starts_test(open_desc, None, details)
                         and len({open_desc, *(desc for desc, _, _ in candidates)}) == remaining):
@@ -845,6 +851,14 @@ def parse_stream(text, by_module=False, facts=None):
                 open_desc = active = None
                 if not (doctest or docstring):
                     header = None
+            if inline_join and not has_separator:
+                # The join ends the previous opening, but its final header still needs a docstring.
+                open_desc = None
+                unnamed_running = True
+                following = OPEN_RE.match(lines[index + 1]) if index + 1 < len(lines) else None
+                if following and not _starts_test(following.group("desc"), None, details):
+                    header = line
+                continue
             bare = None if match else (BARE_RESULT_RE.match(stripped) if open_desc is not None
                                        and not indented else None)
             if match or bare:
@@ -910,10 +924,14 @@ def parse_stream(text, by_module=False, facts=None):
                 sub_header = stripped
                 continue
             if summary:
-                ran = int(summary.group(1))
+                counted_at_summary = top_level + len(sub_parents)
                 open_desc = None
                 header = None
-        running = open_desc if ran is None else None
+        # A summary printed by test output can be indistinguishable from an earlier run.
+        # Compare the final count with results up to that summary, before any interrupted tail.
+        ran = reported.get(last_summary)
+        lost = ran - counted_at_summary if ran is not None else 0
+        running = open_desc if ran is None or _qualified_header(open_desc) else None
         if by_module and exit_code == 124 and ran is None and running is None and _starts_test(header, None, details):
             running = header
         executed = 0
@@ -946,11 +964,12 @@ def parse_stream(text, by_module=False, facts=None):
             tests.append(model.new_test(name, status, [suite], message=message, trace=trace, filePath=file_path,
                                         line=line_no, rawStatus=result.split(" ", 1)[0], extra=extra or None))
         _block_end(tests, first_index, file, lines, exit_code, ran=ran, running=running, executed=executed,
-                   lost=(ran - top_level - len(sub_parents)) if ran is not None else 0, by_module=by_module)
+                   lost=lost, by_module=by_module, unnamed_running=unnamed_running)
     return tests
 
 
-def _block_end(tests, first_index, file, lines, exit_code, ran, running, executed, lost, *, by_module):
+def _block_end(tests, first_index, file, lines, exit_code, ran, running, executed, lost, *, by_module,
+               unnamed_running=False):
     """What a file's tests do not say: lost results, a timeout, a test still running, a file that failed by itself
     or ran no test."""
     output_tail = "\n".join([l for l in lines if l.strip()][-OUTPUT_TAIL_LINES:])
@@ -975,8 +994,9 @@ def _block_end(tests, first_index, file, lines, exit_code, ran, running, execute
             if running:
                 message += " while this test was running"
         tests.append(model.new_test(name, model.FAILED, [file], message=message, rawStatus="timeout", extra=extra))
-    elif running is not None and exit_code is None:
-        tests.append(model.new_test(_short_name(running), model.OTHER, [file], rawStatus="incomplete"))
+    elif exit_code is None and (running is not None or unnamed_running):
+        name = _short_name(running) if running is not None else "(test)"
+        tests.append(model.new_test(name, model.OTHER, [file], rawStatus="incomplete"))
     elif ran is None and exit_code not in (0, None):
         message, trace, file_path, line_no = _file_failure_fields(lines)
         tests.append(model.new_test("(file)", model.FAILED, [file], message=message, trace=trace,

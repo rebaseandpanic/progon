@@ -1107,6 +1107,34 @@ class DeadOperationTest(StoreTest):
                 self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
                 self.assertEqual(os.lstat(stored(self.path, sha(self.own))).st_nlink, 2)
 
+    def test_a_reused_asker_pid_only_releases_pins_if_the_grant_did_not_record_the_ask(self):
+        for recorded_op in (None, "other-op", "op1"):
+            with self.subTest(recorded_op=recorded_op):
+                self.setUp()
+                self.make()
+                root = self.site.root
+                legacy = self.op(GID_B, "legacy")
+                self.assertNotIn("asker_pid", json.loads((self.path / "ops" / (legacy + ".json")).read_text()))
+                pid = os.getpid()
+                self.site.ticks[pid] = "41"
+                marker, grant_path = self.grant(GID_A)
+                name = sourcestore.op_begin(self.ctx, root, GID_A, "op1", "ask", marker, grant_path, provisional=True)
+                op = json.loads((self.path / "ops" / (name + ".json")).read_text())
+                self.assertEqual((op["asker_pid"], op["asker_start_ticks"]), (pid, "41"))
+                data = b"content of the ask"
+                self.put(name, "op1", data)
+                self.assertEqual(sourcestore.pin(self.ctx, name, "op1", [sha(data)]), [])
+                pinned = self.path / "pins" / name / sha(data)
+                self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
+                self.assertTrue(pinned.exists())
+                if recorded_op is not None:
+                    grant = json.loads(grant_path.read_text())
+                    grant_path.write_text(json.dumps(dict(grant, source_op={"id": recorded_op})))
+                self.site.ticks[pid] = "42"
+                expected = recorded_op == "op1"
+                self.assertEqual(sourcestore.estimate(self.ctx, self.fs()).inodes, 0 if expected else 1)
+                self.assertEqual(pinned.exists(), expected)
+
 
     def test_a_marker_that_cannot_be_looked_at_or_a_writer_without_its_start_keeps_the_pins(self):
         def unreadable():
@@ -1226,12 +1254,54 @@ class ConservativeOrderTest(StoreTest):
         self.assertEqual(found, fact(self.path))
         self.assertEqual(found.inodes, 1)
 
+    def test_an_abandoned_ask_keeps_its_tombstone_until_recovery_finishes(self):
+        self.make()
+        name = self.op(GID_A, "op1")
+        data = b"content pinned by the ask"
+        self.assertEqual(sourcestore.pin(self.ctx, name, "op1", []), [])
+        self.put(name, "op1", data, pin=True)
+        record = self.path / "ops" / (name + ".json")
+        pin = self.path / "pins" / name / sha(data)
+        busy = self.path / "busy"
+        busy.touch()
+
+        def stop_after_tombstone():
+            if json.loads(record.read_text())["state"] == sourcestore.TOMBSTONE:
+                return "fallback_deadline"
+            return None
+
+        with self.assertRaises(imagestore.Stopped) as caught:
+            sourcestore.abandon_ask(self.ctx, name, stop_after_tombstone)
+        self.assertEqual(caught.exception.reason, "fallback_deadline")
+        self.assertEqual(json.loads(record.read_text())["state"], sourcestore.TOMBSTONE)
+        self.assertTrue(busy.exists())
+        self.assertTrue(pin.exists())
+
+        def stop_during_unpin():
+            if not (self.path / "evictable.json").exists():
+                return "fallback_deadline"
+            return None
+
+        with self.assertRaises(imagestore.Stopped) as caught:
+            sourcestore.abandon_ask(self.ctx, name, stop_during_unpin)
+        self.assertEqual(caught.exception.reason, "fallback_deadline")
+        self.assertTrue(record.exists())
+        self.assertTrue(pin.exists())
+        self.assertFalse(busy.exists())
+
+        sourcestore.abandon_ask(self.ctx, name, imagestore.never)
+        self.assertFalse(record.exists())
+        self.assertFalse(busy.exists())
+        self.assertFalse(pin.exists())
+        sourcestore.abandon_ask(self.ctx, name, imagestore.never)
+
 
 class LockWaitTest(StoreTest):
     def setUp(self):
         super().setUp()
         self.make()
-        self.put(self.op(GID_A, "op1"), "op1", b"e" * 5000)
+        self.name = self.op(GID_A, "op1")
+        self.put(self.name, "op1", b"e" * 5000)
         self.holder = os.open(self.path / "lock", os.O_RDWR | os.O_CREAT, 0o600)
         self.held = [True]
         self.addCleanup(self.release)
@@ -1243,9 +1313,64 @@ class LockWaitTest(StoreTest):
             self.held[0] = False
 
     def test_a_lock_held_past_two_seconds_gives_zero_after_two_seconds(self):
-        start = self.site.clock.now
-        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
-        self.assertAlmostEqual(self.site.clock.now - start, 2.0, delta=1e-6)
+        check = sourcestore.check
+        for setup_elapsed in (0.0, 1.5):
+            with self.subTest(setup_elapsed=setup_elapsed):
+                start = self.site.clock.now
+
+                def checking(*args, **kwargs):
+                    result = check(*args, **kwargs)
+                    self.site.clock.advance(setup_elapsed)
+                    return result
+
+                def reject_overrun(now):
+                    if now - start > 2.0 + 1e-6:
+                        self.fail("the estimate kept waiting after its deadline")
+
+                self.site.on_sleep = reject_overrun
+                with mock.patch.object(sourcestore, "check", side_effect=checking):
+                    self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
+                self.assertAlmostEqual(self.site.clock.now - start, 2.0, delta=1e-6)
+
+    def test_a_writer_registration_observes_cancellation_before_waiting_for_the_lock(self):
+        record = self.path / "ops" / (self.name + ".json")
+        before = record.read_bytes()
+
+        def unexpected_wait(now):
+            self.fail("registration waited on the lock after cancellation")
+
+        self.site.on_sleep = unexpected_wait
+        with self.assertRaises(imagestore.Stopped) as caught:
+            sourcestore.op_writer(self.ctx, self.name, "op1", 4321, "1", stop=lambda: "grant_released")
+        self.assertEqual(caught.exception.reason, "grant_released")
+        self.assertEqual(record.read_bytes(), before)
+
+    def test_a_recount_at_its_deadline_counts_no_space_and_can_be_retried(self):
+        self.release()
+        busy = self.path / "busy"
+        estimate = self.path / "evictable.json"
+        content = stored(self.path, sha(b"e" * 5000))
+        lstat = os.lstat
+
+        def slow_lstat(path, *args, **kwargs):
+            if path == content:
+                self.site.clock.advance(2)
+            return lstat(path, *args, **kwargs)
+
+        for recovering in (True, False):
+            with self.subTest(recovering=recovering):
+                if recovering:
+                    busy.touch()
+                else:
+                    estimate.unlink()
+                with mock.patch("os.lstat", slow_lstat):
+                    self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
+                if recovering:
+                    self.assertTrue(busy.exists())
+                else:
+                    self.assertFalse(estimate.exists())
+                self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), fact(self.path))
+                self.assertFalse(busy.exists())
 
     def test_a_lock_let_go_after_one_point_nine_seconds_gives_the_estimate(self):
         start = self.site.clock.now
@@ -1681,6 +1806,8 @@ class FailureTest(StoreTest):
             ("ops EIO", failing_open(lambda p: "/ops/" in p, errno.EIO), lambda: self.op(GID_B, "op2")),
             ("ops EACCES", failing_open(lambda p: "/ops/" in p, errno.EACCES),
              lambda: sourcestore.op_tombstone(self.ctx, self.name)),
+            ("ops EACCES for abandonment", failing_open(lambda p: "/ops/" in p, errno.EACCES),
+             lambda: sourcestore.abandon_ask(self.ctx, self.name, imagestore.never)),
             ("ops EIO for the writer", failing_open(lambda p: "/ops/" in p, errno.EIO),
              lambda: sourcestore.op_writer(self.ctx, self.name, "op1", os.getpid(), "1")),
             ("ops EIO for the check", failing_open(lambda p: "/ops/" in p, errno.EIO),

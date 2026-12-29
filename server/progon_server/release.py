@@ -113,6 +113,10 @@ REASON_LIMIT = 200
 
 
 def release(ctx, gid, token):
+    grant = grants.authenticate(ctx, gid, token)
+    if grant.get("open_file") and not grants.is_terminal(grant):
+        # A transfer holding the grant lock must be able to see the release before yielding that lock.
+        store.close_grant(ctx.root, gid)
     with store.grant_lock(ctx.root, gid):
         grant = grants.authenticate(ctx, gid, token)
         grants.reconcile(ctx, grant)

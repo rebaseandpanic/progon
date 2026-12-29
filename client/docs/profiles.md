@@ -2139,7 +2139,10 @@ The planner uses up to five comparable separate timings or budget projections. I
 timings that include setup as a fallback. A legacy run that measured both a larger share of its plan and more
 mutants than the separate reference can estimate the unmeasured share. A larger complete legacy measurement
 can also serve as the reference when the complete phase timing measured fewer mutants than the current
-selection. With a qualifying legacy reference, each phase sample's share is capped by the size of its saved
+selection. A complete phase measurement covering every selected range makes a legacy reference unnecessary.
+If that phase's saved coverage is stale, its timing represents only the share it tested, so a legacy
+reference can estimate the rest.
+With a qualifying legacy reference, each phase sample's share is capped by the size of its saved
 plan relative to the current selection, whether the sample completed or stopped partway through.
 Among qualifying legacy runs, the planner prefers the one that measured the most mutants, then the larger
 share of its plan. The planner
@@ -2150,12 +2153,14 @@ A budget refusal without remaining time supplies a projection for legacy-only es
 cannot displace the five most recent legacy measurements available to supplement separate timings. With no
 separate timings, the planner uses the five newest legacy samples, including projections.
 The planner looks for both types of timing in up to 50 recent entries for the same project, kind and runner options.
-It can keep looking for legacy timings when the separate reference is partial or covered a smaller selection.
+It can keep looking for legacy timings when all separate measurements are partial or cover smaller selections.
+Once the separate timing window is full and includes a complete phase for the whole selection, it stops reading older reports.
 It reads further back when it
 still needs a complete plan for a selected range or has fewer than five comparable timing samples.
 When the observed setup leaves too little time for one estimated mutant, automatic splitting keeps one run
-and warns to raise the timeout. The check uses the measured rate of a complete phase even when the planner
-blends that rate with a wider sample for the overall estimate. When setup takes more time than it leaves for
+and warns to raise the timeout. The check uses the per-tested-mutant rate of a complete phase even when the
+planner blends that rate with a wider sample for the overall estimate. For the one-mutant check, partial
+measurements and their reference are blended in seconds per tested mutant. When setup takes more time than it leaves for
 mutations, automatic splitting uses the default cap of four parts. An explicit part count is still used as given.
 When the planner has a more representative timing sample, a partial run's rate applies to the share it measured.
 Among separate timings, the planner estimates the remaining share from the sample covering the most mutants,
@@ -2164,14 +2169,14 @@ tests informed it. For older reports that omit this number, the planner uses the
 Saved rates without measured outcomes or a budget refusal that identifies scheduled work do not affect timing.
 The planner spreads the projected execution time over the full historical census when sizing parts, including
 locations with no test coverage. The per-scheduled-mutant estimate still informs the check that one mutant fits.
-For an interrupted execution timing, the planner also spreads the estimate over the full census, treating explicit
+For a separate execution timing, the planner spreads the estimate over the full census, treating explicit
 `NoCoverage` outcomes as having no execution cost and pending outcomes as potential work.
 The complete plan supplies mutant locations for splitting, including for literal source names that begin with two dots.
 When matching saved locations distinguish potential tests from `NoCoverage`, and the saved test input fingerprint
 matches the current snapshot and runner settings, the planner can balance ranges by potential tests. Older reports
 without the fingerprint and changed inputs use the full census to balance parts. Every selected location remains in a part.
-A known mismatch uses the per-tested rate from interrupted timings and the per-scheduled rate from budget
-projections to estimate execution time for the full census. Completed timings keep their historical census average.
+A known mismatch uses the per-tested rate from separate timings and the per-scheduled rate from budget
+projections to estimate execution time for the full census.
 A group balanced by coverage checks the fingerprint again when taking each part's snapshot. If the test inputs
 change during preparation of those snapshots, run the command again with the updated inputs.
 The early check applies to the command runner, runs without test bail, and plans with one test per mutant

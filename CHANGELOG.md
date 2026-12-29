@@ -6,6 +6,21 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: text-only unittest reports retain inline results from an interrupted run after an earlier run in the same process printed its summary. (progon-884)
+- Fixed: text-only unittest reports keep a modern test's bare failure after unrelated output that resembles joined legacy headers. (progon-882)
+- Fixed: StrykerJS split planning can use broader legacy timings when a complete phase's saved coverage is stale. (progon-881)
+- Fixed: text-only unittest reports retain an unnamed incomplete test when an interrupted stream ends with joined headers and no exit marker, and the verdict reports incomplete tests even if none passed. (progon-880)
+- Fixed: StrykerJS split planning skips legacy timing estimates when a complete phase covers the whole selection, even when a smaller phase tested the same number of mutants. (progon-865)
+- Fixed: text-only unittest reports retain an earlier test's pending result when a timeout leaves a joined standalone header at the end of the stream. (progon-864)
+- Fixed: text-only unittest discovery puts legacy test descriptions in their module suites. (progon-863)
+- Fixed: text-only unittest reports attribute inline legacy results to the following test when an interrupted run has no timeout marker. (progon-862)
+- Fixed: `progon show <group> --infra` reads numeric unreadable-record counters stored as text and continues to show the other parts. (progon-861)
+- Fixed: text-only unittest reports and live progress attribute results after inline legacy headers to the last test in the line. (progon-842)
+- Fixed: StrykerJS uses tested mutants to check whether one can fit after setup and adjusts split sizing when earlier coverage is stale. (progon-848)
+- Fixed: malformed cached diagnostics no longer interrupt `progon show <group> --infra` or `--build-log` for healthy parts. (progon-847)
+
 ### 0.38.0 - 2026-12-29
 
 - Fixed: `progon list` shows unknown elapsed time when a cached report has a null duration. (progon-835)
@@ -683,6 +698,20 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Live status, details on request (`progon show`), `progon check` before any VM is used, and self-update from the VMs. (progon-22)
 
 ## Server
+
+### Unreleased
+
+- Fixed: archive uploads recognize gzip when its header arrives in separate SSH reads. (progon-876)
+- Fixed: a slow image-store scan no longer consumes the time allowed to verify folder backing against Docker. (progon-809)
+- Fixed: OCI eviction preserves peer claim backing when the Docker image filesystem cannot be verified. (progon-808)
+- Fixed: source transfers stop copying cached files when released or out of time, including on split storage. (progon-854)
+- Fixed: authenticated release signals source transfers while they hold the grant lock. (progon-853)
+- Fixed: source asks can return archive fallback while a busy source store defers cleanup of their unused pins. (progon-852)
+- Fixed: image eviction gets a separate work budget after waiting for the eviction lock. (progon-851)
+- Fixed: source transfers stop on release or deadline expiry while a connected peer pauses its input. (progon-850)
+- Fixed: image eviction rechecks the free-space line when disk reservations change during a step. (progon-846)
+- Fixed: source-store estimate recovery now shares the lock wait budget, keeping a long recount from delaying disk admission on other roots. (progon-841)
+- When older and newer server roots share a Docker daemon, an older root can admit a grant during one image removal and leave its image step short of disk. To reduce the risk during heavy eviction, see [Upgrading server roots that share Docker](server/docs/install.md#7-upgrade). (progon-840)
 
 ### 0.25.0 - 2026-12-29
 

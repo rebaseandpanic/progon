@@ -429,7 +429,8 @@ a workdir, and no command reads a content by its hash.
   last_use                   an empty file whose mtime is the last use of the store by any root
   ops/<r>-<gid>-<op>.json    {grant_id, root, op, kind: ask|fill, state: active|tombstone, marker_path, grant_path,
                              pid, start_ticks}: an operation `<op>` of grant `<gid>` of root `<r>` (the first 16 hex
-                             of the sha256 of the root's resolved path); `pid` and `start_ticks` its writer, if any
+                             of the sha256 of the root's resolved path); `pid` and `start_ticks` its writer, if any;
+                             optional `asker_pid` and `asker_start_ticks` identify the request that began an ask
   incoming/<r>-<gid>-<op>/   what that operation receives, before it is checked
   quarantine/<r>-<gid>-<op>-<sha256>  a content whose bytes did not match its hash when that operation read it
   pins/<r>-<gid>-<op>/<sha256>  a pin: a hard link to the content
@@ -465,7 +466,9 @@ the contents it is going to read by hard links in its own `pins/` directory, so 
 hold it until both have let it go. An operation is dead when its record is a tombstone, its `marker_path` (its grant's
 open marker) is gone, its writer (`pid` with `start_ticks`) no longer lives, or, for an `ask` operation, its grant
 (`grant_path`) is `released` or `expired`, or waits past its `activation_deadline`; a grant record that cannot be read, a marker
-that cannot be looked at, and a writer recorded without its `start_ticks` while a process has its `pid` keep the operation alive. A dead operation holds nothing: the first holder of `lock` that sees it (the estimate,
+that cannot be looked at, and a writer recorded without its `start_ticks` while a process has its `pid` keep the
+operation alive. An ask whose request process exited and whose operation was never recorded on the grant is also
+dead. A dead operation holds nothing: the first holder of `lock` that sees it (the estimate,
 eviction, a new operation or pin, gc) removes its pins; a `source-put` that goes on with an operation whose writer ended keeps them in what it evicts itself. Each change of the store for an operation (a content received,
 linked, pinned) goes through only while its record is active and names that operation (else `source_stale`); a content
 being received is checked so before each block of at most 1 MiB is written.
@@ -478,8 +481,10 @@ read, counts the estimate again from `objects/`. Eviction and the removal of pin
 (a full disk is what calls for them): they remove `evictable.json` instead of writing `busy`, then the contents or
 links, then write the estimate and `evicted.json` again; a disk still too full for that leaves the estimate to be
 counted again by its next reader. The estimate of a filesystem (§4) first removes the pins of dead
-operations, then reads the file under `lock`, waiting at most 2 s; a lock not free by then, an absent or unusable
-store, another filesystem or a store that cannot be read give 0. Eviction under pressure removes contents no pin holds,
+operations, then reads the file under `lock`. Waiting for the lock, recovering a dead change, removing dead pins and
+recounting share a 2 s budget checked between filesystem operations. An estimate that runs out of time, an absent
+or unusable store, another filesystem or a store that cannot be read give 0. A recount interrupted before it
+finishes can be retried by the next reader. Eviction under pressure removes contents no pin holds,
 the least recently used first, until both the bytes and the inodes asked for are freed, and adds what it removed to
 `evicted.json`.
 
@@ -736,10 +741,17 @@ An `upload` checks its 900 s server deadline while making room, unpacking the ar
 Expiry stops its eviction and returns `upload_timeout` (exit 12). Release closes the grant's open marker and stops
 the upload's eviction and writes with `grant_released` (exit 4). An interrupted upload keeps the previous sources.
 Source transfers use the same release check. The server budgets 60 s for `source-ask` and 300 s for `source-put`
-or `source-ask --publish`. Once that budget expires, room-making stops and the call returns
+or `source-ask --publish`. These commands and `upload` check for release or expiry while waiting for input from a
+connected peer. Once the source transfer budget expires, room-making stops and the call returns
 `source_store_unavailable` (exit 12, `details.reason: timeout`).
-When a transfer phase already holds the grant lock, the call deadline still applies. Release closes the marker
-after it obtains that lock.
+Rebuilding a tree from cached contents checks the same stop signal between entries and file chunks,
+including on a root whose source store is on a separate filesystem.
+When a source ask falls back to the archive, cleanup of its unannounced operation has at most 2 s within the
+call deadline. If the store is still busy, its pins and record can be reclaimed after the request process exits.
+A release with the grant's token authenticates and closes its open marker before waiting for the grant lock.
+An in-flight transfer can see the closure while it holds that lock and stop before recording a publication.
+Cleanup still waits for the grant lock. Forced release and legacy grants without an open marker signal closure
+when cleanup holds that lock.
 
 The fill: on a root that enables the store, `upload` takes the sha256 of each regular file of the archive as it
 writes it; once the file is written whole, a content the store holds is used (nothing written) and one it lacks is
@@ -1277,7 +1289,8 @@ inventory alone fully backs the claims, the line needs no Docker discovery. A sh
 must stay in free space, up to the reserve bytes discounted by the claims. An inventory
 interrupted by its local deadline, a transient Docker failure or an unresolved Docker image filesystem is retried
 once with a fresh deadline. A completed measurement still counts if its last operation finishes after the local
-deadline, subject to cancellation of the step itself. If the Docker filesystem remains unresolved on the retry,
+deadline, subject to cancellation of the step itself. The Docker discovery and disk-usage checks get their own
+inventory budget after the local scan. If the Docker filesystem remains unresolved on the retry,
 a completed image-store scan counts only its verified bytes. When more backing is needed and Docker is known to
 share that filesystem, the Docker disk-usage scan must also finish. If the backing still cannot be established, those bytes
 are required in free space. The line also
@@ -1307,12 +1320,15 @@ If eviction already holds the lock, the check uses the full reserve line.
 When the free bytes cannot meet even the discounted line, source eviction may begin before taking the lock.
 The final check always follows source eviction. Short of the line, it evicts there
 (§4 "Eviction") up to the line and no further. Grant-driven image
-eviction takes `evict.lock` exclusive for up to 120 s per attempt, including the wait. It takes `ledger.lock` to
-read the other grants' claims and to settle the requesting grant's own claim by the measured space freed.
+eviction waits for `evict.lock` exclusive for up to 120 s, then has up to 120 s for eviction. Any earlier
+caller deadline or cancellation still applies. It takes `ledger.lock` to
+read the other grants' claims, recheck the image step's free-space line before each candidate removal, and settle the
+requesting grant's own claim by the measured space freed.
 Candidate scans, Docker calls and removals run with the ledger available. Ordinary preparation and source
 uploads follow the same order. A candidate is skipped if its removal would leave fewer estimated eligible bytes on that
-filesystem than other grants' live image claims. Before each deletion, eviction rechecks the claims and recalculates
-its candidate if new claims need backing. A root running an older server can still publish a claim during one
+filesystem than other grants' live image claims. When there are recorded key images, folders count as backing for
+an OCI removal only after the Docker image filesystem has been verified. Before each deletion, eviction rechecks
+the claims and recalculates its candidate if new claims need backing. A root running an older server can still publish a claim during one
 deletion because its admission does not take the shared eviction lock. An indivisible candidate can leave the step short
 even when the total estimate looks large enough. An image step still short returns `image_insufficient_disk`
 with `details{fs: docker|image_store, available_bytes, required_bytes, evictable_bytes}`. Only once that check

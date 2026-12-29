@@ -25,9 +25,11 @@ nor `upload`, which end it (its later writes into the store are refused as stale
 import base64
 import contextlib
 import hashlib
+import io
 import json
 import os
 import secrets
+import select
 import signal
 import tarfile
 import zlib
@@ -51,6 +53,7 @@ CREATE_FILES = 4  # the mark, `last_use`, the estimate and its temporary file
 TERM_SECONDS = 5.0  # how long the writer of an ended operation has after SIGTERM
 STOP_SECONDS = 10.0  # how long its end is waited for in all
 POLL_SECONDS = 0.1
+ASK_CLEANUP_SECONDS = 2.0
 ASKED, PUBLISHING, PUBLISHED, CANCELLED = "asked", "publishing", "published", "cancelled"
 VIA_STORE, VIA_ARCHIVE = "source_store", "archive"
 DISABLED = "source_store_disabled"
@@ -232,18 +235,60 @@ def transfer_guard(ctx, grant, deadline, timeout_code):
 
 
 class TransferInput:
-    """Check cancellation between reads, including reads of the archive and source manifest."""
+    """Read through the original buffer, checking cancellation while the transport has no input."""
 
     def __init__(self, stream, stop):
         self.stream, self.stop = stream, stop
+        self.poller = None
+
+    def __enter__(self):
+        try:
+            fd = self.stream.fileno()
+        except (AttributeError, io.UnsupportedOperation):
+            return self
+        poller = select.poll()
+        poller.register(fd, select.POLLIN)
+        blocking = os.get_blocking(fd)
+        os.set_blocking(fd, False)
+        self.fd, self.blocking, self.poller = fd, blocking, poller
+        return self
+
+    def __exit__(self, *exc):
+        if self.poller is not None:
+            os.set_blocking(self.fd, self.blocking)
 
     def read(self, size=-1):
-        imagestore.check_stop(self.stop)
-        return self.stream.read(size)
+        if self.poller is None:
+            imagestore.check_stop(self.stop)
+            return self.stream.read(size)
+        if size < 0:
+            return b"".join(iter(lambda: self.read(READ_CHUNK), b""))
+        chunks = []
+        while True:
+            imagestore.check_stop(self.stop)
+            # A bounded nonblocking read returns None when no data is ready and b"" at EOF.
+            # Try it before polling: the token read may already have buffered application bytes.
+            data = self.stream.read(size)
+            if data is None:
+                self.poller.poll(int(POLL_SECONDS * 1000))
+                continue
+            chunks.append(data)
+            # Keep the original buffered read contract. The archive reader probes its compression in one read.
+            if not data or len(data) == size:
+                return b"".join(chunks)
+            size -= len(data)
 
     def readline(self, size=-1):
-        imagestore.check_stop(self.stop)
-        return self.stream.readline(size)
+        if self.poller is None:
+            imagestore.check_stop(self.stop)
+            return self.stream.readline(size)
+        line = bytearray()
+        while size < 0 or len(line) < size:
+            byte = self.read(1)
+            line.extend(byte)
+            if not byte or byte == b"\n":
+                break
+        return bytes(line)
 
 
 # ---- source-ask ------------------------------------------------------------------------------------------------------
@@ -258,8 +303,8 @@ def source_ask(ctx, gid, token, stream, publish=False):
     grant = grants.open_grant(ctx, gid, token)
     _require_enabled(ctx)
     _refresh(ctx, gid)
-    with transfer_guard(ctx, grant, deadline, sourcestore.UNAVAILABLE) as stop:
-        return _ask_transfer(ctx, gid, TransferInput(stream, stop), publish, stop)
+    with transfer_guard(ctx, grant, deadline, sourcestore.UNAVAILABLE) as stop, TransferInput(stream, stop) as source:
+        return _ask_transfer(ctx, gid, source, publish, stop)
 
 
 def _ask_transfer(ctx, gid, stream, publish, stop):
@@ -352,18 +397,18 @@ def _ask(ctx, grant, manifest, sizes, files, size, stop):
         with sourceroom.reserve_write(ctx, gid, op, RECORD_BYTES + sourceroom.BLOCK + pins_bytes, 2, stop=stop):
             begun = True
             sourcestore.op_begin(ctx, ctx.root, gid, op, "ask", store.open_path(ctx.root, gid),
-                                 store.grant_path(ctx.root, gid))
+                                 store.grant_path(ctx.root, gid), provisional=True, stop=stop)
             try:
                 lost = sourceroom.pin_promised(ctx, gid, name, op, present, stop=stop)
             except sourcestore.Promised:
-                _abandon(ctx, gid, name, op)
+                _abandon(ctx, gid, name, op, stop)
                 begun = False
                 return _answer(ctx, grant, action="archive", reason="promised")
         if lost:  # evicted since it was looked at: sent like the others, within the threshold or not at all
             missing += lost
             need_bytes += sum(sizes[sha] for sha in lost)
             if need_bytes > ctx.config.source_fallback_bytes:
-                _abandon(ctx, gid, name, op)
+                _abandon(ctx, gid, name, op, stop)
                 begun = False
                 return _answer(ctx, grant, action="archive", reason="miss")
         sourcestore.touch(ctx, [sha for sha in present if sha not in lost])
@@ -374,11 +419,11 @@ def _ask(ctx, grant, manifest, sizes, files, size, stop):
         imagestore.check_stop(stop)
     except sourceroom.Refused as exc:
         if begun:
-            _abandon(ctx, gid, name, op)
+            _abandon(ctx, gid, name, op, stop)
         return _answer(ctx, grant, action="archive", reason=exc.reason)
     except BaseException:
         if begun:
-            _abandon(ctx, gid, name, op)
+            _abandon(ctx, gid, name, op, stop)
         raise
     grant["source_op"] = {"id": op, "manifest_sha": manifest.sha, "state": ASKED, "staging_ino": None,
                           "files": files, "bytes": size, "sent_files": 0, "sent_bytes": 0}
@@ -403,9 +448,8 @@ def source_put(ctx, gid, token, stream):
     grant = grants.open_grant(ctx, gid, token)
     _require_enabled(ctx)
     _refresh(ctx, gid, asked=True)
-    with transfer_guard(ctx, grant, deadline, sourcestore.UNAVAILABLE) as stop:
-        stream = TransferInput(stream, stop)
-        return _put(ctx, gid, _op_line(stream), stream, stop=stop)
+    with transfer_guard(ctx, grant, deadline, sourcestore.UNAVAILABLE) as stop, TransferInput(stream, stop) as source:
+        return _put(ctx, gid, _op_line(source), source, stop=stop)
 
 
 def _put(ctx, gid, op, stream, offered=False, *, stop):
@@ -427,7 +471,7 @@ def _put(ctx, gid, op, stream, offered=False, *, stop):
         found = grant.get("source_op") or {}
         if found.get("id") != op or found.get("state") != ASKED:
             raise sourcestore._stale(name)
-        return found, sourcestore.op_unwritten(ctx, name, op, pid)
+        return found, sourcestore.op_unwritten(ctx, name, op, pid, stop=stop)
     recorded = False
     with sourcestore.taking_over(op):
         with grants.locked_grant(ctx, gid) as grant:
@@ -470,7 +514,7 @@ def _put(ctx, gid, op, stream, offered=False, *, stop):
     if lacking:  # only of offered contents: `_receive` refuses a put that lacks any
         return _still_needed(ctx, gid, name, op, staging, lacking, sum(sizes[sha] for sha in lacking), extra, stop)
     tree_path = staging / "repo"
-    counters = _build(ctx, snapshot, name, manifest, tree_path, room)
+    counters = _build(ctx, snapshot, name, manifest, tree_path, room, stop)
     sourcestore.touch(ctx, list(sizes))
 
     def before(locked):
@@ -486,7 +530,7 @@ def _put(ctx, gid, op, stream, offered=False, *, stop):
         locked["source_op"].update(state=PUBLISHED, **extra)
 
     answer = repotree.publish(ctx, snapshot, tree_path, counters, room, via=VIA_STORE, extra=extra, before=before,
-                              after=after)
+                              after=after, stop=stop)
     _end_quietly(ctx, gid, name, op)
     fresh = store.read_grant(ctx.root, gid) or snapshot
     return {**answer, **extra, "activation_seconds": ctx.config.activation_seconds,
@@ -498,7 +542,7 @@ def _record_writer(ctx, gid, name, op, pid, ticks, *, allow_eviction=True, stop)
     into the store is."""
     try:
         with sourceroom.reserve_write(ctx, gid, op, RECORD_BYTES, 1, allow_eviction=allow_eviction, stop=stop):
-            sourcestore.op_writer(ctx, name, op, pid, ticks)
+            sourcestore.op_writer(ctx, name, op, pid, ticks, stop=stop)
     except sourceroom.Refused as exc:
         raise _no_room(exc) from None
 
@@ -546,7 +590,7 @@ def _receive(ctx, gid, name, op, stream, need, offered=None, *, stop):
     portions = Portions(ctx, gid, op, (RECEIVE_PORTION_BYTES, RECEIVE_PORTION_INODES), path, stop=stop)
     try:
         with sourceroom.reserve_write(ctx, gid, op, *sourceroom.directory_need(), path, stop=stop):
-            sourcestore.incoming_begin(ctx, name, op)
+            sourcestore.incoming_begin(ctx, name, op, stop=stop)
         ahead = _Ahead(path, need)
         archive = tarfile.open(fileobj=_Prefixed(first, stream), mode="r|gz") if first else None
         with portions, archive or contextlib.nullcontext([]) as members:
@@ -685,16 +729,18 @@ class _Prefixed:
         return self.stream.read(size)
 
 
-def _build(ctx, grant, name, manifest, tree_path, room):
+def _build(ctx, grant, name, manifest, tree_path, room, stop):
     """The tree of `manifest` in `tree_path` (a new directory of the operation's), every file copied from the store
     with its bytes checked; (files, bytes). The tree is removed when it cannot be made."""
     from . import runs  # runs imports this module
     directory_mode, file_mode = runs._modes(ctx)
+    imagestore.check_stop(stop)
     sourceroom.with_room(room, lambda: store.make_private_dir(tree_path))  # its removal ends the writer
     writer = repotree.Writer(tree_path, runs.upload_limit(ctx, grant), directory_mode, file_mode, room)
     try:
         path = sourcestore.usable(ctx)
         for entry in manifest.entries:
+            imagestore.check_stop(stop)
             writer.count()
             relative = repotree.relative_path(entry.name)
             if relative is None:
@@ -704,7 +750,7 @@ def _build(ctx, grant, name, manifest, tree_path, room):
             if entry.type == "d":
                 writer.directory(relative)
             elif entry.type == "f":
-                with sourcestore.reader(ctx, name, entry.sha, entry.size, path) as source:
+                with sourcestore.reader(ctx, name, entry.sha, entry.size, path, stop=stop) as source:
                     writer.file(relative, entry.executable, source, entry.size)
                     source.verify()
             elif entry.type == "l":
@@ -713,6 +759,7 @@ def _build(ctx, grant, name, manifest, tree_path, room):
                 writer.parents(relative)
                 raise ProgonError("unsafe_archive", "only files, directories and inner symlinks are allowed",
                                   {"entry": entry.name[:200]})
+        imagestore.check_stop(stop)
         return writer.finish()
     except BaseException:
         tree.remove(tree_path)
@@ -778,7 +825,7 @@ class Fill:
                     self.begun = True  # from here on `end` removes what of it was made
                     sourcestore.fill_begin(self.ctx, root, self.gid, self.op, store.open_path(root, self.gid),
                                            store.grant_path(root, self.gid), pid,
-                                           sourceroom._ticks(self.ctx, pid))
+                                           sourceroom._ticks(self.ctx, pid), stop=self.cancelled)
         except sourceroom.Refused as exc:
             self.stop(exc.reason)
         except (OSError, ProgonError):
@@ -991,15 +1038,17 @@ def _remove_staging(ctx, gid, op):
         tree.remove(staging)
 
 
-def _abandon(ctx, gid, name, op):
+def _abandon(ctx, gid, name, op, stop):
     """Undo an operation `source-ask` began and does not answer with: its pins, record and tree."""
-    try:
-        sourcestore.op_tombstone(ctx, name)
+    deadline = ctx.monotonic() + ASK_CLEANUP_SECONDS
+
+    def cancelled():
+        return stop() or ("source_cleanup_timeout" if ctx.monotonic() >= deadline else None)
+
+    with contextlib.suppress(OSError, ProgonError):
         _remove_staging(ctx, gid, op)
-        sourcestore.unpin(ctx, name)
-        sourcestore.op_remove(ctx, name)
-    except (OSError, ProgonError):
-        pass  # its tombstone stays: the next end, estimate or gc pass finishes it
+    with contextlib.suppress(OSError, ProgonError, imagestore.Stopped):
+        sourcestore.abandon_ask(ctx, name, cancelled)
 
 
 def _end_quietly(ctx, gid, name, op):

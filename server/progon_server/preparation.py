@@ -626,14 +626,18 @@ def _evict_for(root, grant, native, required, locked=False):
         report = imagedisk.empty_report()
         try:
             imagedisk.evict(bound, docker, imagedisk.device, fs, lambda: native.disk_free(root), required,
-                            project, stop=stop, image_directory=image_directory, gid=grant.gid, report=report)
+                            project, stop=grant_stop, image_directory=image_directory, gid=grant.gid, report=report,
+                            monotonic=time.monotonic)
         finally:
             if report["count"]:
                 record_event(root, grant.gid, "image_evicted", None, None,
                              "evicted %d of the image store's entries for the preparation" % report["count"],
                              details=imagedisk.event(report))
+        if native.disk_free(root) >= required:
+            return source
+        until = time.monotonic() + imagedisk.EVICTION_SECONDS
         return source + imagedisk.evictable(bound, docker, imagedisk.device, fs, stop=stop,
-                                            image_directory=image_directory)
+                                           image_directory=image_directory)
     except imagestore.Stopped:
         _require_active(root, grant)
         return source
