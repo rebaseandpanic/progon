@@ -2068,12 +2068,11 @@ def _run_line(run_dir):
     result = None
     if status == "finished":
         try:
-            if report_path.is_file():
-                report = model.read_report(report_path)
-                code, label = verdict(report)
-                result = ["exit=%d %s" % (code, label), "%ss" % report["meta"].get("seconds", "?")]
+            report = model.read_report(report_path)
+            code, label = verdict(report)
+            result = ["exit=%d %s" % (code, label), "%ss" % report["meta"].get("seconds", "?")]
         except FileNotFoundError:
-            raise  # the run cache removed the run while listing it
+            run_dir.stat()  # a missing report can leave a run to list; a retired directory cannot
         except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
             report_unreadable = True
     if result is None:

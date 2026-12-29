@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: `progon list` skips a run retired by cache cleanup between reading its plan and reading its report. (progon-829)
 - Fixed: split mutation retries skip cached checkpoint metadata in deeply nested JSON and can reuse other checkpoints. (progon-826)
 - Fixed: malformed cached image, export, VM, or runner diagnostics no longer hide healthy group parts. (progon-825)
 - Fixed: StrykerJS split timing ignores saved rates that lack a measured or scheduled mutant count, while retaining known locations. (progon-830)

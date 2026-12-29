@@ -190,6 +190,25 @@ class ListAndWaitTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual([line.split()[0] for line in lines], ["demo-unit-3", "demo-unit-1"])
 
+    def test_list_leaves_out_a_run_retired_between_its_plan_and_report(self):
+        retiring = self.config.runs_dir / "demo-integ-2"
+        kept = self.config.runs_dir / "demo-unit-1"
+        (kept / "report.json").rename(kept / "old-report.json")
+        read_json = store.read_json
+
+        def read(path):
+            value = read_json(path)
+            if path == retiring / "plan.json":
+                retiring.rename(self.config.home / "retired-run")
+            return value
+
+        with mock.patch.object(store, "read_json", side_effect=read):
+            code, lines = self.output(cmd_list, [])
+
+        self.assertEqual(code, 0)
+        self.assertEqual([line.split()[0] for line in lines], ["demo-unit-3", "demo-unit-1"])
+        self.assertEqual(lines[-1].split("  "), [kept.name, "unit", "finished exit=0", "vm1"])
+
     def test_wait_for_several_prints_each_summary_and_returns_the_worst_exit(self):
         code, lines = self.output(cmd_wait, ["demo-unit-1", "demo-integ-2"])
         self.assertEqual(code, 1)
