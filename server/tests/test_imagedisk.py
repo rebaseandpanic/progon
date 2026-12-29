@@ -547,6 +547,32 @@ class ProtectionTest(DiskCase):
         self.assertTrue(promised.is_dir())
         self.assertEqual(self.keys_left(), [key])
 
+    def test_store_eviction_counts_only_verified_shared_backing_for_an_oci_removal(self):
+        key, _ = self.key(1, 4000, 100)
+        root = "ext:" + self.external("promised", 100)
+        self.claim(STORE_FS, 4000)
+        free = self.free(STORE_FS)
+        target = free() + 1
+
+        split = self.evict(STORE_FS, target)
+        self.assertFalse(split["enough"])
+        self.assertIn(root, imageoci.roots(self.bound))
+
+        error = ProgonError("docker_unavailable", "daemon info unavailable")
+        with mock.patch.object(self.docker, "daemon_info", side_effect=error):
+            with self.assertRaises(ProgonError) as caught:
+                self.evict(STORE_FS, target)
+        self.assertEqual(caught.exception.code, "docker_unavailable")
+        self.assertIn(root, imageoci.roots(self.bound))
+
+        shared = dict(self.docker.info, DockerRootDir=str(self.bound.path))
+        with mock.patch.object(self.docker, "daemon_info", return_value=shared):
+            report = self.evict(STORE_FS, target)
+
+        self.assertTrue(report["enough"])
+        self.assertNotIn(root, imageoci.roots(self.bound))
+        self.assertEqual(self.keys_left(), [key])
+
     def test_eviction_preserves_order_when_docker_might_share_the_store_filesystem(self):
         key, _ = self.key(1, 4000, 100)
         tree = imagecontext.content_path(self.bound, self.context(1, 512, 100))
