@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import cli, group, images, model, retention, store
+from progon import cli, group, images, model, orchestrate, retention, store
 from progon.config import Config
 
 
@@ -278,7 +278,9 @@ class GroupCommandTest(unittest.TestCase):
         self.assertEqual(notified.read_text().splitlines(), [status["group_id"] + " 2"])
 
     def test_a_finished_part_without_a_readable_report_preserves_the_siblings_result(self):
-        for damaged_report in (None, "{"):
+        malformed = model.new_report({})
+        malformed["mutation"] = []
+        for damaged_report in (None, "{", json.dumps({"schema": model.SCHEMA}), json.dumps(malformed)):
             with self.subTest(damaged_report=damaged_report):
                 def finish(config, run_dir):
                     plan = store.read_json(run_dir / "plan.json")
@@ -302,6 +304,30 @@ class GroupCommandTest(unittest.TestCase):
                 self.assertEqual(code, 0, out + err)
                 failure, = json.loads(out)["stages"]
                 self.assertEqual((failure["part"], failure["name"], failure["status"]), (1, "collection", "fail"))
+
+    def test_a_group_with_a_structurally_damaged_report_notifies_with_both_results(self):
+        notified = self.record_notifications()
+
+        def finish(config, run_dir):
+            plan = store.read_json(run_dir / "plan.json")
+            report = model.new_report({"run_id": run_dir.name})
+            if plan["project"] == "api":
+                del report["results"]
+            else:
+                report["results"]["tests"].append(model.new_test("ran", model.PASSED, []))
+            model.write_report(run_dir / "report.json", report)
+            store.update_state(run_dir, status="finished")
+            orchestrate._notify(config, run_dir, plan, 0)
+
+        with mock.patch("progon.orchestrate.start_background", side_effect=finish):
+            code, out, err = self.run_cli("--group", "--background", "--part", "api", "unit",
+                                          "--part", "main", "integration")
+        self.assertEqual(code, 0, out + err)
+        code, out, err = self.run_cli("status", "last", "--json")
+        self.assertEqual(code, 0, out + err)
+        status = json.loads(out)
+        self.assertEqual(notified.read_text().splitlines(), [status["group_id"] + " 2"])
+        self.assertEqual([part["exit"] for part in status["parts"]], [2, 0])
 
     def test_cache_keeps_a_group_that_holds_a_projects_latest_result(self):
         def finish_group(name, when, keys):

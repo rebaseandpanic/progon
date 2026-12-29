@@ -669,6 +669,8 @@ quota wait leaves the other parts going. By default the command waits for every 
 the overall verdict and one line per part with its profile, kind, run id, counters and failure
 cause when available. In descending precedence, the verdicts are configuration error,
 infrastructure failure, timeout, failed tests or other non-green result, and green.
+A finished part with an unreadable report is a collection failure. The group still shows
+the results of its other parts.
 
 Put `--background` before the first `--part` to return the group id after launch. Use
 `progon status <group>`, `progon wait <group>`, `progon show <group> --failed`, or
