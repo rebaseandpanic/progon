@@ -1049,6 +1049,8 @@ class ReleaseTest(unittest.TestCase):
 
         recent = site.ok(site.call("gc"))["legacy_recovery"]
         self.assertEqual(recent["skipped"], "recent")
+        persisted = site.root / "state" / "grant-image-recovery-report.json"
+        self.assertEqual(json.loads(persisted.read_text()), recent)
         preview = site.ok(site.call("gc", "--dry-run"))
         self.assertEqual(preview["legacy_recovery"]["skipped"], "recent")
 
