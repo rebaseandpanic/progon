@@ -1323,6 +1323,34 @@ class AutomaticTest(RetentionCase):
         self.assertEqual(cut.runs, 0)
         self.assertFalse((self.config.home / retention.STAMP).exists())
 
+    def test_inventory_stops_enumerating_runs_and_groups_after_its_budget(self):
+        for n in range(3):
+            self.cache.group("group-%d" % n, [])
+        scandir = os.scandir
+        for parent in (self.config.runs_dir, self.config.groups_dir):
+            with self.subTest(directory=parent.name):
+                visited = []
+
+                @contextlib.contextmanager
+                def scan(path):
+                    with scandir(path) as entries:
+                        if path != parent:
+                            yield entries
+                            return
+
+                        def read_entries():
+                            for entry in entries:
+                                visited.append(entry.name)
+                                yield entry
+
+                        yield read_entries()
+
+                with mock.patch.object(os, "scandir", side_effect=scan):
+                    cut = self.clean(deadline=1, clock=lambda: int(bool(visited)))
+                self.assertFalse(cut.complete)
+                self.assertEqual(len(visited), 1)
+                self.assertEqual((cut.runs, cut.groups, cut.raw), (0, 0, 0))
+
     def test_slow_comparison_does_not_prevent_independent_cleanup_or_retirement(self):
         from progon import acceptance, estimate, group
 
