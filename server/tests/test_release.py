@@ -2052,6 +2052,96 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(docker.image_inspect(step) is not None, external_name)
                 self.assertEqual(docker.image_inspect("team/retained:1") is not None, external_name)
 
+    def test_gc_reuses_unaffected_discovery_and_rechecks_legacy_entries(self):
+        tags, step = self.stacked_builds()
+        site = self.site
+        docker = site.docker
+        child = docker.images[tags[1]]["Id"]
+        warm, legacy = ("sha256:" + digit * 64 for digit in "45")
+        for image_id in (warm, legacy):
+            docker.images[image_id] = {"Id": image_id, "Config": {"Labels": dict(self.labels)}}
+        peer = Site(self, toml=site.toml)
+        peer.docker = docker
+        offer = peer.grant()
+        peer_tag = "pg-%s/load:1" % offer["grant_id"][:12]
+        docker.images[peer_tag] = docker.images[tags[1]]
+        digest = "team/retained@sha256:" + "8" * 64
+        docker.images[digest] = docker.images[tags[1]]
+        write_job(peer.root, "a" * 24, offer["grant_id"], state="succeeded", kind="load", images=[{"id": child}])
+        with imagestore.hold(site.image_store / "builds.lock", shared=True):
+            site.ok(site.call("release", *self.cred))
+        record = site.stored(self.grant)
+        record["images_left"] = {
+            "tags": tags, "images": {},
+            "discovery": {"candidates": [warm, child, legacy], "listed": True,
+                          "checked": {legacy: [None, False]}, "peer_holds": []},
+        }
+        store.write_grant(site.root, record)
+
+        inspect = docker.image_inspect
+        inspected = []
+
+        def slow_candidates(ref, stop=None):
+            if ref in (warm, child, legacy):
+                inspected.append(ref)
+                site.clock.advance(buildcache.GC_SECONDS if ref == legacy else buildcache.GC_SECONDS / 2)
+            return inspect(ref, stop=stop)
+
+        with mock.patch.object(docker, "image_inspect", side_effect=slow_candidates):
+            self.assertEqual(site.ok(site.call("gc"))["build_cache"]["inspect_budget_deferred"], 1)
+        self.assertEqual(inspected, [warm, child])
+
+        peer.ok(peer.call("release", *peer.cred(offer)))
+        self.assertIsNone(inspect(peer_tag))
+        inspected.clear()
+        with mock.patch.object(docker, "image_inspect", side_effect=slow_candidates):
+            self.assertEqual(site.ok(site.call("gc"))["build_cache"]["inspect_budget_deferred"], 1)
+        self.assertEqual(inspected, [child, legacy])
+
+        for _ in range(2):
+            site.ok(site.call("gc"))
+        for candidate in (warm, legacy):
+            self.assertIsNone(inspect(candidate), candidate)
+        for ref in (digest, tags[0], step):
+            self.assertIsNotNone(inspect(ref), ref)
+
+    def test_gc_keeps_an_earlier_passive_hold_when_discovery_finds_another(self):
+        site = self.site
+        docker = site.docker
+        peer = Site(self, toml=site.toml)
+        peer.docker = docker
+        offer = peer.grant()
+        first, first_parent, second, second_parent = ("sha256:" + digit * 64 for digit in "1234")
+        for image_id, parent in ((first, first_parent), (first_parent, None),
+                                 (second, second_parent), (second_parent, None)):
+            docker.images[image_id] = {"Id": image_id, "Parent": parent, "Config": {"Labels": dict(self.labels)}}
+        peer_tags = ["pg-%s/load:%s" % (offer["grant_id"][:12], n) for n in (1, 2)]
+        for tag, image_id in zip(peer_tags, (first, second)):
+            docker.images[tag] = docker.images[image_id]
+        local_tag = "pg-%s/build:2" % self.gid[:12]
+        docker.images[local_tag] = docker.images[second]
+        write_job(peer.root, "a" * 24, offer["grant_id"], state="succeeded", kind="load",
+                  images=[{"id": first}, {"id": second}])
+        with imagestore.hold(site.image_store / "builds.lock", shared=True):
+            site.ok(site.call("release", *self.cred))
+        record = site.stored(self.grant)
+        record["images_left"] = {
+            "tags": [local_tag], "images": {first_parent: None},
+            "peer_wait": {first: first_parent}, "parents": {first: first_parent, first_parent: None},
+            "discovery": {"candidates": [first_parent, second, second_parent], "listed": True},
+        }
+        store.write_grant(site.root, record)
+
+        site.ok(site.call("gc"))
+
+        self.assertIsNone(docker.image_inspect(local_tag))
+        for ref in (*peer_tags, first_parent, second_parent):
+            self.assertIsNotNone(docker.image_inspect(ref), ref)
+        peer.ok(peer.call("release", *peer.cred(offer)))
+        site.ok(site.call("gc"))
+        for ref in (*peer_tags, first, first_parent, second, second_parent):
+            self.assertIsNone(docker.image_inspect(ref), ref)
+
     def test_original_grant_reclaims_peer_descendant_that_survives_its_last_tag(self):
         for deferred, external, repeat in (
                 (False, False, None), (True, False, None), (True, True, None),
