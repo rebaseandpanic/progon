@@ -2788,16 +2788,22 @@ class StrykerJsEventsTest(StrykerJsEventsCase):
     """A run without its JSON report: the event-recorder's events (D1, D3)."""
 
     def test_interrupted_plan_keeps_timing_when_the_runner_observed_the_stop(self):
-        for marker, changed, expected in (
-            ("2000\trunning\n", [], (800, 199.5)),
-            ("2000\trunning\n", ["results/progon/stop.txt"], (None, None)),
-            ("2000\texited\n", [], (None, None)),
-            ("1800\trunning\n", [], (None, None)),
-            (None, [], (None, None)),
+        started = {"started": 1800.5}
+        for timing, marker, changed, expected in (
+            (started, "2000\trunning\n", [], (800, 199.5)),
+            (started, "2000\trunning\n", ["results/progon/stop.txt"], (None, None)),
+            (started, "2000\texited\n", [], (None, None)),
+            (started, "1800\trunning\n", [], (None, None)),
+            (started, None, [], (None, None)),
+            ({"started": 0}, "2000\trunning\n", [], (None, None)),
+            ({"started": True}, "2000\trunning\n", [], (None, None)),
+            ({"started": float("inf")}, "2000\trunning\n", [], (None, None)),
+            ({}, "2000\trunning\n", [], (None, None)),
+            ({"execution": 199.5}, None, [], (800, 199.5)),
         ):
-            with self.subTest(marker=marker, changed=changed):
+            with self.subTest(timing=timing, marker=marker, changed=changed):
                 out, export = self.run_dir("cancel", marker={"changed": changed})
-                (out / "mutation-timing.json").write_text('{"setup": 800, "started": 1800.5}')
+                (out / "mutation-timing.json").write_text(json.dumps({"setup": 800, **timing}))
                 if marker is not None:
                     stop = out.parent / "progon" / "stop.txt"
                     stop.parent.mkdir()

@@ -17,6 +17,8 @@ function runBudget(t, durations, overrides = {}, coveredBy = ['test']) {
   process.env.PROGON_STRYKER_RUN_STARTED = '1000';
   process.env.PROGON_STRYKER_TARGET_FILL = '0.8';
   process.env.PROGON_STRYKER_BUDGET = output;
+  // The optional timing write must not interfere with the budget decision when it fails.
+  process.env.PROGON_STRYKER_TIMING = join(output, 'timing.json');
   const mutantPlans = durations.map((netTime, id) => ({
     plan: 'Run', netTime, mutant: { id: String(id), coveredBy }, runOptions: { testFilter: coveredBy },
   }));
