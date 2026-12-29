@@ -1192,6 +1192,45 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(tag, self.site.docker.images)
         self.assertIn(step, self.site.docker.images)
 
+    def test_sparse_legacy_retry_remembers_ancestors_after_untagging_a_peer_image(self):
+        tags, step = self.stacked_builds()
+        docker = self.site.docker
+        base = docker.images[tags[0]]["Id"]
+        child = docker.images[tags[1]]
+        peer = Site(self, toml=self.site.toml)
+        peer.docker = docker
+        offer = peer.grant()
+        peer_id = offer["grant_id"]
+        peer_tag = "pg-%s/load:1" % peer_id[:12]
+        docker.images[peer_tag] = child
+        write_job(peer.root, "c" * 24, peer_id, state="succeeded", kind="load", images=[{"id": child["Id"]}])
+        with imagestore.hold(self.site.image_store / "builds.lock", shared=True):
+            self.site.ok(self.site.call("release", *self.cred))
+        record = self.site.stored(self.grant)
+        record["images_left"] = {"tags": tags, "images": {step: base}}
+        store.write_grant(self.site.root, record)
+
+        untag = docker.untag_image
+
+        def slow_untag(tag):
+            result = untag(tag)
+            self.site.clock.advance(buildcache.GC_SECONDS)
+            return result
+
+        with mock.patch.object(docker, "untag_image", side_effect=slow_untag):
+            self.site.ok(self.site.call("gc"))
+        self.assertIsNone(docker.image_inspect(tags[1]))
+        for _ in range(2):
+            self.site.ok(self.site.call("gc"))
+            for ref in (peer_tag, tags[0], step):
+                self.assertIsNotNone(docker.image_inspect(ref), ref)
+
+        peer.ok(peer.call("release", *peer.cred(offer)))
+        for _ in range(2):
+            self.site.ok(self.site.call("gc"))
+        for ref in (peer_tag, tags[0], step):
+            self.assertIsNone(docker.image_inspect(ref), ref)
+
     def test_release_removes_only_its_tag_when_a_peer_reference_keeps_the_image(self):
         for peer_first, hold in ((False, None), (True, None), (True, "cleanup"), (True, "images"), (True, "cache")):
             with self.subTest(peer_first=peer_first, hold=hold):

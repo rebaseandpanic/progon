@@ -657,7 +657,8 @@ def _retry_images(ctx, grant, left, enough, protected):
     retry = left["retry"] = dict(left.get("retry") or {})
     images = left.get("images") or {}
     parents = left.get("parents", images)
-    tagged = {image_id for _, image_id, _ in retry.get("order", ())}
+    tag_plan = left.get("tag_plan") or []
+    tagged = {image_id for _, image_id, _ in tag_plan}
     peer_holds = sorted(protected & (parents.keys() | tagged))
     if retry.get("peer_holds", []) != peer_holds:
         retry.clear()  # a peer may have left an external name after giving up ownership
@@ -676,16 +677,22 @@ def _retry_images(ctx, grant, left, enough, protected):
         return checks[ref]
 
     peer_ancestors = _ancestors_of(protected, parents)
+    for _, image_id, ancestors in tag_plan:
+        if image_id in protected:
+            peer_ancestors.update(ancestors)
     if tags := left.get("tags"):
         order = retry.get("order")
         if order is None:
             order, kept, shared = _untag_plan(ctx, grant, tags, parents, inspect=inspect,
-                                             prior=left.get("tag_plan") or (), protected=protected)
+                                             prior=tag_plan, protected=protected)
             images = left["images"] = {image: parent for image, parent in images.items() if image not in kept}
             tags = left["tags"] = [tag for tag, _, _ in order]
-            left["tag_plan"] = retry["order"] = order
+            current = {(tag, image_id) for tag, image_id, _ in order}
+            previous = [item for item in tag_plan if (item[0], item[1]) not in current]
+            left["tag_plan"] = previous + order
+            retry["order"] = order
             retry["peer_ancestors"] = sorted(shared)
-            retry["peer_holds"] = sorted(protected & (parents.keys() | {image for _, image, _ in order}))
+            retry["peer_holds"] = sorted(protected & (parents.keys() | tagged | {image for _, image, _ in order}))
             checks.clear()
         peer_ancestors.update(retry.get("peer_ancestors", ()))
         for _, image_id, ancestors in order:
@@ -711,7 +718,6 @@ def _retry_images(ctx, grant, left, enough, protected):
         retry.clear()
         if tags:
             return False  # refresh names on the next attempt after a refusal
-        left.pop("tag_plan", None)
         retry["peer_holds"] = peer_holds
         retry["checked"] = checks
     named = [image_id for image_id in parents if image_id not in protected and _has_names(inspect(image_id))]
