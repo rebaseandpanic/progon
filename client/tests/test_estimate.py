@@ -11,6 +11,7 @@ from unittest import mock
 
 from progon import cli, estimate, model, script, snapshot, store
 from progon.adapters.gomutants import GomutantsAdapter
+from progon.adapters.python import PythonAdapter
 from progon.adapters.stryker_js import StrykerJsAdapter
 from progon.adapters.stryker_net import posix_cksum
 from progon.errors import UsageError
@@ -235,6 +236,13 @@ class PlanTest(unittest.TestCase):
         options, narrowing = cli._parse_run_args(list(args))
         selection = GomutantsAdapter().parse_narrowing(narrowing, self.profile)
         return cli._plan(self.config, self.profile, GomutantsAdapter(), selection, options, narrowing, None)
+
+    def test_explicit_split_rejects_unit_runs_and_mutation_baseline_comparisons(self):
+        cases = ((PythonAdapter(), {}), (StrykerJsAdapter(), {"baseline_without": "fix.patch"}))
+        for adapter, flags in cases:
+            for split in (2, "auto"):
+                with self.subTest(adapter=adapter.name, split=split), self.assertRaises(UsageError):
+                    cli._plan(self.config, self.profile, adapter, {}, dict(flags, split=split), [], None)
 
     def test_stryker_splits_one_file_by_mutants_without_cutting_a_mutants_span(self):
         source = self.root / "large.ts"
@@ -1228,6 +1236,23 @@ class PlanTest(unittest.TestCase):
         source.write_text("x--;\n" * 4)
         with self.assertRaises(UsageError):
             adapter.snapshot_extras(self.profile, plan.selections[0], self.root)
+
+    def test_stryker_accepts_current_source_at_snapshot_when_planning_keeps_one_run(self):
+        source = self.root / "large.ts"
+        adapter = StrykerJsAdapter()
+        for index, (split, timeout, setup) in enumerate(((None, 1800, 0), ("auto", 1800, 0), ("auto", 105, 100))):
+            with self.subTest(split=split, timeout=timeout):
+                source.write_text(f"x += {index};\n" * 4)
+                self.stryker_history(f"phase-{index}", source, ["Killed"] * 4, setup + 80,
+                                     phase_timing=(setup, 80))
+                plan = self.stryker_plan(source, timeout, split=split)
+                self.assertFalse(plan.grouped)
+
+                source.write_text("x--;\n" * 4)
+                self.profile.options = adapter.validate_options({}, lambda key, message: self.fail(message))
+                selection = plan.selections[0]
+                adapter.snapshot_extras(self.profile, selection, self.root)
+                self.assertEqual(selection["split_sources"][source.name], "%d %d" % posix_cksum(source.read_bytes()))
 
     def test_stryker_rejects_missing_sources_only_in_the_parts_that_target_them(self):
         source = self.root / "large.ts"
