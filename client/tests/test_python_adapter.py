@@ -249,6 +249,48 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                 self.assertEqual((later["name"], later["status"]), ("m.B", model.PASSED))
                 self.assertEqual((missing["status"], missing["rawStatus"]), (model.FAILED, "count-mismatch"))
 
+    def test_unittest_does_not_count_an_embedded_summary_as_another_run(self):
+        prefix = "PROGON-FILE tests\ntest_a (m.A.test_a) ... ok\n"
+        nested_output = ("Ran 1 test in 0.001s\n\nOK\n"
+                         "test_b (m.B.test_b) ... ok\ntest_c (m.C.test_c) ... ok\n"
+                         "Ran 3 tests in 0.0s\n\nOK\nPROGON-EXIT 0\n")
+        quoted_failure = ("test_b (m.B.test_b) ... FAIL\n" + "=" * 70
+                          + "\nFAIL: test_b (m.B.test_b)\n" + "-" * 70
+                          + "\nAssertionError: child process output:\nRan 1 test in 0.001s\n"
+                          + "-" * 70 + "\nRan 2 tests in 0.0s\n\nFAILED (failures=1)\nPROGON-EXIT 1\n")
+        for suffix, expected in (
+                (nested_output, [("A.test_a", model.PASSED), ("B.test_b", model.PASSED), ("C.test_c", model.PASSED)]),
+                (quoted_failure, [("A.test_a", model.PASSED), ("B.test_b", model.FAILED)])):
+            with self.subTest(expected=expected):
+                results = parse_stream(prefix + suffix, by_module=True)
+
+                self.assertEqual([(test["name"], test["status"]) for test in results], expected)
+
+    def test_interruption_reports_the_active_test_of_a_later_run(self):
+        prefix = ("PROGON-FILE tests\ntest_a (m.A.test_a) ... ok\nRan 1 test in 0.0s\nOK\n"
+                  "test_b (m.B.test_b) ... waiting\n")
+
+        earlier, incomplete = parse_stream(prefix, by_module=True)
+        self.assertEqual((earlier["name"], earlier["status"]), ("A.test_a", model.PASSED))
+        self.assertEqual((incomplete["name"], incomplete["status"], incomplete["rawStatus"]),
+                         ("B.test_b", model.OTHER, "incomplete"))
+
+        earlier, timeout = parse_stream(prefix + "PROGON-EXIT 124\n", by_module=True)
+        self.assertEqual((earlier["name"], earlier["status"]), ("A.test_a", model.PASSED))
+        self.assertEqual(timeout["rawStatus"], "timeout")
+        self.assertEqual(timeout["extra"]["lastActiveTest"], "m.B.test_b")
+
+    def test_timeout_keeps_a_joined_result_before_the_run_summary(self):
+        stream = ("PROGON-FILE tests\ntest_a (m.A) ... test_b (m.B) ... ok\n"
+                  "Ran 2 tests in 0.0s\n\nOK\nPROGON-EXIT 124\n")
+
+        joined, missing, timeout = parse_stream(stream, by_module=True)
+
+        self.assertEqual((joined["name"], joined["status"], joined["extra"]["key"]),
+                         ("m.B", model.PASSED, "m.B.test_b"))
+        self.assertEqual((missing["status"], missing["rawStatus"]), (model.FAILED, "count-mismatch"))
+        self.assertEqual(timeout["rawStatus"], "timeout")
+
     def test_inline_legacy_join_settles_the_previous_open_tests_result(self):
         for header, name in (("test_z (m.Z)", "m.Z"), ("test_z (pkg.C.test_z)", "C.test_z")):
             with self.subTest(header=header):

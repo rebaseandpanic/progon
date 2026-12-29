@@ -393,13 +393,16 @@ distinct custom results, those results keep their own descriptions with
 unsure identity. The first result is still reported missing.
 Class and module fixture outcomes are reported separately from the tests
 counted by unittest's `Ran N` summary.
+Test output can itself contain a unittest summary. When the final count
+accounts for all results through that summary, it takes precedence over
+an earlier count that would report missing results.
 In older unittest output, a failure heading for a subtest can explain a
 following test's header on the same line. The following test keeps its own
 result while the run count still accounts for the missing result line.
-If the stream ends before those failure headings because of a timeout, a
-failed exit without a run count, or a missing exit marker and run count,
-a following docstring line can support the second description with unsure
-identity. A bare result alone cannot distinguish the two.
+A timeout, a failed exit, or a missing exit marker can cut off the failure
+headings before the interrupted run prints its own count. A following
+docstring can support the second description with unsure identity. A bare
+result alone leaves both descriptions uncertain.
 An indented subtest repeats the open parent's description with a message or
 parameters. This also applies to tests in function-local classes. A
 qualified next header ends any pending subtest description. Ellipsis

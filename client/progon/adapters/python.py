@@ -786,7 +786,7 @@ def parse_stream(text, by_module=False, facts=None):
         sub_open = None  # such a subtest whose result follows its output
         subtest_parent = None  # a confirmed parent, kept across tentative custom openings
         sub_parents = set()
-        top_level = lost = 0
+        top_level = accounted = lost = 0
         candidates = []  # possible results that may instead be output, in stream order
         unnamed_running = False
         last_summary = max(reported, default=-1)
@@ -794,7 +794,7 @@ def parse_stream(text, by_module=False, facts=None):
             inline_join = False
             if failed_subtest_parents:
                 line, header = _after_hidden_subtests(line, header, failed_subtest_parents)
-            if exit_code != 0 and index > last_summary:
+            if exit_code == 124 or (exit_code != 0 and index > last_summary):
                 joined = _legacy_join(line, header, open_desc if open_desc not in sub_parents else None)
                 if joined:
                     # The interruption can cut off the failure headings that explain this line.
@@ -925,11 +925,16 @@ def parse_stream(text, by_module=False, facts=None):
                 sub_header = stripped
                 continue
             if summary:
-                lost += max(0, summary_count - top_level - len(sub_parents))
+                counted = top_level + len(sub_parents)
+                lost += max(0, summary_count - counted)
+                accounted += counted
                 top_level = 0
                 sub_parents.clear()
                 open_desc = None
                 header = None
+        if lost and len(reported) > 1 and reported[last_summary] == accounted:
+            # Test output can quote an earlier summary. The final count already explains these results.
+            ran, lost = reported[last_summary], 0
         running = open_desc if ran is None or _qualified_header(open_desc) else None
         if by_module and exit_code == 124 and ran is None and running is None and _starts_test(header, None, details):
             running = header
