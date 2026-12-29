@@ -993,6 +993,35 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(set(site.docker.removed_by_id), images)
         self.assertTrue(images.isdisjoint(site.docker.images))
 
+    def test_gc_recovers_finished_grant_images_while_an_unrelated_grant_is_live(self):
+        site = self.site
+        imagestore.bind(config.load(site.root), site.docker)
+        site.spawned = []
+        active = site.grant(key="active")
+        start = self.leave_recoverable_build_history()
+        recovered, shared = ("sha256:" + digit * 64 for digit in "78")
+        for image_id in (recovered, shared):
+            self.add_orphaned_classic_step(image_id, start)
+        write_job(site.root, "f" * 24, active["grant_id"], state="succeeded", kind="load", images=[{"id": shared}])
+        site.clock.advance(600)
+
+        with imagestore.hold(site.image_store / "builds.lock", shared=True):
+            blocked = site.ok(site.call("gc"))
+        self.assertIsNotNone(site.docker.image_inspect(recovered))
+
+        with mock.patch.object(imagedisk, "gc", side_effect=ProgonError("image_store_unavailable", "unavailable")):
+            recovered_pass = site.ok(site.call("gc"))
+        self.assertIsNone(site.docker.image_inspect(recovered))
+        self.assertIsNotNone(site.docker.image_inspect(shared))
+        self.assertEqual(blocked["legacy_recovery"]["skipped"], "builds_busy")
+        self.assertEqual(recovered_pass["owned_images"]["skipped"], "live_grants")
+        self.assertEqual(recovered_pass["legacy_recovery"]["removed"], 1)
+
+        recent = site.ok(site.call("gc"))["legacy_recovery"]
+        self.assertEqual(recent["skipped"], "recent")
+        preview = site.ok(site.call("gc", "--dry-run"))
+        self.assertEqual(preview["legacy_recovery"]["skipped"], "recent")
+
     def test_gc_waits_an_hour_before_scanning_again_after_an_empty_or_finished_recovery(self):
         site = self.site
         imagestore.bind(config.load(site.root), site.docker)

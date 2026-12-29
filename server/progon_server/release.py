@@ -1267,6 +1267,7 @@ def gc(ctx):
             errors.setdefault(None, exc.code)
     except Exception as exc:  # the months wait for the next pass; the grants' results stand
         errors.setdefault(None, _as_error(exc).code)
+    legacy_recovery = _gc_legacy_images(ctx, now)
     image_store = _gc_image_store(ctx, now)
     from . import imagegc
 
@@ -1276,17 +1277,11 @@ def gc(ctx):
         with contextlib.suppress(OSError, ValueError, ProgonError):
             _refresh_legacy_image_lists(ctx, now, left)
     cache = _gc_build_cache(ctx, now, left)
-    if image_store.get("removed") is not None and ctx.config.image_gc_mode == "enforce":
-        with contextlib.suppress(OSError, ValueError, ProgonError, preparation.PreparationError, _ImageRetryBudget):
-            path = store.state_dir(ctx.root) / "grant-image-recovery.lock"
-            with imagestore.attempt(path, shared=False) as free:
-                if free:
-                    _recover_grant_images(ctx, now)
     return {"removed": removed, "pending": pending,
             "history": {"errors": [{"grant_id": gid, "code": code} for gid, code in errors.items()],
                         "removed_months": removed_months},
             "image_store": image_store, "source_store": source_store, "build_cache": cache,
-            "owned_images": owned_images}
+            "owned_images": owned_images, "legacy_recovery": legacy_recovery}
 
 
 def gc_dry_run(ctx):
@@ -1294,6 +1289,9 @@ def gc_dry_run(ctx):
     from . import imagegc
 
     result = {"owned_images": imagegc.collect(ctx, dry_run=True)}
+    last_recovery = imagestore.read_json(_legacy_recovery_report(ctx.root))
+    if isinstance(last_recovery, dict):
+        result["legacy_recovery"] = last_recovery
     try:
         result["legacy_inventory_candidates"] = len(_grant_image_candidates(ctx, ctx.now()))
     except (OSError, ValueError, ProgonError) as exc:
@@ -1303,6 +1301,34 @@ def gc_dry_run(ctx):
 
 _IMAGE_RECOVERY_INTERVAL = 3600  # one host-wide inventory per root per hour, outside every builder lock
 _IMAGE_LIST_RETRY_INTERVAL = 300
+
+
+def _legacy_recovery_report(root):
+    return store.state_dir(root) / "grant-image-recovery-report.json"
+
+
+def _gc_legacy_images(ctx, now):
+    """Run the history-based collector independently of the shared image store's housekeeping."""
+    report = {"eligible": 0, "removed": 0}
+    try:
+        if ctx.config.image_gc_mode != "enforce":
+            report["skipped"] = "dry_run"
+        else:
+            path = store.state_dir(ctx.root) / "grant-image-recovery.lock"
+            with imagestore.attempt(path, shared=False) as free:
+                if free:
+                    _recover_grant_images(ctx, now, report)
+                else:
+                    report["skipped"] = "recovery_busy"
+    except preparation.PreparationError as exc:
+        report["skipped"] = exc.code
+    except _ImageRetryBudget:
+        report["skipped"] = "budget"
+    except (OSError, ValueError, ProgonError) as exc:
+        report["error"] = exc.code if isinstance(exc, ProgonError) else "image_recovery_unavailable"
+    with contextlib.suppress(OSError):
+        store.write_json(_legacy_recovery_report(ctx.root), report)
+    return report
 
 
 def _dangling_grant_images(ctx):
@@ -1379,7 +1405,7 @@ def _refresh_legacy_image_lists(ctx, now, grants_left):
                 store.write_grant(ctx.root, grant)
 
 
-def _recover_grant_images(ctx, now):
+def _recover_grant_images(ctx, now, report):
     """Recover classic label steps lost by old cleanup. Keep the scan cursor across short GC turns."""
     cursor = store.state_dir(ctx.root) / "grant-image-recovery.json"
     saved = {}
@@ -1394,16 +1420,22 @@ def _recover_grant_images(ctx, now):
         todo = []
     scanned = saved.get("scanned_at", 0)
     if not todo and isinstance(scanned, (int, float)) and 0 <= now - scanned < _IMAGE_RECOVERY_INTERVAL:
+        report["skipped"] = "recent"
         return
     _, bound = diskledger.verified_store(ctx.config, ctx.docker)
     if bound is None:
+        report["skipped"] = "image_store_unavailable"
         return  # the builder fence and ownership records must describe this daemon
+    imagestore.register_root(bound.path, ctx.root)
     if not todo or saved.get("daemon") != bound.daemon_id:
         scanned = now
         store.write_json(cursor, {"scanned_at": scanned, "daemon": bound.daemon_id, "images": []})
         todo = _grant_image_candidates(ctx, now)
         if todo:
             store.write_json(cursor, {"scanned_at": scanned, "daemon": bound.daemon_id, "images": todo})
+        else:
+            report["skipped"] = "no_candidates"
+            return
     until = ctx.monotonic() + buildcache.GC_SECONDS
 
     def check():
@@ -1415,6 +1447,7 @@ def _recover_grant_images(ctx, now):
     scope = imagestage.root_hash(ctx.root)
     for image_id, gid, owner in todo[:buildcache.GC_AT_ONCE]:
         if ctx.monotonic() >= until:
+            report["skipped"] = "budget"
             break
         with contextlib.suppress(OSError, ValueError, ProgonError):
             grant = store.read_grant(ctx.root, gid)
@@ -1435,22 +1468,32 @@ def _recover_grant_images(ctx, now):
                 # Recovery requires this verified store's fence even when a lock read fails.
                 with imagestore.attempt(bound.path / "builds.lock", shared=False) as free:
                     if not free:
+                        report["skipped"] = "builds_busy"
                         return
                     protected = _peer_images(ctx, recovery_store=bound)
                     until = ctx.monotonic() + buildcache.GC_SECONDS
                     for index, (image_id, gid, owner) in ready.items():
                         consumed = index
-                        if image_id not in protected:
-                            with contextlib.suppress(OSError, ValueError, ProgonError):
+                        if image_id in protected:
+                            report["protected"] = report.get("protected", 0) + 1
+                            continue
+                        try:
+                            check()
+                            state, _ = _grant_image(ctx, {"grant_id": gid, "owner": owner}, image_id)
+                            if state == "live":
                                 check()
-                                state, _ = _grant_image(ctx, {"grant_id": gid, "owner": owner}, image_id)
-                                if state == "live":
-                                    check()
-                                    ctx.docker.remove_image(image_id)
+                                report["eligible"] += 1
+                                if ctx.docker.remove_image(image_id):
+                                    report["removed"] += 1
+                        except (OSError, ValueError, ProgonError) as exc:
+                            report["error"] = exc.code if isinstance(exc, ProgonError) else "docker_unavailable"
                     consumed = examined
     finally:
         if consumed:
             store.write_json(cursor, {"scanned_at": scanned, "daemon": bound.daemon_id, "images": todo[consumed:]})
+    if not report["removed"] and "skipped" not in report and "error" not in report:
+        report["skipped"] = ("docker_refused" if report["eligible"] else "protected" if report.get("protected")
+                             else "no_safe_candidates")
 
 
 def _grant_image_candidates(ctx, now):

@@ -55,6 +55,7 @@ the per-grant Docker broker. Code cites the sections as `protocol §N`. Installi
   state/build-cache.json     the root's build cache: the untagged images its builds made (below, "Build cache")
   state/build-cache-gc.json  the last image cleanup turn GC started (a grant id or "old-cache"), under preparation.lock
   state/grant-image-recovery.json   the last legacy grant-image scan and its remaining candidates, under grant-image-recovery.lock
+  state/grant-image-recovery-report.json  the last recovery result reported by ordinary GC
   state/disk-refusal.json    the root's last refusal for disk: {code, at, at_epoch, fs, available_bytes, required_bytes,
                              grant_id, alert} (atomic write; §3 `status`, `disk_refusal`); a refusal replaces it
                              only when none later is there, compared under state/disk-refusal.lock (flock)
@@ -1178,7 +1179,12 @@ The collector can
 consider one tag and multiple proven digests from its repository. The
 collector also considers labelled build outputs with a matching key record or derived BuildKit tag. Docker
 checks references and container use before removal, and the collector defers while any registered root has a live
-grant. `gc --dry-run` reports the periodic plan and the legacy dangling-image inventory candidates without
+grant. Legacy grant-image recovery uses its own binding, build fence and peer-ownership checks. It can remove
+verified dangling steps of finished grants while other grants are live, before image store housekeeping runs.
+Ordinary GC returns `legacy_recovery{eligible, removed, protected?, skipped?, error?}`. `protected` counts images
+excluded by recorded ownership. With no removal the report names the skip or error, such as `builds_busy`,
+`recent` or `no_safe_candidates`. The timer logs this result. `gc --dry-run` reports the periodic plan, the legacy
+dangling-image inventory candidates and the last recorded `legacy_recovery` result, when available, without
 changing state. These operator options preserve the client-server protocol version.
 
 `room = measured free − reserves − startup debt − CPU floor debt` per resource, with reserves

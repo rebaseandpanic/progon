@@ -520,6 +520,9 @@ available space on the Docker image filesystem, starting with the
 oldest eligible image. It defers a turn while a registered root has a live or closing grant. Images used by
 stopped containers, images with extra references and images of unproven origin are retained. The legacy recovery
 pass also removes proven dangling grant build steps using retained history and the original creation command.
+It can reclaim a finished grant's steps while other grants are active. It checks recorded peer ownership and
+the classic build fence independently of image store housekeeping. The timer logs the `legacy_recovery` result,
+including a skip or error when it cannot proceed. `gc --dry-run` includes the latest recorded result when available.
 The classic Docker image store can omit the tag timestamp. A named pull with an absent or changed timestamp stays
 because another client could have pulled the same ID and name again. `owned_images.retained_unproven_pull` in `gc`
 and `gc --dry-run` counts images this check alone kept in that pass, when the count is nonzero.
