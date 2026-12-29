@@ -188,19 +188,18 @@ class Part:
         self.status = status
         report = run_dir / "report.json"
         self.report = None
-        if status == "finished" and report.is_file():
+        if status == "finished":
             try:
-                loaded = model.read_report(report)
-                model.validate_report_records(loaded, report)
-                if not isinstance(loaded.get("meta"), dict):
-                    loaded["meta"] = {}  # display the available results without the damaged metadata
-                self.code, self.label = verdict(loaded)
+                if report.is_file():
+                    loaded = model.read_report(report)
+                    model.validate_report_records(loaded, report)
+                    if not isinstance(loaded.get("meta"), dict):
+                        loaded["meta"] = {}  # display the available results without the damaged metadata
+                    self.code, self.label = verdict(loaded)
+                    self.report = loaded
+                    return
             except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
                 pass  # includes damaged legacy mutant records encountered while inferring completeness
-            else:
-                self.report = loaded
-                return
-        if status == "finished":
             self.start_failure = "the finished run has no readable report"
             self.code, self.label = EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"
         elif status == "lost":
