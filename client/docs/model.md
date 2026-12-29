@@ -434,9 +434,9 @@ that accepted survivors are hidden once it is finished, naming what is not; the 
 every part is finished and the reports counted come from one reading of the parts, each one's state before its report:
 a part that finishes meanwhile is still running for that command, and a finished part whose report cannot be read is
 named (`part N (<run>) has no readable report`) and filters nothing either.
-Malformed cached display fields or JSON that cannot be decoded make only the affected part unreadable. The
-group's failure details identify it with the collection `reason_code` `unreadable_report`, and the other parts'
-results remain available.
+Cached reports with malformed mutant display text, test details, stage log paths, or tool metadata, or JSON nested
+beyond the decoder's limit, make only the affected part unreadable. The group's failure details identify that part
+with the collection `reason_code` `unreadable_report`, and the other parts' results remain available.
 
 ### Run context
 

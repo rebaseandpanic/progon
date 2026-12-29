@@ -830,7 +830,8 @@ class GroupCountsTest(unittest.TestCase):
         cases.extend({"meta": {"tool": tool}} for tool in ("unknown", {"name": "mutmut"}, {"name": [], "version": "1"}))
         cases.append({"stages": [dict(model.new_stage("test", "fail"), log=["progress.log"])]})
         documents = [json.dumps(dict(model.new_report({}), **damage)) for damage in cases]
-        documents.append('{"extra":' + "[" * 10000 + "0" + "]" * 10000 + "}")
+        valid = json.dumps(model.new_report({}))
+        documents.append(valid[:-1] + ', "extra": ' + "[" * 10000 + "0" + "]" * 10000 + "}")
         for document in documents:
             with self.subTest(document=document[:300]):
                 damaged.write_text(document)
