@@ -481,15 +481,17 @@ def _history_status(run_dir):
 
 
 def _report_state(run_dir, *, retiring=False):
-    """Report state and decoded document. Malformed mutation records can still have readable metadata, but raise
-    during retirement so the cache entry is kept."""
+    """Report state and decoded document, when available.
+
+    A legacy completeness-inference error preserves metadata for unreadable history. When record validation fails
+    after a successful read, raise during retirement so the cache entry is kept.
+    """
     path = Path(run_dir) / "report.json"
     try:
         if not path.is_file():
             return "missing", None
         report = model.read_report(path)
     except model.LegacyCompletenessError as exc:
-        # Keep the unreadable mark on retirement, even when only the report names the project and kind.
         return "unreadable", exc.report
     except (OSError, ValueError):
         return "unreadable", None
