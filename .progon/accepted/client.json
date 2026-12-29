@@ -1533,6 +1533,50 @@
       "run": "client-mutation-20261229-033732-b5ca-p1"
     },
     {
+      "date": "2026-12-29T05:41:50Z",
+      "digest": "sha256:b3932d6db148a9c7f03e1cf7d7e8f657f303281241919b0d6974dcc2ee2b6094",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:401e0a62d02e964ab8529b968c27a2c9f402ea53e9de2203af7574aed284f455",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        _, _, reference = max((round(size or 0), fraction, rate) for rate, fraction, size, _ in timings)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 3,
+            "whole_lines": true
+          },
+          "replacement": "        _, _, reference = max((round(size or 1), fraction, rate) for rate, fraction, size, _ in timings)",
+          "scope": "progon.adapters.stryker_js.x__representative_rate",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb3932d6db148a9c7f03e1cf7d7e8f657f303281241919b0d6974dcc2ee2b6094",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 202,
+        "mutator": "mutmut",
+        "replacement": "        _, _, reference = max((round(size or 1), fraction, rate) for rate, fraction, size, _ in timings)",
+        "source": "        _, _, reference = max((round(size or 0), fraction, rate) for rate, fraction, size, _ in timings)"
+      },
+      "reason": "Every retained phase timing has a positive measured mutant count, and verified budget projections receive their full recorded plan size before ranking.",
+      "run": "client-mutation-20261229-051721-8284"
+    },
+    {
       "date": "2026-12-29T04:50:51Z",
       "digest": "sha256:2a3fdd59dda84330a0aeb724cf86aac92965951add3c9216de436f563acf605f",
       "fingerprint": {
@@ -1665,6 +1709,94 @@
       "run": "client-mutation-20261229-042956-54ea"
     },
     {
+      "date": "2026-12-29T05:41:54Z",
+      "digest": "sha256:1dd5bf4d103ec8a6108556b752ad734410a466b2894788ef053fd3dee6154bc8",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:401e0a62d02e964ab8529b968c27a2c9f402ea53e9de2203af7574aed284f455",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    most_measured = max(round(measured or 0) for _, _, measured, _ in timings)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 10,
+            "whole_lines": true
+          },
+          "replacement": "    most_measured = max(round(measured or 1) for _, _, measured, _ in timings)",
+          "scope": "progon.adapters.stryker_js.x__representative_rate",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r1dd5bf4d103ec8a6108556b752ad734410a466b2894788ef053fd3dee6154bc8",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 209,
+        "mutator": "mutmut",
+        "replacement": "    most_measured = max(round(measured or 1) for _, _, measured, _ in timings)",
+        "source": "    most_measured = max(round(measured or 0) for _, _, measured, _ in timings)"
+      },
+      "reason": "A separated reference has a positive measured count or a nonempty verified budget plan, so its count does not use either fallback.",
+      "run": "client-mutation-20261229-051721-8284"
+    },
+    {
+      "date": "2026-12-29T05:41:52Z",
+      "digest": "sha256:a48551f4c2124cf8ad95e97102e6d9523a32719ca8b36ebab327cd2753de7a83",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:401e0a62d02e964ab8529b968c27a2c9f402ea53e9de2203af7574aed284f455",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        size = round(measured or 0)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 13,
+            "whole_lines": true
+          },
+          "replacement": "        size = round(measured or 1)",
+          "scope": "progon.adapters.stryker_js.x__representative_rate",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra48551f4c2124cf8ad95e97102e6d9523a32719ca8b36ebab327cd2753de7a83",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 212,
+        "mutator": "mutmut",
+        "replacement": "        size = round(measured or 1)",
+        "source": "        size = round(measured or 0)"
+      },
+      "reason": "A legacy timing without a measured count cannot pass the size gate with either fallback, because at least one separate sample must have a positive count.",
+      "run": "client-mutation-20261229-051721-8284"
+    },
+    {
       "date": "2026-12-28T11:40:53Z",
       "digest": "sha256:604e7dea85b2ae8c85cae41367a75d735ca0a77163437a01307806f97f38fb94",
       "fingerprint": {
@@ -1716,6 +1848,112 @@
       },
       "reason": "Python resolves utf-8 and UTF-8 to the same codec for these file operations.",
       "run": "client-mutation-20261228-093728-9fb1-p9"
+    },
+    {
+      "date": "2026-12-29T05:41:49Z",
+      "digest": "sha256:41a84c6111f8b67b63834dc230347fba06cae36ff795a338070299fc54c1bd06",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:f4fe5a0c3dce313a08ac7bbe00aaea0d83280361aa6a7ee19797014d0d4a4729",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "StrykerJsAdapter",
+                  "MutationAdapter"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                 if path and not path.startswith((\"/\", \"..\", \"!\")) and (Path(src) / prefix / path).is_file()}",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 52,
+            "whole_lines": true
+          },
+          "replacement": "                 if path and not path.startswith((\"/\", \"..\", \"XX!XX\")) and (Path(src) / prefix / path).is_file()}",
+          "scope": "progon.adapters.stryker_js.xǁStrykerJsAdapterǁsnapshot_extras",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r41a84c6111f8b67b63834dc230347fba06cae36ff795a338070299fc54c1bd06",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 409,
+        "mutator": "mutmut",
+        "replacement": "                 if path and not path.startswith((\"/\", \"..\", \"XX!XX\")) and (Path(src) / prefix / path).is_file()}",
+        "source": "                 if path and not path.startswith((\"/\", \"..\", \"!\")) and (Path(src) / prefix / path).is_file()}"
+      },
+      "reason": "The literal range checker rejects every selector beginning with an exclusion marker before recording checksums, even when a file with that name exists.",
+      "run": "client-mutation-20261229-051721-8284"
+    },
+    {
+      "date": "2026-12-29T05:41:48Z",
+      "digest": "sha256:dcc5d40c93f817f203ca894ecc824092c2c40960a472b15bdc6d58498115e54d",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:f4fe5a0c3dce313a08ac7bbe00aaea0d83280361aa6a7ee19797014d0d4a4729",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "StrykerJsAdapter",
+                  "MutationAdapter"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                 if path and not path.startswith((\"/\", \"..\", \"!\")) and (Path(src) / prefix / path).is_file()}",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 52,
+            "whole_lines": true
+          },
+          "replacement": "                 if path and not path.startswith((\"XX/XX\", \"..\", \"!\")) and (Path(src) / prefix / path).is_file()}",
+          "scope": "progon.adapters.stryker_js.xǁStrykerJsAdapterǁsnapshot_extras",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rdcc5d40c93f817f203ca894ecc824092c2c40960a472b15bdc6d58498115e54d",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 409,
+        "mutator": "mutmut",
+        "replacement": "                 if path and not path.startswith((\"XX/XX\", \"..\", \"!\")) and (Path(src) / prefix / path).is_file()}",
+        "source": "                 if path and not path.startswith((\"/\", \"..\", \"!\")) and (Path(src) / prefix / path).is_file()}"
+      },
+      "reason": "Absolute selectors cannot match the repository-relative snapshot file names validated by the CLI; literal split planning also uses only relative names.",
+      "run": "client-mutation-20261229-051721-8284"
     },
     {
       "date": "2026-12-28T11:40:54Z",
