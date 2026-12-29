@@ -1039,6 +1039,20 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         self.assertEqual((mutation["completeness"], mutation["reused"], mutation["ambiguous_console_results"]),
                          ("partial", 1, 2))
 
+    def test_a_console_completion_without_a_checkpoint_does_not_hide_a_later_exact_reuse(self):
+        old = gm_entry(8, 1, ">", ">=", status="TIMED OUT", type_="C")
+        fresh = gm_entry(8, 1, ">", ">=", type_="D")
+        console = ["Discovering mutants... 3 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 2, "LIVED", "calc.go:5:7", "<" + GM_ARROW + "<="),
+                   gm_line(2, 2, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">=")]
+
+        mutation = self.collect([old, fresh], console, given=[old])
+
+        outcomes = {m["mutatorName"]: m["status"] for m in mutation["mutants"]}
+        self.assertEqual((outcomes.get("C"), outcomes.get("D")), ("Timeout", "Killed"))
+        self.assertEqual(self.lost(mutation), [(5, "<=")])
+        self.assertEqual((mutation["reused"], mutation["unlisted"], mutation["ambiguous_console_results"]), (1, 0, 0))
+
     def test_a_complete_preview_cannot_explain_away_reported_reuse(self):
         entries = [gm_entry(5, 7, "select {\n  first()", "a", type_="A"),
                    gm_entry(5, 7, "select {\n  second()", "b", type_="B")]
