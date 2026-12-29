@@ -812,14 +812,33 @@ def _retry_images(ctx, grant, left, enough, protected, peer_tags):
         for index in range(retry.get("next_tag", 0), len(order)):
             tag, image_id, ancestors = order[index]
             if image_id not in peer_ancestors and image_id not in waiting_for:
+                children = descendants.get(image_id, ())
+                named_elsewhere = lambda child: _outside_namespace(child, prefix)
                 try:
                     info = inspect_live(tag)
                     if info is not None and info.get("Id") != image_id:
                         retry.clear()  # a tag moved; make a plan for its current image first
                         return False
-                    named_above = info is not None and _named_descendant(
-                        image_id, descendants.get(image_id, ()), inspect_live,
-                        lambda child: _outside_namespace(child, prefix))
+                    named_above = info is not None and _named_descendant(image_id, children, inspect_live,
+                                                                        named_elsewhere)
+                    if not named_above and image_id in protected and _other_reference(info, tag, image_id):
+                        if enough():
+                            raise _ImageRetryBudget
+                        # The tag can be the last evidence that this grant owned the shared descendant.
+                        if _grant_image_labels(grant, info):
+                            parent = info.get("Parent") or None
+                            peer_wait = left["peer_wait"] = {**peer_wait, image_id: parent}
+                            parents[image_id] = parent
+                            images = left["images"] = {i: p for i, p in images.items() if i != image_id}
+                        left["parents"] = parents
+                        if not _write(ctx, {**grant, "images_left": left}):
+                            return False
+                        recent.clear()
+                        info = inspect_live(tag)
+                        if not _other_reference(info, tag, image_id):
+                            retry.clear()
+                            return False
+                        named_above = _named_descendant(image_id, children, inspect_live, named_elsewhere)
                 except _ImageInspectBudget:
                     blocked = waiting_for.union(ancestors)
                     later = order[index + 1:]
