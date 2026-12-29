@@ -857,7 +857,11 @@ def _retry_images(ctx, grant, left, enough, protected, peer_tags):
                             images = left["images"] = {i: p for i, p in images.items() if i != image_id}
                         left["parents"] = parents
                         if not _write(ctx, {**grant, "images_left": left}):
-                            return False
+                            # Leave the affected family pending and continue with unrelated tags.
+                            waiting_for.update([image_id, *ancestors])
+                            retry["blocked"] = sorted(waiting_for)
+                            retry["next_tag"] = index + 1
+                            continue
                         recent.clear()
                         info = inspect_live(tag)
                         if not _other_reference(info, tag, image_id):
