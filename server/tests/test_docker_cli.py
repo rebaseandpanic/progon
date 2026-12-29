@@ -206,6 +206,7 @@ class ImageRemovalTest(unittest.TestCase):
                     Docker().image_disk_usage()
                 self.assertEqual(caught.exception.code, code)
                 self.assertEqual(caught.exception.details["command"], "system/df")
+                self.assertIsInstance(caught.exception.to_json()["error"]["message"], str)
 
     def test_disk_usage_skips_malformed_records_before_a_valid_image(self):
         image_id = "sha256:" + "d" * 64
