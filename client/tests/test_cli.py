@@ -669,16 +669,27 @@ class ShowNewSurvivorsTest(ShowMutationCase):
         self.assertTrue(document["comparison_unavailable"])
         self.assertIn("x", self.show("demo-mutation-2", "--survived", "--new"))
 
-    def test_a_damaged_legacy_report_leaves_current_survivors_uncompared(self):
-        mutation_run(self.config, "demo-mutation-1", {"mutants": [{}]}, age=10)
+    def test_a_damaged_report_leaves_current_survivors_uncompared(self):
         mutation = model.new_mutation("t", [mutant("x", "Survived")], model.COMPLETE, "final")
         mutation_run(self.config, "demo-mutation-2", mutation)
+        path = mutation_run(self.config, "demo-mutation-1", None, age=10) / "report.json"
+        report = model.read_report(path)
+        cases = {
+            "legacy missing id and status": {"mutants": [{}]},
+            "legacy missing file": {"mutants": [{"id": "x", "status": "Killed"}]},
+            "declared completeness": {"completeness": "complete", "mutants": [{}]},
+            "missing mutator name": {"mutants": [{"id": "x", "status": "Killed", "file": "a.py"}]},
+            "non-text source": {"mutants": [dict(mutant("x", "Killed"), sourceLine=42)]},
+            "unhashable replacement": {"mutants": [dict(mutant("x", "Killed"), replacement=[])]},
+        }
+        for case, previous in cases.items():
+            with self.subTest(case=case):
+                model.write_report(path, dict(report, mutation=previous))
+                document = json.loads(self.show("demo-mutation-2", "--survived", "--new", "--json"))
 
-        document = json.loads(self.show("demo-mutation-2", "--survived", "--new", "--json"))
-
-        self.assertEqual(document["compared_with"], "demo-mutation-1")
-        self.assertTrue(document["comparison_unavailable"])
-        self.assertEqual([row["id"] for row in document["nothing_to_compare"]], ["x"])
+                self.assertEqual(document["compared_with"], "demo-mutation-1")
+                self.assertTrue(document["comparison_unavailable"])
+                self.assertEqual([row["id"] for row in document["nothing_to_compare"]], ["x"])
 
     def test_an_earlier_record_without_its_source_line_is_no_proof_the_survivor_is_new(self):
         # an earlier report kept no source line of a Pending or failed mutant: the same file, mutator and

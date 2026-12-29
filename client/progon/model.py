@@ -381,6 +381,15 @@ def validate_mutation_records(mutation, path):
             raise ValueError("%s: report mutation %s must be an integer" % (path, key)) from exc
 
 
+def validate_comparison_records(mutation, path):
+    """Check the previous run's outcomes and the text used to match mutant identities."""
+    validate_mutation_records(mutation, path)
+    if mutation is not None and any(not isinstance(mutant.get("mutatorName"), str)
+                                    or not _optional_text(mutant, "sourceLine", "replacement")
+                                    for mutant in mutation["mutants"]):
+        raise ValueError("%s: report mutants must contain a mutator name and text for comparison" % path)
+
+
 IMAGE_RESULTS = ("built", "present", "waited")
 IMAGE_TAIL_LINES = 20  # the failure's last lines of build output the report keeps, each at most IMAGE_TAIL_CHARS
 IMAGE_TAIL_CHARS = 200

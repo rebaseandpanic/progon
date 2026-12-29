@@ -417,6 +417,8 @@ object with the group's handles and classes (a twin in another part is `ambiguou
 group; a candidate whose plan or `group.json` cannot be read is passed over), and adds `acceptance` to each row and to the object, with `warnings`; its text leaves the accepted ones out
 of the lists, not out of the counts, and marks `killed <run>` / `timeout <run>` in any class: a known survivor, not
 listed otherwise, is listed under `known with a history mark (N):` when the history marks it, `history unverifiable` included.
+When the earlier run's report cannot be read or its mutation records are malformed, `compared_with` still names that
+run, `comparison_unavailable` gives the reason, and the current survivors are listed in `nothing_to_compare`.
 
 `progon show <run|group> --accepted [<file>] [--all] --json` of a finished run or split group
 gives `{registry, warnings, entries}`: the registry's path (null without a usable run context), the warnings of

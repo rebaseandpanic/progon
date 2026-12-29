@@ -850,7 +850,10 @@ def _show_survivors(config, run_dir, report, selector, as_json):
     if found is not None:
         previous_id = found.name
         try:
-            previous = model.read_report(found / "report.json")
+            path = found / "report.json"
+            candidate = model.read_report(path)
+            model.validate_comparison_records(candidate.get("mutation"), path)
+            previous = candidate
         except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
             # the earlier report is only what the comparison needs: the current survivors are still shown, none of
             # them compared
