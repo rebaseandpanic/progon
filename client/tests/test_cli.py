@@ -152,6 +152,44 @@ class ListAndWaitTest(unittest.TestCase):
         self.assertEqual(lines, ["demo-unit-3  unit  exit=0 GREEN  12s  vm1",
                                  "demo-unit-1  unit  exit=0 GREEN  10s  vm1"])
 
+    def test_list_keeps_the_recorded_state_and_other_runs_when_a_legacy_report_overflows(self):
+        run = mutation_run(self.config, "demo-mutation-damaged", None)
+        path = run / "report.json"
+        report = model.read_report(path)
+        path.rename(run / "old-report.json")
+        code, lines = self.output(cmd_list, [])
+        self.assertEqual(code, 0)
+        without_report = lines[-1].split("  ")
+        self.assertEqual(without_report, [run.name, "mutation", "finished exit=0"])
+
+        for field in ("unlisted", "unreadable"):
+            with self.subTest(field=field):
+                damaged = dict(report, mutation={"mutants": [], field: 1e99})
+                path.write_text(json.dumps(damaged).replace("1e+99", "1e999"))
+
+                code, lines = self.output(cmd_list, [])
+
+                self.assertEqual(code, 0)
+                self.assertEqual(len(lines), 4)
+                with_damaged_report = lines[-1].split("  ")
+                self.assertEqual(with_damaged_report[:3], without_report)
+                self.assertEqual(len(with_damaged_report), 4)  # includes the report diagnostic
+                self.assertEqual(lines[0].split()[:4], ["demo-unit-3", "unit", "exit=0", "GREEN"])
+
+    def test_list_leaves_out_a_run_removed_during_its_report_read(self):
+        retiring = self.config.runs_dir / "demo-integ-2"
+        read_report = model.read_report
+
+        def read(path):
+            if path.parent == retiring:
+                retiring.rename(self.config.home / "retired-run")
+            return read_report(path)
+
+        with mock.patch.object(model, "read_report", side_effect=read):
+            code, lines = self.output(cmd_list, [])
+        self.assertEqual(code, 0)
+        self.assertEqual([line.split()[0] for line in lines], ["demo-unit-3", "demo-unit-1"])
+
     def test_wait_for_several_prints_each_summary_and_returns_the_worst_exit(self):
         code, lines = self.output(cmd_wait, ["demo-unit-1", "demo-integ-2"])
         self.assertEqual(code, 1)
@@ -612,6 +650,23 @@ class ShowIncompleteDataTest(ShowMutationCase):
         self.assertEqual(seen[("counter", "--survived")], ("counter", 3, 8))
 
 
+class ShowOrphanedPartTest(ShowMutationCase):
+    def test_a_part_whose_group_is_gone_keeps_its_filtered_survivors(self):
+        survivors = [mutant("x", "Survived", file="left.go"), mutant("y", "Survived", file="right.go")]
+        mutation = model.new_mutation("t", survivors, model.COMPLETE, "final")
+        part = mutation_run(self.config, "demo-gone-p1", mutation)
+        path = part / "plan.json"
+        store.write_json(path, dict(store.read_json(path), group={"id": "demo-gone", "part": 1}))
+
+        payload = json.loads(self.show(part.name, "--survived", "left.go", "--json"))
+        self.assertEqual(payload["completeness"], "complete")
+        self.assertEqual([row["id"] for row in payload["mutants"]], ["x"])
+
+        text = self.show(part.name, "--survived", "left.go")
+        self.assertIn("left.go", text)
+        self.assertNotIn("right.go", text)
+
+
 class ShowNewSurvivorsTest(ShowMutationCase):
     """--new: each survivor new, known, or with nothing to compare against the previous finished run."""
 
@@ -669,16 +724,30 @@ class ShowNewSurvivorsTest(ShowMutationCase):
         self.assertTrue(document["comparison_unavailable"])
         self.assertIn("x", self.show("demo-mutation-2", "--survived", "--new"))
 
-    def test_a_damaged_legacy_report_leaves_current_survivors_uncompared(self):
-        mutation_run(self.config, "demo-mutation-1", {"mutants": [{}]}, age=10)
+    def test_a_damaged_report_leaves_current_survivors_uncompared(self):
         mutation = model.new_mutation("t", [mutant("x", "Survived")], model.COMPLETE, "final")
         mutation_run(self.config, "demo-mutation-2", mutation)
+        path = mutation_run(self.config, "demo-mutation-1", None, age=10) / "report.json"
+        report = model.read_report(path)
+        cases = {
+            "legacy missing id and status": {"mutants": [{}]},
+            "legacy missing file": {"mutants": [{"id": "x", "status": "Killed"}]},
+            "declared completeness": {"completeness": "complete", "mutants": [{}]},
+            "missing mutator name": {"mutants": [{"id": "x", "status": "Killed", "file": "a.py"}]},
+            "non-text source": {"mutants": [dict(mutant("x", "Killed"), sourceLine=42)]},
+            "unhashable replacement": {"mutants": [dict(mutant("x", "Killed"), replacement=[])]},
+        }
+        documents = {case: json.dumps(dict(report, mutation=previous)) for case, previous in cases.items()}
+        valid = json.dumps(report)
+        documents["excessive nesting"] = valid[:-1] + ', "extra": ' + "[" * 10000 + "0" + "]" * 10000 + "}"
+        for case, encoded in documents.items():
+            with self.subTest(case=case):
+                path.write_text(encoded)
+                document = json.loads(self.show("demo-mutation-2", "--survived", "--new", "--json"))
 
-        document = json.loads(self.show("demo-mutation-2", "--survived", "--new", "--json"))
-
-        self.assertEqual(document["compared_with"], "demo-mutation-1")
-        self.assertTrue(document["comparison_unavailable"])
-        self.assertEqual([row["id"] for row in document["nothing_to_compare"]], ["x"])
+                self.assertEqual(document["compared_with"], "demo-mutation-1")
+                self.assertIn(str(path), document["comparison_unavailable"])
+                self.assertEqual([row["id"] for row in document["nothing_to_compare"]], ["x"])
 
     def test_an_earlier_record_without_its_source_line_is_no_proof_the_survivor_is_new(self):
         # an earlier report kept no source line of a Pending or failed mutant: the same file, mutator and

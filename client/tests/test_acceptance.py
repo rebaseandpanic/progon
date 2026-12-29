@@ -1112,18 +1112,21 @@ class KeptEvidenceTest(HistoryCase):
             return row["acceptance"]
 
         expected = {"status": "history unverifiable", "run": None}
-        cases = (({"mutants": [{}]}, True), ({"completeness": "complete", "mutants": [{}]}, True),
-                 ({"completeness": "complete", "mutants": [{}]}, False))
+        cases = (({"mutants": [{}]}, "readable"), ({"mutants": [{}]}, "missing"), ({"mutants": [{}]}, "unreadable"),
+                 ({"completeness": "complete", "mutants": [{}]}, "readable"),
+                 ({"completeness": "complete", "mutants": [{}]}, "missing"))
         # Check each live report before keeping any evidence that could mask a skipped report.
-        for number, (mutation, has_plan) in enumerate(cases, 1):
-            with self.subTest(mutation=mutation, has_plan=has_plan):
+        for number, (mutation, plan) in enumerate(cases, 1):
+            with self.subTest(mutation=mutation, plan=plan):
                 broken = self.finished_run("demo-later-%d" % number, T0 + number, [])
                 path = broken / "report.json"
                 report = model.read_report(path)
                 report["meta"].update(project="demo", kind="mutation")
                 model.write_report(path, dict(report, mutation=mutation))
-                if not has_plan:
+                if plan == "missing":
                     (broken / "plan.json").rename(broken / "old-plan.json")
+                elif plan == "unreadable":
+                    (broken / "plan.json").write_text("{")
                 shown = shown_acceptance()
                 self.assertEqual((shown["entry"], shown["state"], shown["mark"]), (accepted["id"], "review", expected))
                 retired = self.runs.root / broken.name
@@ -1272,6 +1275,9 @@ class KeptEvidenceTest(HistoryCase):
             self.keep("run", broken)
 
     def test_a_group_with_a_malformed_report_keeps_its_cache_entry(self):
+        prior = self.finished_run("demo-prior", T0 + 1, [numbered(3, "Timeout")])
+        self.assertTrue(self.keep("run", prior))
+        evidence = self.evidence_file().read_bytes()
         for independent in (False, True):
             with self.subTest(independent=independent):
                 group_id = "demo-independent" if independent else "demo-split"
@@ -1281,11 +1287,14 @@ class KeptEvidenceTest(HistoryCase):
                 report = model.read_report(path)
                 report["mutation"]["mutants"] = [{}]
                 model.write_report(path, report)
+                damaged = path.read_bytes()
 
                 with self.assertRaises(ValueError):
                     self.keep("group", directory)
 
-                self.assertFalse(self.evidence_file().exists())
+                self.assertTrue((directory / "group.json").is_file())
+                self.assertEqual(path.read_bytes(), damaged)
+                self.assertEqual(self.evidence_file().read_bytes(), evidence)
 
     def test_history_keeps_a_healthy_group_parts_kill_with_a_malformed_sibling(self):
         group_id = "demo-split"
@@ -1396,6 +1405,7 @@ class GroupHistoryTest(HistoryCase):
             report = model.read_report(report_file)
             del report["mutation"]["mutants"][0]["id"]
             model.write_report(report_file, report)
+        self.assertEqual(self.marks(accepted), {})
         self.group("demo-gl", [("finished", [numbered(1, "Killed")], T0 + 1)])
         self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-gl")})
 

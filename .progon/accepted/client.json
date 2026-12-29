@@ -1,6 +1,94 @@
 {
   "entries": [
     {
+      "date": "2026-12-29T09:21:15Z",
+      "digest": "sha256:7555c77192f326135bd45eaf8fa78a7152f036188e2c493cf05402357c4912be",
+      "fingerprint": {
+        "file": "progon/acceptance.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:e278a76ab49c450d90b5810fdf280c8afd94792d1d828f09879688d1fc6d9f1e",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        return \"unreadable\", exc.report",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 10,
+            "whole_lines": true
+          },
+          "replacement": "        return \"UNREADABLE\", exc.report",
+          "scope": "progon.acceptance.x__report_state",
+          "tree": "progon/acceptance.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/acceptance.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r7555c77192f326135bd45eaf8fa78a7152f036188e2c493cf05402357c4912be",
+      "readable": {
+        "file": "progon/acceptance.py",
+        "line": 493,
+        "mutator": "mutmut",
+        "replacement": "        return \"UNREADABLE\", exc.report",
+        "source": "        return \"unreadable\", exc.report"
+      },
+      "reason": "History and retirement distinguish only ok and missing. An unreadable state of either spelling keeps the decoded metadata and follows the same unreadable path.",
+      "run": "client-mutation-20261229-074138-dc6f-p1"
+    },
+    {
+      "date": "2026-12-29T09:21:15Z",
+      "digest": "sha256:7c96d95c10075d37aa938236bd79e029cd8054df6ad47dbaac13e94f80f0b962",
+      "fingerprint": {
+        "file": "progon/acceptance.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:e278a76ab49c450d90b5810fdf280c8afd94792d1d828f09879688d1fc6d9f1e",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        return \"unreadable\", exc.report",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 10,
+            "whole_lines": true
+          },
+          "replacement": "        return \"XXunreadableXX\", exc.report",
+          "scope": "progon.acceptance.x__report_state",
+          "tree": "progon/acceptance.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/acceptance.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r7c96d95c10075d37aa938236bd79e029cd8054df6ad47dbaac13e94f80f0b962",
+      "readable": {
+        "file": "progon/acceptance.py",
+        "line": 493,
+        "mutator": "mutmut",
+        "replacement": "        return \"XXunreadableXX\", exc.report",
+        "source": "        return \"unreadable\", exc.report"
+      },
+      "reason": "History and retirement distinguish only ok and missing. An unreadable state of either spelling keeps the decoded metadata and follows the same unreadable path.",
+      "run": "client-mutation-20261229-074138-dc6f-p1"
+    },
+    {
       "date": "2026-12-29T07:17:37Z",
       "digest": "sha256:7e4b86822fc1581dfed2cbf7d7b9861c108f9d4b312e38d223a59194d1e45fba",
       "fingerprint": {
@@ -5619,6 +5707,50 @@
       "run": "client-mutation-20261229-073004-6fa1-p2"
     },
     {
+      "date": "2026-12-29T09:21:17Z",
+      "digest": "sha256:3ecd3d5a1a51943781f408661b0e168d71a7fe3a35e7849c075268c10683fec9",
+      "fingerprint": {
+        "file": "progon/cli.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:7da44d68101749c61d75562ed4e4486c388b66587753a4461c5182cfe45396eb",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    report_unreadable = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 12,
+            "whole_lines": true
+          },
+          "replacement": "    report_unreadable = None",
+          "scope": "progon.cli.x__run_line",
+          "tree": "progon/cli.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/cli.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r3ecd3d5a1a51943781f408661b0e168d71a7fe3a35e7849c075268c10683fec9",
+      "readable": {
+        "file": "progon/cli.py",
+        "line": 2058,
+        "mutator": "mutmut",
+        "replacement": "    report_unreadable = None",
+        "source": "    report_unreadable = False"
+      },
+      "reason": "The initial flag is used only as a boolean. False and None both omit the diagnostic unless reading the cached report fails.",
+      "run": "client-mutation-20261229-074138-dc6f-p3"
+    },
+    {
       "date": "2026-12-25T15:47:18Z",
       "digest": "sha256:3e8cfe5d886f58913e5de2f1d2be61189c83cbdfbedc5d8646d95fea0620101b",
       "fingerprint": {
@@ -7457,6 +7589,1458 @@
       },
       "reason": "Equivalent: int conversion only validates the count and discards the value. Both fallback values convert successfully for every falsey input.",
       "run": "client-mutation-20261229-051517-1050"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:0584e9a02c8cf27e5a4f1a387df7b1045c9ab5b52fc606b2b87bef497c080651",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report stage log paths must be text\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 9,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(None)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r0584e9a02c8cf27e5a4f1a387df7b1045c9ab5b52fc606b2b87bef497c080651",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 361,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(None)",
+        "source": "            raise ValueError(\"%s: report stage log paths must be text\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:2deb19e0cdc5377901dab49d676026f00770b8a2a47c1c51aa8f1e617aa1929f",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report stage log paths must be text\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 9,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(\"%s: report stage log paths must be text\" / path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r2deb19e0cdc5377901dab49d676026f00770b8a2a47c1c51aa8f1e617aa1929f",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 361,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(\"%s: report stage log paths must be text\" / path)",
+        "source": "            raise ValueError(\"%s: report stage log paths must be text\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:74cbbb76a7e99f2d9e0ea10743e7297286a04fe6f97c1d8c4839fd9950c118c9",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report stage log paths must be text\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 9,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(\"%S: REPORT STAGE LOG PATHS MUST BE TEXT\" % path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r74cbbb76a7e99f2d9e0ea10743e7297286a04fe6f97c1d8c4839fd9950c118c9",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 361,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(\"%S: REPORT STAGE LOG PATHS MUST BE TEXT\" % path)",
+        "source": "            raise ValueError(\"%s: report stage log paths must be text\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:9b95d4070612832c9c11745bedbd714c99eb97c749c968ba993b681cec49632e",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report stage log paths must be text\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 9,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(\"XX%s: report stage log paths must be textXX\" % path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r9b95d4070612832c9c11745bedbd714c99eb97c749c968ba993b681cec49632e",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 361,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(\"XX%s: report stage log paths must be textXX\" % path)",
+        "source": "            raise ValueError(\"%s: report stage log paths must be text\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:1056d8737083544457179f930d4810fce268d1cd40f22c2dfaedb6f927506209",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report test duration must be a finite number\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 24,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(\"%S: REPORT TEST DURATION MUST BE A FINITE NUMBER\" % path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r1056d8737083544457179f930d4810fce268d1cd40f22c2dfaedb6f927506209",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 376,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(\"%S: REPORT TEST DURATION MUST BE A FINITE NUMBER\" % path)",
+        "source": "            raise ValueError(\"%s: report test duration must be a finite number\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:99ab3964c4cef15a9327fe96716be45565721138fb0b8fd8f235fcc4540c1091",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report test duration must be a finite number\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 24,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(\"XX%s: report test duration must be a finite numberXX\" % path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r99ab3964c4cef15a9327fe96716be45565721138fb0b8fd8f235fcc4540c1091",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 376,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(\"XX%s: report test duration must be a finite numberXX\" % path)",
+        "source": "            raise ValueError(\"%s: report test duration must be a finite number\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:b3c991d384da369bbbda1dcd7a6574986e8a29b860f3a86948af1ef78e57c7cf",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report test duration must be a finite number\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 24,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(None)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb3c991d384da369bbbda1dcd7a6574986e8a29b860f3a86948af1ef78e57c7cf",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 376,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(None)",
+        "source": "            raise ValueError(\"%s: report test duration must be a finite number\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:f43ed1c139bf40cc7e20e337444d18ab924c3bc2e042086d532a48324bfb908f",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report test duration must be a finite number\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 24,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(\"%s: report test duration must be a finite number\" / path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rf43ed1c139bf40cc7e20e337444d18ab924c3bc2e042086d532a48324bfb908f",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 376,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(\"%s: report test duration must be a finite number\" / path)",
+        "source": "            raise ValueError(\"%s: report test duration must be a finite number\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:5e039e3c93f13e764f2d217abc8132041d6830d5bba06422f530300a7ac45ff0",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report test files and attachments must name text paths\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 26,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(\"%S: REPORT TEST FILES AND ATTACHMENTS MUST NAME TEXT PATHS\" % path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r5e039e3c93f13e764f2d217abc8132041d6830d5bba06422f530300a7ac45ff0",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 378,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(\"%S: REPORT TEST FILES AND ATTACHMENTS MUST NAME TEXT PATHS\" % path)",
+        "source": "            raise ValueError(\"%s: report test files and attachments must name text paths\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:b3fdbc728d663e263ccdfdf1772de4fc879b51afe505e007c152fca1b809043d",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report test files and attachments must name text paths\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 26,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(\"%s: report test files and attachments must name text paths\" / path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb3fdbc728d663e263ccdfdf1772de4fc879b51afe505e007c152fca1b809043d",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 378,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(\"%s: report test files and attachments must name text paths\" / path)",
+        "source": "            raise ValueError(\"%s: report test files and attachments must name text paths\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:c0e04a1c51f7fd02df1bf09b5e383a8d3ec21a38577bbebd7788882fc95e634a",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report test files and attachments must name text paths\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 26,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(\"XX%s: report test files and attachments must name text pathsXX\" % path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rc0e04a1c51f7fd02df1bf09b5e383a8d3ec21a38577bbebd7788882fc95e634a",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 378,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(\"XX%s: report test files and attachments must name text pathsXX\" % path)",
+        "source": "            raise ValueError(\"%s: report test files and attachments must name text paths\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:c9c334e29e3e014188a1c2c876c10b8d624fdec8a1fdff8c0d73f1247d0b38e9",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report test files and attachments must name text paths\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 26,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(None)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rc9c334e29e3e014188a1c2c876c10b8d624fdec8a1fdff8c0d73f1247d0b38e9",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 378,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(None)",
+        "source": "            raise ValueError(\"%s: report test files and attachments must name text paths\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:1b2a012a0dacffefad219adc26e74c5ec75ced124c44f78cd6ef6eb906747b42",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report elapsed time must be a finite number\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 30,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(None)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r1b2a012a0dacffefad219adc26e74c5ec75ced124c44f78cd6ef6eb906747b42",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 382,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(None)",
+        "source": "            raise ValueError(\"%s: report elapsed time must be a finite number\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:306bbbf735f232fd7bb96662c62c6fab59156ad599cf3cfc1c78cd5d08097da7",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report elapsed time must be a finite number\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 30,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(\"%S: REPORT ELAPSED TIME MUST BE A FINITE NUMBER\" % path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r306bbbf735f232fd7bb96662c62c6fab59156ad599cf3cfc1c78cd5d08097da7",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 382,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(\"%S: REPORT ELAPSED TIME MUST BE A FINITE NUMBER\" % path)",
+        "source": "            raise ValueError(\"%s: report elapsed time must be a finite number\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:9093daf01cc5c30320c55d4c83cc326324f5382d3e1f1356ab83c1e95d3acf53",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report elapsed time must be a finite number\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 30,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(\"XX%s: report elapsed time must be a finite numberXX\" % path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r9093daf01cc5c30320c55d4c83cc326324f5382d3e1f1356ab83c1e95d3acf53",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 382,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(\"XX%s: report elapsed time must be a finite numberXX\" % path)",
+        "source": "            raise ValueError(\"%s: report elapsed time must be a finite number\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:d69956d8832eba9adcbf0732344bdeae0513a5b5ac5ddf9b487af9c63de13022",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report elapsed time must be a finite number\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 30,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(\"%s: report elapsed time must be a finite number\" / path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rd69956d8832eba9adcbf0732344bdeae0513a5b5ac5ddf9b487af9c63de13022",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 382,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(\"%s: report elapsed time must be a finite number\" / path)",
+        "source": "            raise ValueError(\"%s: report elapsed time must be a finite number\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:2bea8c7cb982aa7905ed048576ddb617c0771d140e687af605866e5c5d7c98af",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report tool metadata must contain a text name and version\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 34,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(\"XX%s: report tool metadata must contain a text name and versionXX\" % path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r2bea8c7cb982aa7905ed048576ddb617c0771d140e687af605866e5c5d7c98af",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 386,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(\"XX%s: report tool metadata must contain a text name and versionXX\" % path)",
+        "source": "            raise ValueError(\"%s: report tool metadata must contain a text name and version\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:42c97fa796c8f2eac40b5c407fbf172b75b0ba5f27b234e6dbd9110f3cc4c34a",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report tool metadata must contain a text name and version\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 34,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(None)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r42c97fa796c8f2eac40b5c407fbf172b75b0ba5f27b234e6dbd9110f3cc4c34a",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 386,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(None)",
+        "source": "            raise ValueError(\"%s: report tool metadata must contain a text name and version\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:527f14b5a261a70d1c8d2daa840595f369f137eba8d944dd5e0f57d60279869d",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report tool metadata must contain a text name and version\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 34,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(\"%s: report tool metadata must contain a text name and version\" / path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r527f14b5a261a70d1c8d2daa840595f369f137eba8d944dd5e0f57d60279869d",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 386,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(\"%s: report tool metadata must contain a text name and version\" / path)",
+        "source": "            raise ValueError(\"%s: report tool metadata must contain a text name and version\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:a8c4998e4b03a585e014ba2503e326557cacb25119e55331d7d6558f6609b931",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report tool metadata must contain a text name and version\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 34,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(\"%S: REPORT TOOL METADATA MUST CONTAIN A TEXT NAME AND VERSION\" % path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra8c4998e4b03a585e014ba2503e326557cacb25119e55331d7d6558f6609b931",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 386,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(\"%S: REPORT TOOL METADATA MUST CONTAIN A TEXT NAME AND VERSION\" % path)",
+        "source": "            raise ValueError(\"%s: report tool metadata must contain a text name and version\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:096d1df3338f384d1738470e11dfe4edfbcd5599efb430d4517b2d183359101e",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    validate_comparison_records(mutation, path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 36,
+            "whole_lines": true
+          },
+          "replacement": "    validate_comparison_records(mutation, None)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r096d1df3338f384d1738470e11dfe4edfbcd5599efb430d4517b2d183359101e",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 388,
+        "mutator": "mutmut",
+        "replacement": "    validate_comparison_records(mutation, None)",
+        "source": "    validate_comparison_records(mutation, path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:43dc1f7a387c2f384b27f75c26debe82f8a2e5bfc2a20e1a2d9923dc7a89085a",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                raise ValueError(\"%s: report mutants must contain a start line\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 40,
+            "whole_lines": true
+          },
+          "replacement": "                raise ValueError(\"%s: report mutants must contain a start line\" / path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r43dc1f7a387c2f384b27f75c26debe82f8a2e5bfc2a20e1a2d9923dc7a89085a",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 392,
+        "mutator": "mutmut",
+        "replacement": "                raise ValueError(\"%s: report mutants must contain a start line\" / path)",
+        "source": "                raise ValueError(\"%s: report mutants must contain a start line\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:5b666f387871787ab02267b7eb24684dde9ff8c3a4a56ce201b41743c567a6fc",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                raise ValueError(\"%s: report mutants must contain a start line\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 40,
+            "whole_lines": true
+          },
+          "replacement": "                raise ValueError(None)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r5b666f387871787ab02267b7eb24684dde9ff8c3a4a56ce201b41743c567a6fc",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 392,
+        "mutator": "mutmut",
+        "replacement": "                raise ValueError(None)",
+        "source": "                raise ValueError(\"%s: report mutants must contain a start line\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:a3bafc8b9eed6d473786dff35cb661ad8f92aca7ae1a4cfadb1a3965b823604a",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                raise ValueError(\"%s: report mutants must contain a start line\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 40,
+            "whole_lines": true
+          },
+          "replacement": "                raise ValueError(\"%S: REPORT MUTANTS MUST CONTAIN A START LINE\" % path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra3bafc8b9eed6d473786dff35cb661ad8f92aca7ae1a4cfadb1a3965b823604a",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 392,
+        "mutator": "mutmut",
+        "replacement": "                raise ValueError(\"%S: REPORT MUTANTS MUST CONTAIN A START LINE\" % path)",
+        "source": "                raise ValueError(\"%s: report mutants must contain a start line\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:f02c093d156a7f0a22163481245e09c1c1505a01abca829115383d7738d4a737",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                raise ValueError(\"%s: report mutants must contain a start line\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 40,
+            "whole_lines": true
+          },
+          "replacement": "                raise ValueError(\"XX%s: report mutants must contain a start lineXX\" % path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rf02c093d156a7f0a22163481245e09c1c1505a01abca829115383d7738d4a737",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 392,
+        "mutator": "mutmut",
+        "replacement": "                raise ValueError(\"XX%s: report mutants must contain a start lineXX\" % path)",
+        "source": "                raise ValueError(\"%s: report mutants must contain a start line\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:4a3807152b6a4fdaa3f5e4674ff91460b3d6d171cf3c511e39905f8be78a764e",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                raise ValueError(\"%s: report mutant diffs and status reasons must be text\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 42,
+            "whole_lines": true
+          },
+          "replacement": "                raise ValueError(\"XX%s: report mutant diffs and status reasons must be textXX\" % path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r4a3807152b6a4fdaa3f5e4674ff91460b3d6d171cf3c511e39905f8be78a764e",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 394,
+        "mutator": "mutmut",
+        "replacement": "                raise ValueError(\"XX%s: report mutant diffs and status reasons must be textXX\" % path)",
+        "source": "                raise ValueError(\"%s: report mutant diffs and status reasons must be text\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:9d08f12217fcdbb1831de87d576041da3b210363b5db4e5e8a31cc8a4c92201b",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                raise ValueError(\"%s: report mutant diffs and status reasons must be text\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 42,
+            "whole_lines": true
+          },
+          "replacement": "                raise ValueError(\"%S: REPORT MUTANT DIFFS AND STATUS REASONS MUST BE TEXT\" % path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r9d08f12217fcdbb1831de87d576041da3b210363b5db4e5e8a31cc8a4c92201b",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 394,
+        "mutator": "mutmut",
+        "replacement": "                raise ValueError(\"%S: REPORT MUTANT DIFFS AND STATUS REASONS MUST BE TEXT\" % path)",
+        "source": "                raise ValueError(\"%s: report mutant diffs and status reasons must be text\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:a88e2ac5fcb07dd4d12a15e2534fc0a405c592b077a4cbe48634a2d8f24810a5",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                raise ValueError(\"%s: report mutant diffs and status reasons must be text\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 42,
+            "whole_lines": true
+          },
+          "replacement": "                raise ValueError(None)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra88e2ac5fcb07dd4d12a15e2534fc0a405c592b077a4cbe48634a2d8f24810a5",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 394,
+        "mutator": "mutmut",
+        "replacement": "                raise ValueError(None)",
+        "source": "                raise ValueError(\"%s: report mutant diffs and status reasons must be text\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:f8624166fbb94b66cd4807e9ba422b199010a77060c44cec5023ffd2eefc0803",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                raise ValueError(\"%s: report mutant diffs and status reasons must be text\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 42,
+            "whole_lines": true
+          },
+          "replacement": "                raise ValueError(\"%s: report mutant diffs and status reasons must be text\" / path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rf8624166fbb94b66cd4807e9ba422b199010a77060c44cec5023ffd2eefc0803",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 394,
+        "mutator": "mutmut",
+        "replacement": "                raise ValueError(\"%s: report mutant diffs and status reasons must be text\" / path)",
+        "source": "                raise ValueError(\"%s: report mutant diffs and status reasons must be text\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:23cf3255ac2e1cdee2daec6e4993d499c96aa187af441430344c933603a268c3",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report mutation notes must be an array of text lines\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 44,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(\"%S: REPORT MUTATION NOTES MUST BE AN ARRAY OF TEXT LINES\" % path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r23cf3255ac2e1cdee2daec6e4993d499c96aa187af441430344c933603a268c3",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 396,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(\"%S: REPORT MUTATION NOTES MUST BE AN ARRAY OF TEXT LINES\" % path)",
+        "source": "            raise ValueError(\"%s: report mutation notes must be an array of text lines\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:2b101613e14b866d0265ef3c0d596aa5c0cbf343aef4cb974ea309dca60fa1b9",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report mutation notes must be an array of text lines\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 44,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(\"XX%s: report mutation notes must be an array of text linesXX\" % path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r2b101613e14b866d0265ef3c0d596aa5c0cbf343aef4cb974ea309dca60fa1b9",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 396,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(\"XX%s: report mutation notes must be an array of text linesXX\" % path)",
+        "source": "            raise ValueError(\"%s: report mutation notes must be an array of text lines\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:44e4d413aa3a721e0e082591c1db6a2ca870c81b5f75e782dc66b61573612a80",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report mutation notes must be an array of text lines\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 44,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(None)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r44e4d413aa3a721e0e082591c1db6a2ca870c81b5f75e782dc66b61573612a80",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 396,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(None)",
+        "source": "            raise ValueError(\"%s: report mutation notes must be an array of text lines\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T09:21:18Z",
+      "digest": "sha256:8c6ab4de74ce276ef405e88f0b9cabed2b33dd384d522e4fcbb309bf1f7f24d2",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:c332ace9bdacf426e925e37e362bfb116c3d277c07745bdba47e5768547e7e76",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ValueError(\"%s: report mutation notes must be an array of text lines\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 44,
+            "whole_lines": true
+          },
+          "replacement": "            raise ValueError(\"%s: report mutation notes must be an array of text lines\" / path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8c6ab4de74ce276ef405e88f0b9cabed2b33dd384d522e4fcbb309bf1f7f24d2",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 396,
+        "mutator": "mutmut",
+        "replacement": "            raise ValueError(\"%s: report mutation notes must be an array of text lines\" / path)",
+        "source": "            raise ValueError(\"%s: report mutation notes must be an array of text lines\" % path)"
+      },
+      "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
+      "run": "client-mutation-20261229-074138-dc6f-p2"
     },
     {
       "date": "2026-12-28T11:40:53Z",

@@ -419,6 +419,8 @@ object with the group's handles and classes (a twin in another part is `ambiguou
 group; a candidate whose plan or `group.json` cannot be read is passed over), and adds `acceptance` to each row and to the object, with `warnings`; its text leaves the accepted ones out
 of the lists, not out of the counts, and marks `killed <run>` / `timeout <run>` in any class: a known survivor, not
 listed otherwise, is listed under `known with a history mark (N):` when the history marks it, `history unverifiable` included.
+When the earlier run's report cannot be read or its mutation records are malformed, `compared_with` still names that
+run, `comparison_unavailable` gives the reason, and the current survivors are listed in `nothing_to_compare`.
 
 `progon show <run|group> --accepted [<file>] [--all] --json` of a finished run or split group
 gives `{registry, warnings, entries}`: the registry's path (null without a usable run context), the warnings of
@@ -434,6 +436,9 @@ that accepted survivors are hidden once it is finished, naming what is not; the 
 every part is finished and the reports counted come from one reading of the parts, each one's state before its report:
 a part that finishes meanwhile is still running for that command, and a finished part whose report cannot be read is
 named (`part N (<run>) has no readable report`) and filters nothing either.
+Cached reports with malformed mutant display text, test details, stage log paths, or tool metadata, or JSON nested
+beyond the decoder's limit, make only the affected part unreadable. The group's failure details identify that part
+with the collection `reason_code` `unreadable_report`, and the other parts' results remain available.
 
 ### Run context
 
@@ -522,7 +527,9 @@ another part's report cannot be read); else one with a mutant of its file whose 
 names the project and kind), or a state that cannot be read (missing, not an object, or finished without a finite
 time: the run then counts by the mtime of its `state.json`, later than every entry when even that is not there); and
 so does one whose report cannot be read (including a legacy report whose mutation completeness cannot be inferred
-from its records, or a finished run with no `report.json`), for every entry before it. A run that ended with a
+from its records, or a finished run with no `report.json`), for every entry before it. When a legacy report's mutation
+completeness cannot be inferred, readable project and kind metadata still identifies its history without a plan.
+A run that ended with a
 broken state and wrote no `report.json` measured
 nothing and is no evidence. A group whose `group.json` cannot be read is not known to be of the project and is
 passed over. A run or group the run cache's cleanup removed still counts: before it removes one whole, it keeps what

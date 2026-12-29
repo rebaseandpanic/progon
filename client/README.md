@@ -26,7 +26,7 @@ progon show <group> [--failed | --survived [<file>] [--new | --all] | --accepted
 progon status <run|group>     progon wait <run|group>... | --all     progon cancel <run|group>
 progon accept <run|group> <handle>... --reason TEXT  # accept survivors no test can or should kill
 progon accept <run|group> --drop <handle|entry id>... # drop those decisions
-progon list [--limit N]                            # newest first: id, kind, verdict, seconds, VM
+progon list [--limit N]                            # newest first: id, kind, verdict or recorded state, seconds, VM
 progon clean [--dry-run] [--days N]                # remove old runs from this machine's run cache now
 progon stats [--full] [--json] [--since P]         # what the pool of VMs did in a window (default 7d)
 progon top [--plain] [--json] [--watch [N]]        # the pool now: load, who holds it, who waits, the week
@@ -36,6 +36,9 @@ progon version
 progon help [start | setup | profiles | configuration | adapters]  # this documentation, also from the pyz
 progon <command> --help | -h, progon help <command>               # one command's arguments
 ```
+
+When a finished run's cached report cannot be read, `progon list` shows its
+recorded state and exit code with an `unreadable report` marker.
 
 It talks to progon-server on the VMs over SSH (protocol 1): progon snapshots
 the git working trees when the run starts, after its local checks and the client's update check, before it asks for

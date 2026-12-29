@@ -524,6 +524,24 @@ class GroupCommandTest(unittest.TestCase):
                 failure, = json.loads(out)["stages"]
                 self.assertEqual((failure["part"], failure["name"], failure["status"]), (1, "collection", "fail"))
 
+    def test_interrupted_group_skips_a_legacy_report_with_an_overflowing_count(self):
+        group_id = "group-run-resume"
+        runs = self.config.runs_dir
+        first = store.create_run_dir(runs, group_id + "-p1") / "report.json"
+        second = store.create_run_dir(runs, group_id + "-p2") / "report.json"
+        report = model.new_report({})
+        timeout = dict(report, stages=[dict(model.new_stage("test", "fail"), timeout=True)])
+        for field in ("unlisted", "unreadable"):
+            for damaged, sibling in ((first, second), (second, first)):
+                with self.subTest(field=field, part=damaged.parent.name):
+                    broken = dict(report, mutation={"mutants": [], field: 1e99})
+                    damaged.write_text(json.dumps(broken).replace("1e+99", "1e999"))
+                    model.write_report(sibling, report)
+                    self.assertFalse(resume.group_interrupted(runs, group_id))
+
+                    model.write_report(sibling, timeout)
+                    self.assertTrue(resume.group_interrupted(runs, group_id))
+
     def cached_wait_group(self, second_state):
         group_id = "group-run-cached"
         directory = self.config.groups_dir / group_id
@@ -613,6 +631,7 @@ class GroupCommandTest(unittest.TestCase):
         failure, = json.loads(out)["stages"]
         self.assertEqual((failure["part"], failure["name"], failure["status"]), (2, "collection", "fail"))
         self.assertIn(str(pid), failure["reason"])
+        self.assertEqual(failure["log"], str(self.config.runs_dir / part_id / "progress.log"))
 
     def test_cache_keeps_a_group_that_holds_a_projects_latest_result(self):
         def finish_group(name, when, keys):

@@ -851,7 +851,10 @@ def _show_survivors(config, run_dir, report, selector, as_json):
     if found is not None:
         previous_id = found.name
         try:
-            previous = model.read_report(found / "report.json")
+            path = found / "report.json"
+            candidate = model.read_report(path)
+            model.validate_comparison_records(candidate.get("mutation"), path)
+            previous = candidate
         except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
             # the earlier report is only what the comparison needs: the current survivors are still shown, none of
             # them compared
@@ -2053,17 +2056,29 @@ def _run_line(run_dir):
         status = "unknown" if store.unidentified(state) else "lost"
     fields = [run_dir.name, plan.get("kind", "?")]
     report_path = run_dir / "report.json"
-    if status == "finished" and report_path.is_file():
-        report = model.read_report(report_path)
-        code, label = verdict(report)
-        fields += ["exit=%d %s" % (code, label), "%ss" % report["meta"].get("seconds", "?")]
-    else:
+    report_unreadable = False
+    result = None
+    if status == "finished":
+        try:
+            if report_path.is_file():
+                report = model.read_report(report_path)
+                code, label = verdict(report)
+                result = ["exit=%d %s" % (code, label), "%ss" % report["meta"].get("seconds", "?")]
+        except FileNotFoundError:
+            raise  # the run cache removed the run while listing it
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
+            report_unreadable = True
+    if result is None:
         fields.append(status if state.get("exit") is None else "%s exit=%s" % (status, state["exit"]))
+        if report_unreadable:
+            fields.append("unreadable report")
         if state.get("started") and status in ("running", "starting"):
             fields.append("%ds" % (time.time() - state["started"]))
         live = store.read_live(run_dir / "live-state.json")
         if live:
             fields.append("stage %s" % (live.get("phase") or "starting"))
+    else:
+        fields.extend(result)
     if state.get("vm"):
         fields.append(state["vm"])
     return "  ".join(fields)

@@ -819,11 +819,29 @@ class GroupCountsTest(unittest.TestCase):
         for fields in ({"message": 42}, {"trace": ["trace"]}, {"extra": {"output": ["output"]}}):
             cases.append({"results": {"tests": [dict(failed, **fields)]}})
         cases.extend({"meta": {"seconds": seconds}} for seconds in ("unknown", float("inf")))
-        for damage in cases:
-            with self.subTest(damage=damage):
-                model.write_report(damaged, dict(model.new_report({}), **damage))
+        for field in ("sourceLine", "replacement", "diff", "statusReason"):
+            record = dict(mutant, **{field: ["not text"]})
+            if field == "statusReason":
+                record["status"] = "RuntimeError"
+            cases.append({"mutation": model.new_mutation("t", [record], model.COMPLETE, "final")})
+        cases.append({"mutation": dict(self.per_mutant(["Survived"], 1), notes=42)})
+        for fields in ({"duration": "unknown"}, {"duration": float("inf")}, {"filePath": []},
+                       {"extra": {"attachments": "file.txt"}}, {"extra": {"attachments": [42]}}):
+            cases.append({"results": {"tests": [dict(failed, **fields)]}})
+        cases.extend({"meta": {"tool": tool}} for tool in ("unknown", {"name": "mutmut"}, {"name": [], "version": "1"}))
+        cases.append({"stages": [dict(model.new_stage("test", "fail"), log=["progress.log"])]})
+        documents = [json.dumps(dict(model.new_report({}), **damage)) for damage in cases]
+        valid = json.dumps(model.new_report({}))
+        documents.append(valid[:-1] + ', "extra": ' + "[" * 10000 + "0" + "]" * 10000 + "}")
+        for document in documents:
+            with self.subTest(document=document[:300]):
+                damaged.write_text(document)
+                self.assertTrue(self.show("--failed"))
+                self.assertTrue(self.show())
+                self.assertTrue(self.show("--errors"))
                 failure, = json.loads(self.show("--failed", "--json"))["stages"]
-                self.assertEqual((failure["part"], failure["name"]), (1, "collection"))
+                self.assertEqual((failure["part"], failure["name"], failure["reason_code"]),
+                                 (1, "collection", "unreadable_report"))
                 summary = json.loads(self.show("--json"))
                 self.assertEqual(summary["exit"], EXIT_INFRASTRUCTURE)
                 self.assertEqual(summary["parts"][1]["report"]["mutation"]["mutants"][0]["status"], "Survived")
