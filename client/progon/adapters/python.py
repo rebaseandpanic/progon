@@ -741,7 +741,7 @@ def parse_stream(text, by_module=False, facts=None):
         ran = None
         sub_parents = set()
         top_level = 0
-        candidates = set()  # a result word appended to output, or output of that shape
+        candidates = []  # possible results that may instead be output, in stream order
         failed_subtest_parents = {key.split(" ", 1)[0] for key in details if " " in key}
         for line in lines:
             if failed_subtest_parents:
@@ -766,8 +766,15 @@ def parse_stream(text, by_module=False, facts=None):
             if next_header or summary:
                 sub_header = sub_open = subtest_parent = None
             if candidates and (summary or next_header):
-                if len(candidates) == 1 and (not summary or int(summary.group(1)) > top_level + len(sub_parents)):
-                    result, reason = next(iter(candidates))
+                remaining = int(summary.group(1)) - top_level - len(sub_parents) if summary else None
+                distinct = {(result, reason) for _, result, reason in candidates}
+                if (remaining == len(candidates) + 1 and not _starts_test(open_desc, None, details)
+                        and len({open_desc, *(desc for desc, _, _ in candidates)}) == remaining):
+                    # The count fits the unfinished custom test and each following custom outcome.
+                    results.extend((desc, result, reason, False, False) for desc, result, reason in candidates)
+                    top_level += len(candidates)
+                elif len(distinct) == 1 and (remaining is None or remaining > 0):
+                    result, reason = next(iter(distinct))
                     results.append((open_desc, result, reason, False, False))
                     top_level += 1
                 candidates.clear()
@@ -784,7 +791,7 @@ def parse_stream(text, by_module=False, facts=None):
                     if (not next_header and not indented and active is not None
                             and not _is_subtest(desc, active) and sub_header is None and sub_open is None
                             and not _starts_test(header, active, details)):
-                        candidates.add((match.group("result"), match.group("reason")))
+                        candidates.append((desc, match.group("result"), match.group("reason")))
                         header = None
                         continue
                     # the line after a header without its result is that test's docstring line, whatever it holds

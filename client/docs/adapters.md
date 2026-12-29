@@ -365,6 +365,9 @@ result. A later bare result takes precedence. The next qualified test or a
 `Ran N` count with a missing result can supply enough context to use a
 single candidate outcome for the open test. That outcome has unsure
 identity. A timeout without that context leaves the result unknown.
+If the run count instead fits an unfinished custom test followed by
+distinct custom results, those results keep their own descriptions with
+unsure identity. The first result is still reported missing.
 In older unittest output, a failure heading for a subtest can explain a
 following test's header on the same line. The following test keeps its own
 result while the run count still accounts for the missing result line.

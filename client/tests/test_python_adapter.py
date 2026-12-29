@@ -177,6 +177,19 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
         self.assertEqual((passed["name"], passed["status"]), ("C.test_b", model.PASSED))
         self.assertEqual(missing["rawStatus"], "count-mismatch")
 
+    def test_summary_separates_later_custom_results_from_an_unfinished_custom_test(self):
+        stream = ("PROGON-FILE tests\ncustom one ... partialok\n"
+                  "custom two ... ok\ncustom three ... ok\n"
+                  "Ran 3 tests in 0.0s\nOK\nPROGON-EXIT 0\n")
+
+        second, third, missing = parse_stream(stream, by_module=True)
+
+        for result, name in ((second, "custom two"), (third, "custom three")):
+            self.assertEqual((result["name"], result["status"]), (name, model.PASSED))
+            self.assertTrue(result["extra"]["unsure"])
+        self.assertEqual(missing["rawStatus"], "count-mismatch")
+        self.assertEqual(re.findall(r"\d+", missing["message"]), ["3", "2", "1"])
+
     def test_summary_does_not_count_an_extra_candidate_when_all_tests_are_accounted_for(self):
         for outcome, expected in (
                 ("test_a (m.C.test_a) ... ok\n", ("C.test_a", model.PASSED)),
