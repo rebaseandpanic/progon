@@ -922,6 +922,29 @@ class DirectoryStateTest(unittest.TestCase):
                 self.assertEqual(copied, [name])
                 self.assertEqual(origins[name], fallback)
 
+    def test_directory_restore_identifies_where_listing_and_stat_fail(self):
+        source = generation(self.kept)
+        inode = source.stat().st_ino
+        listdir, stat = os.listdir, os.stat
+
+        def list_entries(path):
+            if isinstance(path, int) and os.fstat(path).st_ino == inode:
+                raise OSError(errno.EIO, "cannot list source")
+            return listdir(path)
+
+        def stat_entry(path, *args, **kwargs):
+            if path == "outcomes.json" and kwargs.get("dir_fd") is not None:
+                raise OSError(errno.EIO, "cannot stat entry")
+            return stat(path, *args, **kwargs)
+
+        for operation, call, path in (("listdir", list_entries, source),
+                                      ("stat", stat_entry, source / "outcomes.json")):
+            with self.subTest(operation=operation):
+                with mock.patch.object(os, operation, side_effect=call), self.assertRaises(ProgonError) as error:
+                    state.restore(self.kept, ["mutants.out/"], self.directory / operation)
+                self.assertEqual(error.exception.stage, "snapshot")
+                self.assertIn(str(path), error.exception.reason)
+
     def test_the_snapshot_with_a_kept_directory_survives_the_upload_archive(self):
         from progon import archive
         import io
