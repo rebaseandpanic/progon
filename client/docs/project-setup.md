@@ -550,10 +550,12 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
   with gomutants, StrykerJS or Cosmic Ray. `--fresh` ignores the checkpoint.
   StrykerJS can divide a file by the recorded mutant spans and counts setup once per part. A partial timing
   estimates the share it measured, using more complete history for the rest when available. Budget projections
-  are compared by the number of mutants whose tests informed them. If setup leaves
+  are compared by the number of mutants whose tests informed them and scaled to the full historical mutant plan
+  when estimating part sizes. If setup leaves
   too little time for a mutant, automatic splitting keeps one run and asks for a longer timeout. If setup
   takes more time than it leaves for mutation tests, automatic splitting uses up to four parts. A supported StrykerJS run whose planned tests
-  exceed the time limit stops after its dry run and reports a suggested number of parts.
+  exceed the time limit stops after its dry run and reports a suggested number of parts, or asks for a longer
+  timeout. In `report.json`, `budget_recommended_parts` is the part count or 0 for a longer timeout.
   In the diff a moved file counts only its edited lines; with `--split`
   and no named targets the parts come from the diff, StrykerJS always takes the diff's ranges; Stryker.NET gets the
   changed lines as character spans (within the profile's targets and the config's `mutate`), and a file `prepare`

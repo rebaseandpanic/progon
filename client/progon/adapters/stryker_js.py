@@ -159,7 +159,8 @@ def _observed_lines(history, local, checksums, requested):
     """Use one plan per requested span, so a mutant crossing a historical join cannot be missed."""
     from ..estimate import HISTORY
     weights, crossing, timings, inclusive_timings = {}, {}, [], []
-    overhead = 0
+    legacy_counts = Counter()
+    overhead, census_size = 0, 0
     missing = {(path, first, last) for path, spans in requested.items() for first, last in spans}
     for checked, sample in enumerate(history, 1):
         if sample is not None:
@@ -168,12 +169,16 @@ def _observed_lines(history, local, checksums, requested):
             matching = {path: spans for path, spans in (selected or {}).items()
                         if path in checksums and checksums[path] == previous.get(path)}
             if matching and timing is not None:
-                # The two timing bases have independent windows. The newest separated sample supplies setup.
-                samples = inclusive_timings if setup is None else timings
-                if len(samples) < HISTORY:
-                    if setup is not None and not timings:
+                # Legacy projections cannot displace legacy measurements that can anchor a phase timing.
+                if setup is None:
+                    projection = timing.projected_rate is not None
+                    if legacy_counts[projection] < HISTORY:
+                        legacy_counts[projection] += 1
+                        inclusive_timings.append(timing)
+                elif len(timings) < HISTORY:
+                    if not timings:
                         overhead = setup
-                    samples.append(timing)
+                    timings.append(timing)
             covered = {(path, first, last) for path, first, last in missing
                        if any(a <= first <= last <= b for a, b in matching.get(path, ()))}
             for path, first, last in covered:
@@ -182,6 +187,7 @@ def _observed_lines(history, local, checksums, requested):
                 for (file, start, end), count in counts.items():
                     if file == path and first <= start <= end <= last:
                         measured[start] += count
+                        census_size += count
                         crossing.setdefault(path, set()).update(range(start + 1, end + 1))
                 lines.update((line, measured[line]) for line in range(first, last + 1))
             missing -= covered
@@ -189,42 +195,55 @@ def _observed_lines(history, local, checksums, requested):
             if checked >= TIMING_LOOKBACK and len(timings) + len(inclusive_timings) >= HISTORY:
                 break
             if len(timings) == HISTORY:
-                _, reference_fraction, _ = max(map(_timing_rank, timings))
-                if len(inclusive_timings) == HISTORY or reference_fraction == 1:
+                reference_size, reference_fraction, _ = max(map(_timing_rank, timings))
+                if legacy_counts[False] == HISTORY or (reference_fraction == 1 and reference_size >= census_size):
                     break
     if missing:
-        return {}, {}, [], [], 0
-    return weights, crossing, timings, inclusive_timings, overhead
+        return {}, {}, [], [], 0, 0
+    return weights, crossing, timings, inclusive_timings, overhead, census_size
 
 
 def _timing_rank(timing):
-    rate, fraction, size, _ = timing
-    return round(size or 0), fraction, rate
+    return round(timing.size or 0), timing.fraction, timing.rate
 
 
-def _representative_rate(timings, inclusive_timings, overhead):
-    """Return the estimated seconds per mutant and how many samples informed it."""
+def _representative_rate(timings, inclusive_timings, overhead, census_size):
+    """Return the census rate, number of supporting samples and estimate for one scheduled mutant."""
+    from ..estimate import HISTORY
     if not timings:
-        timings, inclusive_timings = inclusive_timings, []
+        timings, inclusive_timings = inclusive_timings[:HISTORY], []
     if not timings:
-        return None, 0
-    reference_size, reference_fraction, reference = max(map(_timing_rank, timings))
+        return None, 0, None
+    reference_timing = max(timings, key=_timing_rank)
+    reference_size, reference_fraction, reference = _timing_rank(reference_timing)
+    narrow_reference = (reference_fraction == 1 and 0 < reference_size < census_size
+                        and reference_timing.projected_rate is None)
     legacy_references = []
-    for rate, fraction, measured, elapsed in inclusive_timings:
-        size = round(measured or 0)
-        if fraction > reference_fraction and size > reference_size and elapsed is not None:
+    for timing in inclusive_timings:
+        size = round(timing.size or 0)
+        broader_complete = timing.fraction == 1 and narrow_reference
+        if (size > reference_size and (timing.fraction > reference_fraction or broader_complete)
+                and timing.elapsed is not None):
             # Setup includes preparation before the test stage. Deduct it from
             # whole-run time, then cap the estimate at the original rate so time
             # spent outside the runner cannot inflate the legacy reference.
-            execution_rate = min(rate, (elapsed - overhead) / measured)
+            execution_rate = min(timing.rate, (timing.elapsed - overhead) / timing.size)
             if execution_rate > 0:
-                legacy_references.append((size, fraction, execution_rate))
+                legacy_references.append((size, timing.fraction, execution_rate))
     if legacy_references:
         _, _, reference = max(legacy_references)
     # Apply a partial report's observed rate to the share it measured. Estimate the
     # rest from a more representative sample if there is one.
-    rate = max(reference + (rate - reference) * fraction for rate, fraction, _, _ in timings)
-    return rate, len(timings) + len(legacy_references)
+    candidates = []
+    for timing in timings:
+        fraction = timing.fraction
+        if legacy_references and narrow_reference and fraction == 1 and timing.projected_rate is None:
+            # A complete measurement of a small range still leaves the rest of the selection unmeasured.
+            fraction = min(1, (timing.size or 0) / census_size)
+        candidates.append(reference + (timing.rate - reference) * fraction)
+    rate = max(candidates)
+    projected_rate = max(timing.projected_rate or 0 for timing in timings)
+    return rate, len(timings) + len(legacy_references), max(rate, projected_rate)
 
 
 def _line_parts(ranges, weights, capacity, crossing):
@@ -315,25 +334,22 @@ class StrykerJsAdapter(MutationAdapter):
                 return None
             checksums = {name: "%d %d" % posix_cksum(local[name].read_bytes()) for name in ranges}
             history = estimate.line_history(runs_dir, profile, self.name)
-            observed, crossing, timings, inclusive_timings, overhead = _observed_lines(
+            observed, crossing, timings, inclusive_timings, overhead, count = _observed_lines(
                 history, local, checksums, ranges)
         except OSError:
             return None
         selected = [(name, first, last) for name, spans in ranges.items() for first, last in spans]
         lines = sum(last - first + 1 for _, first, last in selected)
-        if not observed:
-            return None
-        count = sum(observed[name][line] for name, first, last in selected for line in range(first, last + 1))
         if not count:
             return None
-        rate, runs = _representative_rate(timings, inclusive_timings, overhead)
+        rate, runs, single_mutant_rate = _representative_rate(timings, inclusive_timings, overhead, count)
         if wanted is None and rate is None:
             return None
         if isinstance(wanted, int):
             parts = wanted
         elif rate is None:
             parts = estimate.AUTO_PARTS_WITHOUT_ESTIMATE
-        elif estimate.setup_leaves_no_room_for_one_mutant(profile.timeout_seconds, overhead, rate):
+        elif estimate.setup_leaves_no_room_for_one_mutant(profile.timeout_seconds, overhead, single_mutant_rate):
             parts = 1
         else:
             need = count * rate / (estimate.mutation_budget(profile.timeout_seconds, overhead) * estimate.AUTO_FILL)
@@ -346,7 +362,7 @@ class StrykerJsAdapter(MutationAdapter):
         if not units:
             return None
         selection["split_sources_expected"] = checksums
-        return units, rate, runs, "mutants", overhead
+        return units, rate, runs, "mutants", overhead, single_mutant_rate
 
     def part_selection(self, selection, targets):
         if any(t not in selection["targets"] for t in targets):
@@ -843,13 +859,16 @@ def read_budget(report_dir, selection, export):
     reason = "will not finish (%d mutants x %.2f s = %.0f s with current workers" % (count, seconds, projected)
     if remaining is not None:
         reason += ", %.0f s left" % remaining
-    reason += "), " + ("split into %d" % parts if parts >= 2 else "increase timeout_seconds")
+    recommended_parts = parts if parts >= 2 else 0
+    advice = "split into %d" % recommended_parts if recommended_parts else "increase timeout_seconds"
+    reason += "), " + advice
     stage = model.new_stage("test", "fail", reason)
     stage["cause"] = "mutation_budget_exceeded"
     result = model.new_mutation("stryker-js", mutants, model.PARTIAL, "per-mutant",
                                 plan_size=sum(m["status"] != "Ignored" for m in mutants), incomplete_reason=reason)
     result["seconds_per_mutant_estimate"] = rate
     result["budget_mutants"] = count
+    result["budget_recommended_parts"] = recommended_parts
     if remaining is not None:
         result["budget_remaining_seconds"] = remaining
     return [stage], result

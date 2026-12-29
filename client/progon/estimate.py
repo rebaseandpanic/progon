@@ -32,6 +32,7 @@ import os
 import stat
 import sys
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import model, store, targets
@@ -230,6 +231,17 @@ def line_history(runs_dir, profile, tool):
         yield _line_sample(path, plan)
 
 
+@dataclass(frozen=True)
+class LineTiming:
+    """Time per census entry, with separate evidence for the work actually measured or projected."""
+
+    rate: float
+    fraction: float
+    size: float | None
+    elapsed: float | None
+    projected_rate: float | None = None  # seconds per scheduled mutant, before normalizing to the census
+
+
 def _line_sample(path, plan):
     """A location census, a timing (rate, fraction and size of the sample, whole run seconds), and setup."""
     try:
@@ -264,14 +276,15 @@ def _line_sample(path, plan):
         timing = None
         if rate is not None and math.isfinite(rate) and rate > 0:
             fraction = weighted / len(mutants) if weighted else 1
-            timing = (rate, fraction, weighted, whole_seconds)
+            timing = LineTiming(rate, fraction, weighted, whole_seconds)
         if timing is not None and any(stage.get("cause") == "mutation_budget_exceeded" for stage in report["stages"]):
             if weighted is None:
                 pending = sum(m["status"] == "Pending" for m in mutants)
                 projected = mutation.get("budget_mutants")
                 # Older reports retained the pending plan but omitted the reporter's test-filtered count.
                 size = projected if type(projected) is int and 0 < projected <= pending else pending
-                timing = rate, 1, size, None  # The refusal elapsed time contains no mutation execution.
+                # The planner multiplies rates by the full census, which can include NoCoverage mutants.
+                timing = LineTiming(rate * (size / len(mutants)), 1, size, None, rate) if size else None
             remaining = mutation.get("budget_remaining_seconds")
             timeout = plan.get("timeout_seconds")
             if type(remaining) in (float, int) and type(timeout) is int and 0 <= remaining < timeout:

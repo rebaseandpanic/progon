@@ -2135,15 +2135,21 @@ The projection assumes the selected tests run for their full observed durations.
 and line selections, `--split auto` uses the saved mutant counts and setup time from the budget reporter.
 The reporter measures mutation execution separately when it has a completion or an observed stop time.
 The planner uses up to five comparable separate timings or budget projections. It keeps up to five legacy
-timings that include setup as a fallback. When the separate reference is partial, a legacy run that measured both
-a larger share of its plan and more mutants than that reference can estimate the unmeasured share. Among qualifying
-legacy runs, the planner prefers the one that measured the most mutants, then the larger share of its plan. The planner
+timings that include setup as a fallback. A legacy run that measured both a larger share of its plan and more
+mutants than the separate reference can estimate the unmeasured share. A larger complete legacy measurement
+can also serve as the reference when the complete phase timing measured fewer mutants than the current
+selection. In that case, the phase timing's rate applies only to the share of the current selection it measured.
+Among qualifying legacy runs, the planner prefers the one that measured the most mutants, then the larger
+share of its plan. The planner
 subtracts the latest measured setup from the legacy run's whole duration, which includes preparation, and caps
 the result at the test-stage duration when available. With only legacy timings, the planner also prefers
 the sample that measured the most mutants, then the larger share of its plan.
-A budget refusal without remaining time supplies a projection for legacy-only estimates.
+A budget refusal without remaining time supplies a projection for legacy-only estimates. These projections
+cannot displace the five most recent legacy measurements available to supplement separate timings. With no
+separate timings, the planner uses the five newest legacy samples, including projections.
 The planner looks for both types of timing in up to 50 recent entries for the same project, kind and runner options.
-It can keep looking for legacy timings when the separate reference is partial. It reads further back when it
+It can keep looking for legacy timings when the separate reference is partial or covered a smaller selection.
+It reads further back when it
 still needs a complete plan for a selected range or has fewer than five comparable timing samples.
 When the observed setup leaves too little time for one estimated mutant, automatic splitting keeps one run
 and warns to raise the timeout. When setup takes more time than it leaves for mutations, automatic splitting
@@ -2152,8 +2158,9 @@ When the planner has a more representative timing sample, a partial run's rate a
 Among separate timings, the planner estimates the remaining share from the sample covering the most mutants,
 then the largest fraction of its plan. A budget projection is ranked by the number of mutants whose
 tests informed it. For older reports that omit this number, the planner uses the pending mutant count.
-The complete plan still supplies mutant locations for splitting, including for literal source names that begin
-with two dots.
+The planner spreads the projected execution time over the full historical census when sizing parts, including
+locations with no test coverage. The per-scheduled-mutant estimate still informs the check that one mutant fits.
+The complete plan supplies mutant locations for splitting, including for literal source names that begin with two dots.
 The early check applies to the command runner, runs without test bail, and plans with one test per mutant
 when no mutation checker can discard work. Use `--no-split` to run a selection as given with a warning
 from available history.
