@@ -781,9 +781,21 @@ class AdmissionEvictionTest(unittest.TestCase):
         self.room(preparation.DISK_FLOOR_BYTES).require("docker", str(self.root))
 
     def test_an_ordinary_pull_short_of_room_evicts_and_goes_on_in_the_same_call(self):
-        self.key(1, 2 * GIB)
+        from progon_server import imagedisk
+
+        self.key(1, GIB)
         self.native.free_bytes = self.required - GIB
-        result = preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)
+        disk_free = self.native.disk_free
+
+        def free_on_root(path):
+            self.assertEqual(Path(path), self.root)
+            return disk_free(path)
+
+        with mock.patch.object(self.native, "disk_free", side_effect=free_on_root), \
+                mock.patch.object(imagedisk, "evictable", wraps=imagedisk.evictable) as inventory:
+            result = preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)
+        self.assertEqual(disk_free(self.root), self.required)
+        inventory.assert_not_called()
         self.assertEqual(self.keys(), [])
         self.assertEqual(len(self.native.pulls), 1)
         self.assertEqual(ids(result), {"image_id": image_id("c"), "pulled": True})
@@ -931,13 +943,23 @@ class AdmissionEvictionTest(unittest.TestCase):
                                                     "required_bytes": self.required, "evictable_bytes": 0})
 
     def test_an_ordinary_step_reports_remaining_capacity_after_partial_eviction(self):
+        from progon_server import imagedisk
+
         self.key(1, GIB)
         kept = self.key(2, GIB)
         self.neighbour(GIB)
         peer = self.root / "other-root"
         self.diskledger.claim(self.bound.path, peer, "f" * 32, os.stat(self.root).st_dev, GIB)
+        config_file = self.root / "server.toml"
+        config_file.write_text("docker_image_dir = %s\n%s" % (json.dumps(str(self.root)), config_file.read_text()))
+        reported = self.root / "reported-images"
+        self.docker.info["DockerRootDir"] = str(reported)
+        device = imagedisk.device
 
-        with self.assertRaises(BrokerError) as caught:
+        def image_device(path):
+            return device(self.root) + 1 if Path(path) == reported else device(path)
+
+        with mock.patch.object(imagedisk, "device", side_effect=image_device), self.assertRaises(BrokerError) as caught:
             self.admit(self.required - 2 * GIB)
 
         self.assertEqual(caught.exception.code, "insufficient_disk")

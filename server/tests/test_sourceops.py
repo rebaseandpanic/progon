@@ -1468,6 +1468,51 @@ class ActivationTest(SourceOpsCase):
         self.assertEqual(answer["action"], "published")
         self.assertEqual((self.repo() / "a.txt").read_bytes(), data)
 
+    def test_a_transfer_line_respects_its_bound_then_preserves_the_next_bytes(self):
+        data = b"first\nsecond"
+        read_fd, write_fd = os.pipe()
+        with io.open(read_fd, "rb") as pipe, io.BytesIO(data) as memory:
+            with io.FileIO(write_fd, "wb") as writer:
+                writer.write(data)
+            for label, stream in (("pipe", pipe), ("memory", memory)):
+                with self.subTest(stream=label), sourceops.TransferInput(stream, imagestore.never) as transfer:
+                    self.assertEqual(transfer.readline(0), b"")
+                    self.assertEqual(transfer.readline(3), b"fir")
+                    self.assertEqual(transfer.readline(), b"st\n")
+                    self.assertEqual(transfer.readline(20), b"second")
+                    self.assertEqual(transfer.readline(), b"")
+
+    def test_a_transfer_deadline_stops_the_source_store_lock_wait(self):
+        data = b"a\n"
+        entries = [("a.txt", "file", data)]
+        cases = (("source-put", "op_unwritten", sourceops.PUT_SECONDS, "source_store_unavailable"),
+                 ("upload", "fill_begin", runs.UPLOAD_SECONDS, "upload_timeout"))
+        for command, operation, seconds, expected in cases:
+            with self.subTest(command=command):
+                self.setUp()
+                answer = self.asked(entries)
+                original = getattr(sourcestore, operation)
+
+                def expired(*args, **kwargs):
+                    with (self.site.source_store / "lock").open("rb") as holder:
+                        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        self.site.clock.advance(seconds)
+                        return original(*args, **kwargs)
+
+                def unexpected_wait(now):
+                    self.fail("the transfer waited for the source store lock after its deadline")
+
+                self.site.on_sleep = unexpected_wait
+                with mock.patch.object(sourcestore, operation, side_effect=expired) as entering:
+                    if command == "source-put":
+                        code, document, _ = self.put(answer["op"], [data])
+                    else:
+                        code, document, _ = self.upload_tree(entries)
+
+                entering.assert_called_once()
+                self.assertEqual((code, document.get("error", {}).get("code")), (12, expected), document)
+                self.assertIsNone(self.record().get("uploaded"))
+
     def test_an_input_that_began_in_time_is_taken_past_the_old_deadline(self):
         seconds = config.load(self.site.root).activation_seconds
         entries = [("a.txt", "file", b"a\n")]
@@ -1667,23 +1712,34 @@ class ReplacementTest(SourceOpsCase):
                 self.assertEqual(self.record()["uploaded"]["via"], "source_store")
                 self.assert_a_published()
 
-    def test_an_upload_deadline_after_the_rename_keeps_the_existing_sources(self):
+    def test_a_transfer_deadline_after_the_rename_keeps_the_existing_sources(self):
         real = os.rename
-        prior = published_tree(self.repo())
-        record = self.record()["uploaded"]
+        cases = (("upload", runs.UPLOAD_SECONDS, "upload_timeout"),
+                 ("source-put", sourceops.PUT_SECONDS, "source_store_unavailable"))
+        for command, seconds, expected in cases:
+            with self.subTest(command=command):
+                self.setUp()
+                prior = published_tree(self.repo())
+                record = self.record()["uploaded"]
+                if command == "source-put":
+                    answer = self.asked(self.B)
+                    data = payloads(self.B)
 
-        def rename(source, target, *args, **kwargs):
-            real(source, target, *args, **kwargs)
-            if Path(source).name.startswith(".upload-") and Path(target) == self.repo():
-                self.site.clock.advance(900)
+                def rename(source, target, *args, **kwargs):
+                    real(source, target, *args, **kwargs)
+                    if Path(target) == self.repo() and not Path(source).name.startswith(".repo-old-"):
+                        self.site.clock.advance(seconds)
 
-        with mock.patch.object(os, "rename", side_effect=rename):
-            code, document, _ = self.upload_tree(self.B)
+                with mock.patch.object(os, "rename", side_effect=rename):
+                    if command == "source-put":
+                        code, document, _ = self.put(answer["op"], [data[digest] for digest in answer["need"]])
+                    else:
+                        code, document, _ = self.upload_tree(self.B)
 
-        self.assertEqual((code, document.get("error", {}).get("code")), (12, "upload_timeout"), document)
-        self.assertEqual(published_tree(self.repo()), prior)
-        self.assertEqual(self.record()["uploaded"], record)
-        self.assertEqual(self.leftovers(), [])
+                self.assertEqual((code, document.get("error", {}).get("code")), (12, expected), document)
+                self.assertEqual(published_tree(self.repo()), prior)
+                self.assertEqual(self.record()["uploaded"], record)
+                self.assertEqual(self.leftovers(), [])
 
     def test_a_process_lost_between_the_renames_is_settled_by_the_next_command(self):
         for command in ("source-ask", "upload", "start"):
