@@ -5,6 +5,7 @@ bytes; the mutation report is the real gomutants report of tests/samples/go-muta
 """
 
 import errno
+import fcntl
 import json
 import os
 import shlex
@@ -944,6 +945,72 @@ class DirectoryStateTest(unittest.TestCase):
                     state.restore(self.kept, ["mutants.out/"], self.directory / operation)
                 self.assertEqual(error.exception.stage, "snapshot")
                 self.assertIn(str(path), error.exception.reason)
+
+    def test_restore_keeps_later_entries_when_an_entry_is_missing_or_disappears(self):
+        partial = self.directory / "partial"
+        self.assertEqual(state.restore(self.kept, ["missing.json", "cache.json"], partial), ["cache.json"])
+        self.assertEqual((partial / "cache.json").read_bytes(), CACHE)
+
+        stat = os.stat
+
+        def disappeared(path, *args, **kwargs):
+            if path == "cache.json" and kwargs.get("dir_fd") is not None:
+                raise FileNotFoundError(errno.ENOENT, "no such file", path)
+            return stat(path, *args, **kwargs)
+
+        restored = self.directory / "restored"
+        with mock.patch.object(os, "stat", side_effect=disappeared):
+            self.assertEqual(state.restore(self.kept, ["cache.json", "mutants.out/"], restored), ["mutants.out/"])
+        self.assertEqual(tree(restored), {name: data for name, data in KEPT_TREE.items() if name != "cache.json"})
+
+    def test_restore_reports_a_source_stat_error_after_an_entry_was_found(self):
+        stat = os.stat
+
+        def denied(path, *args, **kwargs):
+            if path == "cache.json" and kwargs.get("dir_fd") is not None:
+                raise PermissionError(errno.EACCES, "permission denied", path)
+            return stat(path, *args, **kwargs)
+
+        with mock.patch.object(os, "stat", side_effect=denied), self.assertRaises(ProgonError) as error:
+            state.restore(self.kept, ["cache.json"], self.directory / "refused")
+        self.assertEqual(error.exception.stage, "snapshot")
+        self.assertIn(str(self.kept / "cache.json"), error.exception.reason)
+
+    def test_restore_reports_a_generation_lookup_failure_under_the_read_lock(self):
+        pointer = self.kept / "mutants.out.d" / "current"
+        flock, read_text = fcntl.flock, Path.read_text
+        read_locked = False
+
+        def lock(fd, operation):
+            nonlocal read_locked
+            flock(fd, operation)
+            if operation == fcntl.LOCK_SH:
+                read_locked = True
+
+        def denied(path, *args, **kwargs):
+            if path == pointer and read_locked:
+                raise PermissionError(errno.EACCES, "permission denied", str(path))
+            return read_text(path, *args, **kwargs)
+
+        with mock.patch.object(fcntl, "flock", side_effect=lock), mock.patch.object(Path, "read_text", denied), \
+                self.assertRaises(ProgonError) as error:
+            state.restore(self.kept, ["mutants.out/"], self.directory / "refused")
+        self.assertEqual(error.exception.stage, "snapshot")
+        self.assertIn(str(pointer.parent), error.exception.reason)
+
+    def test_restore_reports_a_failure_opening_the_source_lock(self):
+        source_lock = self.kept / "mutants.out.d" / "lock"
+        os_open = os.open
+
+        def denied(path, *args, **kwargs):
+            if path == source_lock:
+                raise PermissionError(errno.EACCES, "permission denied", str(path))
+            return os_open(path, *args, **kwargs)
+
+        with mock.patch.object(os, "open", side_effect=denied), self.assertRaises(ProgonError) as error:
+            state.restore(self.kept, ["mutants.out/"], self.directory / "refused")
+        self.assertEqual(error.exception.stage, "snapshot")
+        self.assertIn(str(source_lock.parent), error.exception.reason)
 
     def test_the_snapshot_with_a_kept_directory_survives_the_upload_archive(self):
         from progon import archive
