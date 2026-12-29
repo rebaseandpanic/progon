@@ -719,14 +719,15 @@ class PlanTest(unittest.TestCase):
 
     def test_stryker_uses_a_broader_complete_legacy_run_after_complete_phase_subranges(self):
         source = self.root / "large.ts"
-        for phase_runs in (1, 5):
-            with self.subTest(phase_runs=phase_runs):
-                source.write_text(f"x += {phase_runs};\n" * 100)
-                self.stryker_history(f"a-full-{phase_runs}", source, ["Killed"] * 100, 1130)
-                self.stryker_history(f"b-partial-{phase_runs}", source, ["Killed"] * 5 + ["Pending"] * 95,
-                                     305, phase_timing=(130, 175))
+        for case, (phase_runs, partial_sample) in enumerate(((1, False), (1, True), (5, True))):
+            with self.subTest(phase_runs=phase_runs, partial_sample=partial_sample):
+                source.write_text(f"x += {case};\n" * 100)
+                self.stryker_history(f"a-full-{case}", source, ["Killed"] * 100, 1130)
+                if partial_sample:
+                    self.stryker_history(f"b-partial-{case}", source, ["Killed"] * 5 + ["Pending"] * 95,
+                                         305, phase_timing=(130, 175))
                 for index in range(phase_runs):
-                    self.stryker_history(f"c-subrange-{phase_runs}-{index}", source, ["Killed"] * 10,
+                    self.stryker_history(f"c-subrange-{case}-{index}", source, ["Killed"] * 10,
                                          135, phase_timing=(130, 5), target="large.ts:1-10")
 
                 plan = self.stryker_plan(source, 1200)
