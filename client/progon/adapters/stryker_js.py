@@ -203,9 +203,10 @@ def _representative_rate(timings, inclusive_timings, overhead):
     if not timings:
         return None, 0
     most_observed, reference = max((fraction, rate) for rate, fraction, _, _ in timings)
+    most_measured = max(round(measured or 0) for _, _, measured, _ in timings)
     legacy_references = []
     for rate, fraction, measured, elapsed in inclusive_timings:
-        if fraction > most_observed and measured and elapsed is not None:
+        if fraction > most_observed and measured and round(measured) > most_measured and elapsed is not None:
             # Setup includes preparation before the test stage. Deduct it from
             # whole-run time, then cap the estimate at the original rate so time
             # spent outside the runner cannot inflate the legacy reference.

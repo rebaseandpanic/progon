@@ -463,6 +463,25 @@ class PlanTest(unittest.TestCase):
                 self.assertEqual(plan.works, [{"weight": 10, "basis": "mutants"}])
                 self.assertFalse(plan.grouped)
 
+    def test_stryker_legacy_reference_must_measure_more_mutants_than_phase_history(self):
+        source = self.root / "large.ts"
+        for measured, elapsed, stage, weights in (
+            (2, 200, 110, [100]),
+            (50, 1880, 1750, [100]),
+            (51, 1915, 1785, [50, 50]),
+        ):
+            with self.subTest(measured=measured):
+                source.write_text(f"x += {measured};\n" * 100)
+                self.stryker_history(f"legacy-{measured}", source, ["Killed"] * measured, elapsed,
+                                     target=f"large.ts:1-{measured}", test_seconds=stage)
+                self.stryker_history(f"phase-{measured}", source, ["Killed"] * 50 + ["Pending"] * 50,
+                                     380, phase_timing=(130, 250))
+
+                plan = self.stryker_plan(source, 1800)
+
+                self.assertEqual([work["weight"] for work in plan.works], weights)
+                self.assertTrue(all(work["basis"] == "mutants" for work in plan.works))
+
     def test_stryker_legacy_reference_requires_valid_whole_run_seconds(self):
         source = self.root / "large.ts"
         cases = ((None, 1), ("unknown", 1), (True, 1), (float("inf"), 1), (1, 2), (sys.float_info.max, 2))
