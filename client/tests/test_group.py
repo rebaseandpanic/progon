@@ -16,7 +16,7 @@ from unittest import mock
 from progon import cli, group, images, model, orchestrate, resume, retention, state, store
 from progon.adapters.stryker_js import INCREMENTAL, StrykerJsAdapter
 from progon.config import Config
-from progon.errors import EXIT_INFRASTRUCTURE
+from progon.errors import EXIT_INFRASTRUCTURE, EXIT_TIMEOUT, ProgonError
 from tests.test_mutation_modes import git
 
 
@@ -89,9 +89,10 @@ class GroupCommandTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         status = json.loads(out)
         self.assertEqual(status["exit"], 1)
-        self.assertEqual([(p["project"], p["kind"], p["exit"]) for p in status["parts"]],
-                         [("api", "unit", 0), ("service", "unit", 1), ("main", "integration", 0)])
         group_id = status["group_id"]
+        self.assertEqual([(p["part"], p["project"], p["kind"], p["exit"]) for p in status["parts"]],
+                         [(1, "api", "unit", 0), (2, "service", "unit", 1), (3, "main", "integration", 0)])
+        self.assertEqual([p["run_id"] for p in status["parts"]], [group_id + suffix for suffix in ("-p1", "-p2", "-p3")])
         code, out, err = self.run_cli("show", group_id, "--failed", "--json")
         self.assertEqual(code, 0, err)
         self.assertEqual([(t["part"], t["name"]) for t in json.loads(out)["tests"]], [(2, "run.sh")])
@@ -275,12 +276,15 @@ class GroupCommandTest(unittest.TestCase):
         self.assertEqual(shipped, {"api": ("api", True), "service": ("service", True)})
 
     def test_quota_failure_does_not_hide_the_other_parts(self):
+        log = self.root / "quota.log"
+        log.write_text("pool still busy\n")
+
         def finish(config, run_dir):
             plan = store.read_json(run_dir / "plan.json")
             project = plan["project"]
             report = model.new_report(dict(run_id=run_dir.name, project=project, kind=plan["kind"]))
             if project == "api":
-                report["stages"].append(model.new_stage("quota", "fail", "pool still busy"))
+                report["stages"].append(model.new_stage("quota", "fail", "pool still busy", log))
             else:
                 report["results"]["tests"].append(model.new_test("ran", model.PASSED, []))
             model.write_report(run_dir / "report.json", report)
@@ -294,9 +298,33 @@ class GroupCommandTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         status = json.loads(out)
         self.assertEqual([p["exit"] for p in status["parts"]], [2, 0])
+        code, out, err = self.run_cli("show", status["group_id"], "--failed", "--json")
+        self.assertEqual(code, 0, err)
+        failure, = json.loads(out)["stages"]
+        self.assertEqual((failure["part"], failure["name"], failure["reason"], failure["log"]),
+                         (1, "quota", "pool still busy", str(log)))
         code, out, err = self.run_cli("wait", status["group_id"])
         self.assertEqual(code, 2, out + err)
         self.assertIn("pool still busy", out)
+
+    def test_group_preflight_preserves_the_failing_parts_stage_exit_and_log(self):
+        profile = self.root / "profiles" / "main.toml"
+        profile.write_text('schema = 1\nroot = "../main"\n[defaults]\nadapter = "shell"\nimage_build = "project"\n'
+                           '[kind.integration.selection]\ndefault = ["run.sh"]\n')
+        log = self.root / "image-check.log"
+        diagnostic = "image description timed out"
+        log.write_text(diagnostic + "\n")
+        with mock.patch.object(images, "describe", side_effect=ProgonError("snapshot", diagnostic,
+                                                                          exit_code=EXIT_TIMEOUT, log=log)):
+            code, out, err = self.run_cli("--group", "--part", "api", "unit", "--part", "main", "integration")
+        self.assertEqual(code, EXIT_TIMEOUT, out + err)
+        fields, reason = out.strip().split(" reason=", 1)
+        reason, logged = reason.rsplit(" log=", 1)
+        self.assertEqual(fields.rsplit(" stage=", 1)[1], "snapshot")
+        self.assertEqual(logged, str(log))
+        self.assertIn(diagnostic, reason)
+        self.assertRegex(reason, r"\b2 \(main integration\)")
+        self.assertFalse(self.config.groups_dir.exists())
 
     def test_nothing_to_mutate_ends_with_a_report_and_no_grant(self):
         source = self.root / "api"
