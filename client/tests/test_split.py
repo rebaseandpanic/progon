@@ -766,6 +766,43 @@ class GroupCountsTest(unittest.TestCase):
                 self.assertIn("a.go", text)
                 self.assertIn("b.go", text)
 
+    def test_bad_test_or_mutation_details_leave_the_siblings_survivor_available(self):
+        self.add_part(self.per_mutant(["Survived"], 1, model.COMPLETE))
+        self.add_part(self.per_mutant(["Survived"], 1, model.COMPLETE))
+        damaged = self.runs / self.info["parts"][0]["run_id"] / "report.json"
+        mutations = (
+            {"completeness": "complete", "mutants": [{"id": "bad", "status": "Survived"}]},
+            {"completeness": "complete", "mutants": [{"id": None, "file": "a.go", "status": "Survived"}]},
+            {"completeness": "partial", "mutants": [
+                dict(model.new_mutant("bad", "a.go", "X", "Survived", 1), part=[])]},
+            {"completeness": "partial", "mutants": [
+                dict(model.new_mutant("bad", "a.go", "X", "Pending", 1), pendingReason=[])]},
+            dict(self.per_mutant(["Survived"], 1, model.COMPLETE), unlisted="unknown"),
+            dict(self.per_mutant(["Survived"], 1), unlisted="unknown"),
+            dict(self.per_mutant(["Survived"], 1), unreadable="unknown"),
+            dict(self.per_mutant(["Survived"], 1), completeness=["unknown"]),
+            dict(self.per_mutant(["Survived"], 1), plan_size="unknown"),
+            dict(self.per_mutant(["Survived"], 1), reused="unknown"),
+            dict(model.new_mutation("t", [], model.COUNTER, "counter", plan_size=1, done=0), done="unknown"),
+        )
+        valid_test = model.new_test("ran", model.PASSED, ["suite"])
+        tests = (None, dict(valid_test, name=None), dict(valid_test, status="unknown"),
+                 dict(valid_test, extra=["unknown"]), dict(valid_test, suite="suite"), dict(valid_test, suite=[None]))
+        # A failed runner stage can skip the test counters when deciding the verdict, but cannot make the cached
+        # test records readable for the group's detail views.
+        cases = [{"results": {"tests": [None]}}]
+        cases.extend({"stages": [model.new_stage("test", "fail")], "results": {"tests": [test]}} for test in tests)
+        cases.extend({"mutation": mutation} for mutation in mutations)
+        for damage in cases:
+            with self.subTest(damage=damage):
+                model.write_report(damaged, dict(model.new_report({}), **damage))
+                failures = json.loads(self.show("--failed", "--json"))
+                failure, = failures["stages"]
+                self.assertEqual((failure["part"], failure["name"], failure["status"]), (1, "collection", "fail"))
+                view = json.loads(self.show("--survived", "a.go", "--json"))
+                self.assertEqual([(part["part"], part["exit"]) for part in view["parts"]], [(1, 2), (2, 0)])
+                self.assertEqual([(m["part"], m["file"]) for m in view["mutants"]], [(2, "a.go")])
+
     def test_a_group_of_counters_makes_up_no_reason_why_none_ran(self):
         self.add_part(model.new_mutation("t", [], model.COUNTER, "counter", plan_size=4, done=2))
         self.add_part(model.new_mutation("t", [], model.NONE, "final"))
@@ -774,6 +811,23 @@ class GroupCountsTest(unittest.TestCase):
             runs_dir = self.runs
         lines, _ = group.summary_lines(self.info, group.parts_of(Config, self.info))
         self.assertFalse([l for l in lines if l.startswith("no mutant measured:")], lines)
+
+    def test_bad_stage_log_tails_leave_the_split_summary_and_sibling_available(self):
+        self.add_part(self.per_mutant(["Survived"], 1, model.COMPLETE))
+        self.add_part(self.per_mutant(["Killed"], 1, model.COMPLETE))
+        damaged = self.runs / self.info["parts"][0]["run_id"] / "report.json"
+        report = model.read_report(damaged)
+        for tail in ([None], 42, "not a list of lines"):
+            with self.subTest(tail=tail):
+                report["stages"] = [dict(model.new_stage("test", "fail"), tail=tail)]
+                model.write_report(damaged, report)
+                summary = json.loads(self.show("--json"))
+                self.assertEqual(summary["exit"], EXIT_INFRASTRUCTURE)
+                first, second = summary["parts"]
+                self.assertIsNone(first["report"])
+                self.assertEqual(second["report"]["mutation"]["mutants"][0]["status"], "Killed")
+                failure, = json.loads(self.show("--failed", "--json"))["stages"]
+                self.assertEqual((failure["part"], failure["name"], failure["status"]), (1, "collection", "fail"))
 
     def test_a_group_still_going_never_says_no_survivors(self):
         self.add_part(self.per_mutant(["Killed"], 1, model.COMPLETE))

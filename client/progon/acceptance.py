@@ -483,11 +483,12 @@ def _history_status(run_dir):
 def _report_state(run_dir):
     """("ok", report), ("missing", None) or ("unreadable", None) of a run's report.json."""
     path = Path(run_dir) / "report.json"
-    if not path.is_file():
-        return "missing", None
     try:
+        if not path.is_file():
+            return "missing", None
         return "ok", model.read_report(path)
-    except (OSError, ValueError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+        # A legacy report may fail while its mutation completeness is inferred from its records.
         return "unreadable", None
 
 
@@ -1092,11 +1093,8 @@ def tail_or_warning(config, ref, report=None, finishing=None, observed=None):
 
 def _read_report(run_dir):
     """The run's report, or None (none, or unreadable)."""
-    path = Path(run_dir) / "report.json"
-    try:
-        return model.read_report(path) if path.is_file() else None
-    except (OSError, ValueError):
-        return None
+    _, report = _report_state(run_dir)
+    return report
 
 
 def drop_command(ref, entry_id):

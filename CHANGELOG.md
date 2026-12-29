@@ -8,6 +8,9 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: malformed stage log tails no longer prevent a split group's summary from showing its other parts. (progon-745)
+- Fixed: malformed legacy mutation reports mark accepted survivors' history as unverifiable, while healthy results remain viewable. (progon-744)
+- Fixed: malformed tests, mutation counts and survivor file details no longer hide healthy group parts. (progon-743)
 - Fixed: StrykerJS split estimates prefer separate phase timings that cover more mutants, including projections for the full historical plan. (progon-765)
 - Fixed: when older StrykerJS timings qualify to estimate the unmeasured share of a run, the planner prefers the timing that measured the most mutants. (progon-748)
 - Fixed: a StrykerJS split planned from saved mutant spans refuses a part if a selected source disappears before its snapshot is taken. (progon-746)

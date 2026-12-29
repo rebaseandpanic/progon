@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import cli, debts, install, model, orchestrate, server
+from progon import cli, debts, install, model, orchestrate, server, store
 from progon.config import IDENTITY_VARIABLES, Config
 from progon.errors import EXIT_USAGE, ProgonError, UsageError
 from tests.test_update import FakeCopy, make_pyz
@@ -345,6 +345,67 @@ class CommandsTest(unittest.TestCase):
         self.assertEqual([c for _, c in self.fake.commands], ["hello", "hello"])
         self.assertTrue(lines[0].startswith("progon 99.0.0 is on the VMs (you have %s): progon update; "
                                             "auto-update failed: " % cli.VERSION), lines)
+
+    @unittest.skipUnless(shutil.which("git"), "git is not installed in this environment")
+    def test_an_installed_pyz_replays_the_group_and_its_owner_warnings_after_updating(self):
+        self.git_repo()
+        for script in ("focus.sh", "other.sh"):
+            (self.directory / "repo" / script).write_text("exit 0\n")
+        (self.directory / "demo.toml").write_text(
+            'schema = 1\nroot = "repo"\n[defaults]\nadapter = "shell"\nimage = "python:3.12"\n'
+            '[kind.unit.selection]\ndefault = ["other.sh"]\n')
+        (self.directory / "alternate").mkdir()
+        alternate = self.directory / "alternate" / "demo.toml"
+        alternate.write_text('schema = 1\nroot = "../repo"\n[defaults]\nadapter = "shell"\nimage = "python:3.12"\n'
+                             '[kind.integration.selection]\ndefault = ["other.sh"]\n')
+        newest = self.directory / "new.pyz"
+        make_pyz(newest, "99.0.0+aaa1111")
+        self.fake.sources["u@h1"] = newest
+        os.environ["MY_A"] = BAD_SESSION
+
+        class ExecHandoff(BaseException):
+            pass
+
+        execs = []
+        launched = []
+        auto_update = cli.auto_update
+
+        def execv(program, argv):
+            execs.append((program, argv))
+            raise ExecHandoff
+
+        def update(*args, **kwargs):
+            return auto_update(*args, **kwargs, execv=execv)
+
+        def start(config, run_dir):
+            plan = store.read_json(run_dir / "plan.json")
+            run = store.read_json(run_dir / "run.json")
+            launched.append((plan["kind"], plan["selection"]["targets"], plan["keep"], run["quota_wait_seconds"]))
+
+        argv = ["--group", "--background", "--quota-wait", "123", "--part", "demo", "unit", "--keep", "focus.sh",
+                "--part", "demo", "integration", "--profile", str(alternate), "--quota-wait=4"]
+        with self.source(run='owner = "team"\nowner_env = ["MY_A"]\n'), \
+                mock.patch.object(cli, "auto_update", side_effect=update), \
+                mock.patch.object(orchestrate, "start_background", side_effect=start):
+            first_out, first_err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(first_out), contextlib.redirect_stderr(first_err):
+                try:
+                    cli.main(argv)
+                except ExecHandoff:
+                    pass
+                else:
+                    self.fail(first_out.getvalue() + first_err.getvalue())
+            (program, replay), = execs
+            self.assertEqual((program, replay[:2]), (sys.executable, [sys.executable, str(self.directory / "progon")]))
+            self.assertEqual(replay[2:], argv)
+            self.assertEqual((self.directory / "progon").read_bytes(), newest.read_bytes())
+            self.assertFalse(launched)
+            code, lines = self.main(replay[2:])
+        self.assertEqual(code, 0, (lines, self.err))
+        self.assertEqual(launched, [("unit", ["focus.sh"], True, 123), ("integration", ["other.sh"], False, 4)])
+        self.assertEqual(self.fake.commands, [("u@h1", "hello"), ("u@h2", "hello")])
+        assert_warned_once(self, first_out.getvalue(), first_err.getvalue(), "MY_A", BAD_SESSION)
+        assert_warned(self, self.out, self.err, {}, absent=["MY_A"])
 
     def test_without_ssh_the_run_stops_with_a_configuration_error_before_it_prepares(self):
         (self.directory / "repo").mkdir()

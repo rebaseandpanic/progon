@@ -13,9 +13,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import cli, group, images, model, orchestrate, retention, store
+from progon import cli, group, images, model, orchestrate, resume, retention, state, store
+from progon.adapters.stryker_js import INCREMENTAL, StrykerJsAdapter
 from progon.config import Config
-from progon.errors import EXIT_INFRASTRUCTURE
+from progon.errors import EXIT_INFRASTRUCTURE, EXIT_TIMEOUT, ProgonError
+from tests.test_mutation_modes import git
 
 
 class GroupCommandTest(unittest.TestCase):
@@ -87,9 +89,10 @@ class GroupCommandTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         status = json.loads(out)
         self.assertEqual(status["exit"], 1)
-        self.assertEqual([(p["project"], p["kind"], p["exit"]) for p in status["parts"]],
-                         [("api", "unit", 0), ("service", "unit", 1), ("main", "integration", 0)])
         group_id = status["group_id"]
+        self.assertEqual([(p["part"], p["project"], p["kind"], p["exit"]) for p in status["parts"]],
+                         [(1, "api", "unit", 0), (2, "service", "unit", 1), (3, "main", "integration", 0)])
+        self.assertEqual([p["run_id"] for p in status["parts"]], [group_id + suffix for suffix in ("-p1", "-p2", "-p3")])
         code, out, err = self.run_cli("show", group_id, "--failed", "--json")
         self.assertEqual(code, 0, err)
         self.assertEqual([(t["part"], t["name"]) for t in json.loads(out)["tests"]], [(2, "run.sh")])
@@ -110,7 +113,8 @@ class GroupCommandTest(unittest.TestCase):
                    ("--part", "api", "unit", "--baseline-without", str(self.root / "missing.patch")),
                    ("--part", "api", "unit", "--part", "main", "unknown")]
         for args in invalid:
-            with self.subTest(args=args), mock.patch("progon.orchestrate.start_background") as start:
+            with self.subTest(args=args), mock.patch("progon.orchestrate.start_background",
+                                                    side_effect=AssertionError("started an invalid group")) as start:
                 code, out, err = self.run_cli("--group", *args)
                 self.assertEqual(code, 64, out + err)
                 self.assertFalse(self.config.groups_dir.exists())
@@ -159,7 +163,8 @@ class GroupCommandTest(unittest.TestCase):
         targets = ["sample.x_first__mutmut_*", "sample.x_second__mutmut_*"]
         launched = []
 
-        with mock.patch("progon.orchestrate.start_background") as start:
+        with mock.patch("progon.orchestrate.start_background",
+                        side_effect=AssertionError("started a group part with --split")) as start:
             code, out, err = self.run_cli("--group", "--part", "mutation", "mutation", "--split", "2", *targets)
         self.assertEqual(code, 64, out + err)
         start.assert_not_called()
@@ -188,6 +193,67 @@ class GroupCommandTest(unittest.TestCase):
         for count in ("1 passed", "1 killed", "1 survived"):
             self.assertIn(count, out)
 
+    def test_a_diff_part_plans_the_changed_lines_and_reuses_a_split_checkpoints_scope(self):
+        source = self.root / "api"
+        (self.root / "profiles" / "mutation.toml").write_text(
+            'schema = 1\nroot = "../api"\n[defaults]\nadapter = "stryker-js"\nimage = "node:24"\n'
+            '[kind.mutation.options]\nsince = "compare-here"\n')
+        for name in ("left.js", "right.js"):
+            (source / name).write_text("1;\nexport {};\n")
+        git(source, "add", "-A")
+        git(source, "commit", "-qm", "base")
+        git(source, "branch", "compare-here")
+        base = subprocess.check_output(["git", "-C", str(source), "rev-parse", "compare-here"], text=True).strip()
+        for name in ("left.js", "right.js"):
+            (source / name).write_text("2;\nexport {};\n")
+
+        image = "sha256:" + "a" * 64
+        adapter = StrykerJsAdapter()
+        saved = []
+
+        def finish_split_part(config, run_dir):
+            plan = store.read_json(run_dir / "plan.json")
+            selection, = plan["selection"]["targets"]
+            name, _ = selection.split(":")
+            report = model.new_report({"project": "mutation", "kind": "mutation"})
+            report["stages"].append(dict(model.new_stage("test", "fail"), timeout=True))
+            report["mutation"] = model.new_mutation(adapter.name, [
+                model.new_mutant("1", name, "NumberLiteral", "Killed", 1),
+            ], model.PARTIAL, "incremental")
+            results = run_dir / "results"
+            native = results / state.RESULTS_DIR / INCREMENTAL
+            native.parent.mkdir(parents=True)
+            marker = results / state.MANIFEST_DIR / (INCREMENTAL + ".txt")
+            marker.parent.mkdir(parents=True)
+            marker.write_text("file\n")
+            mutant = {"id": "1", "status": "Killed", "mutatorName": "NumberLiteral", "replacement": "0",
+                      "location": {"start": {"line": 1, "column": 1}, "end": {"line": 1, "column": 2}}}
+            store.write_json(native, {"files": {name: {"source": (source / name).read_text(), "mutants": [mutant]}}})
+            resume.keep(report, run_dir, plan, adapter, {"results_whole": True, "resume_image": image})
+            model.write_report(run_dir / "report.json", report)
+            store.update_state(run_dir, status="finished")
+            saved.append(name)
+
+        with mock.patch("progon.orchestrate.start_background", side_effect=finish_split_part):
+            code, out, err = self.run_cli("mutation", "mutation", "--background", "--split", "2")
+        self.assertEqual(code, 0, out + err)
+        self.assertCountEqual(saved, ["left.js", "right.js"])
+
+        started = []
+        with mock.patch("progon.orchestrate.start_background", side_effect=lambda config, run: started.append(run)):
+            code, out, err = self.run_cli("--group", "--background", "--part", "mutation", "mutation")
+        self.assertEqual(code, 0, out + err)
+        self.assertRegex(out, r"(?m)^part 1: .*\b%s\b.*\bcompare-here\b" % base[:12])
+        retry, = started
+        plan = store.read_json(retry / "plan.json")
+        self.assertEqual(plan["selection"]["targets"], ["left.js:1-1", "right.js:1-1"])
+        self.assertEqual((plan["work"]["basis"], plan["work"]["weight"]), ("since", 2))
+        target = retry / "restored"
+        self.assertEqual(resume.restore(retry, plan, image, target, adapter=adapter), [INCREMENTAL])
+        restored = store.read_json(target / INCREMENTAL)["files"]
+        self.assertEqual({name: row["mutants"][0]["status"] for name, row in restored.items()},
+                         {"left.js": "Killed", "right.js": "Killed"})
+
     def test_parts_with_different_project_images_ship_their_own_build_inputs(self):
         profiles = self.root / "profiles"
         subprocess.run(["git", "-C", str(profiles), "init", "-q"], check=True, capture_output=True)
@@ -214,12 +280,15 @@ class GroupCommandTest(unittest.TestCase):
         self.assertEqual(shipped, {"api": ("api", True), "service": ("service", True)})
 
     def test_quota_failure_does_not_hide_the_other_parts(self):
+        log = self.root / "quota.log"
+        log.write_text("pool still busy\n")
+
         def finish(config, run_dir):
             plan = store.read_json(run_dir / "plan.json")
             project = plan["project"]
             report = model.new_report(dict(run_id=run_dir.name, project=project, kind=plan["kind"]))
             if project == "api":
-                report["stages"].append(model.new_stage("quota", "fail", "pool still busy"))
+                report["stages"].append(model.new_stage("quota", "fail", "pool still busy", log))
             else:
                 report["results"]["tests"].append(model.new_test("ran", model.PASSED, []))
             model.write_report(run_dir / "report.json", report)
@@ -233,9 +302,31 @@ class GroupCommandTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         status = json.loads(out)
         self.assertEqual([p["exit"] for p in status["parts"]], [2, 0])
+        code, out, err = self.run_cli("show", status["group_id"], "--failed", "--json")
+        self.assertEqual(code, 0, err)
+        failure, = json.loads(out)["stages"]
+        self.assertEqual((failure["part"], failure["name"], failure["reason"], failure["log"]),
+                         (1, "quota", "pool still busy", str(log)))
         code, out, err = self.run_cli("wait", status["group_id"])
         self.assertEqual(code, 2, out + err)
         self.assertIn("pool still busy", out)
+
+    def test_group_preflight_preserves_the_failing_parts_stage_exit_and_log(self):
+        profile = self.root / "profiles" / "main.toml"
+        profile.write_text('schema = 1\nroot = "../main"\n[defaults]\nadapter = "shell"\nimage_build = "project"\n'
+                           '[kind.integration.selection]\ndefault = ["run.sh"]\n')
+        log = self.root / "image-check.log"
+        diagnostic = "image description timed out"
+        log.write_text(diagnostic + "\n")
+        with mock.patch.object(images, "describe", side_effect=ProgonError("snapshot", diagnostic,
+                                                                          exit_code=EXIT_TIMEOUT, log=log)), \
+                self.assertRaises(ProgonError) as caught:
+            cli.cmd_group(self.config, ["--part", "api", "unit", "--part", "main", "integration"])
+        error = caught.exception
+        self.assertEqual((error.stage, error.exit_code, error.log), ("snapshot", EXIT_TIMEOUT, log))
+        self.assertIn(diagnostic, error.reason)
+        self.assertRegex(error.reason, r"\b2 \(main integration\)")
+        self.assertFalse(self.config.groups_dir.exists())
 
     def test_nothing_to_mutate_ends_with_a_report_and_no_grant(self):
         source = self.root / "api"
@@ -307,6 +398,50 @@ class GroupCommandTest(unittest.TestCase):
         status = json.loads(out)
         self.assertEqual([part["exit"] for part in status["parts"]], [2, 2])
         self.assertEqual(notified.read_text().splitlines(), [status["group_id"] + " 2"])
+
+    def test_prepared_part_becomes_a_collection_failure_if_its_supervisor_never_starts(self):
+        def finish_first_part(config, run_dir):
+            plan = store.read_json(run_dir / "plan.json")
+            if plan["project"] == "api":
+                report = model.new_report({})
+                report["results"]["tests"].append(model.new_test("ran", model.PASSED, []))
+                model.write_report(run_dir / "report.json", report)
+                store.update_state(run_dir, status="finished")
+
+        with mock.patch("progon.orchestrate.start_background", side_effect=finish_first_part):
+            code, out, err = self.run_cli("--group", "--background", "--part", "api", "unit",
+                                          "--part", "main", "integration")
+        self.assertEqual(code, 0, out + err)
+        code, out, err = self.run_cli("status", "last", "--json")
+        self.assertEqual(code, 0, err)
+        status = json.loads(out)
+        self.assertEqual(status["status"], "running")
+        self.assertEqual([(part["status"], part["exit"]) for part in status["parts"]],
+                         [("finished", 0), ("starting", None)])
+        group_id = status["group_id"]
+        second = self.config.runs_dir / status["parts"][1]["run_id"]
+        plan_path = second / "plan.json"
+        plan = store.read_json(plan_path)
+        plan.pop("launcher")  # model an earlier client's plan, whose abandonment is decided by its age
+        store.write_json(plan_path, plan)
+        aged = time.time() - store.START_GRACE_SECONDS - 1
+        os.utime(plan_path, (aged, aged))
+
+        for state_file in ("prepared", "missing"):
+            with self.subTest(state_file=state_file):
+                if state_file == "missing":
+                    (second / "state.json").rename(second / "old-state.json")
+                code, out, err = self.run_cli("status", group_id, "--json")
+                self.assertEqual(code, 0, err)
+                status = json.loads(out)
+                self.assertEqual((status["status"], status["exit"]), ("finished", EXIT_INFRASTRUCTURE))
+                self.assertEqual([(part["status"], part["exit"]) for part in status["parts"]],
+                                 [("finished", 0), ("lost", EXIT_INFRASTRUCTURE)])
+                code, out, err = self.run_cli("show", group_id, "--failed", "--json")
+                self.assertEqual(code, 0, err)
+                failure, = json.loads(out)["stages"]
+                self.assertEqual((failure["part"], failure["name"], failure["status"]), (2, "collection", "fail"))
+                self.assertEqual(failure["log"], str(second / "progress.log"))
 
     def test_a_finished_part_without_a_readable_report_preserves_the_siblings_result(self):
         malformed = model.new_report({})
