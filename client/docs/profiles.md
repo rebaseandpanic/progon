@@ -874,7 +874,7 @@ from coreutils or busybox when the image has it). A file timeout names the
 running test if available. A discovery timeout is a suite failure and gives
 the last active test as context when available. A recognized open test takes
 precedence over later output that merely resembles a bare test header or
-contains an ellipsis. A file that fails
+an unfinished result line. A file that fails
 before running its tests (e.g. an import error) is a `(file)` failure with the
 cause; a file that executed no test that was not skipped adds a skipped
 `(file)` record, so it never counts as passed.

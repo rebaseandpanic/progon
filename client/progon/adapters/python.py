@@ -662,7 +662,10 @@ def _qualified_header(desc):
     if not desc or not HEADER_RE.fullmatch(desc):
         return False
     name, _, target = desc.partition(" (")
-    return "." in target or name in FIXTURE_NAMES or name == "unittest.case.FunctionTestCase"
+    if name in FIXTURE_NAMES or name == "unittest.case.FunctionTestCase":
+        return True
+    parts = target[:-1].split(".")
+    return len(parts) > 1 and all(part.isidentifier() or part == "<locals>" for part in parts)
 
 
 def parse_stream(text, by_module=False, facts=None):
@@ -704,23 +707,16 @@ def parse_stream(text, by_module=False, facts=None):
             match = RESULT_RE.match(stripped)
             bare = None if match else (BARE_RESULT_RE.match(stripped) if open_desc is not None
                                        and not line.startswith((" ", "\t")) else None)
-            opened = OPEN_RE.match(line) if not (match or bare) else None
-            heading = match or opened
-            desc = heading.group("desc") if heading else None
-            if (heading and not line.startswith(" ") and sub_header is None and _qualified_header(open_desc)
-                    and not (_qualified_header(desc) or _qualified_header(header))):
-                # Ellipsis output, even text ending with a result word, cannot finish or replace the open test.
-                header = None
-                continue
             if match or bare:
                 indented = line.startswith(" ")
                 if match:
+                    desc = match.group("desc")
                     sure = _test_id(desc) is not None
                     # the line after a header without its result is that test's docstring line, whatever it holds
                     # (a docstring may hold parentheses: "Reads rows (v2)."), or a line of output that looked like a
                     # header before a test's own line: the text cannot tell which, so neither is sure
                     if (sub_header is not None or header is not None) and not indented:
-                        if not _qualified_header(desc) and (not sure or _qualified_header(header)):
+                        if not sure:
                             if sub_header is not None:
                                 desc, indented = sub_header, True  # a subtest's docstring line
                             else:
@@ -740,13 +736,22 @@ def parse_stream(text, by_module=False, facts=None):
                     top_level += 1
                     open_desc = None
                 continue
+            opened = OPEN_RE.match(line)
             if opened and sub_header is not None:
                 sub_open, sub_header = sub_header, None  # the subtest's output follows its docstring line
                 continue
             if opened:
-                if header is not None and not _qualified_header(desc) and (
-                        _qualified_header(header) or _test_id(desc) is None):
-                    desc = header
+                desc = opened.group("desc")
+                if not _qualified_header(desc):
+                    if _qualified_header(header):
+                        desc = header
+                    elif _qualified_header(open_desc) and open_desc not in sub_parents:
+                        # The ellipsis can be output of the open test. A parent with subtest
+                        # results can already be finished without a result line of its own.
+                        header = None
+                        continue
+                    elif header is not None and _test_id(desc) is None:
+                        desc = header
                 open_desc = desc
                 header = None
                 continue

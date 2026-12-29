@@ -75,7 +75,7 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
 
     def test_ellipsis_output_does_not_take_over_a_bare_result(self):
         for output in ("Connecting ... done", "worker (ready)\nConnecting ... ",
-                       "Connecting ... ok", "Connecting ... FAIL", "worker (ready) ... ok"):
+                       "Connected (10.0.0.5)\nReceiving ... done", "nginx (1.25.3) ... available"):
             with self.subTest(output=output):
                 text = (f"PROGON-FILE tests\ntest_a (m.C.test_a) ... \n{output}\nok\n"
                         "Ran 1 test in 0.0s\nOK\nPROGON-EXIT 0\n")
@@ -83,6 +83,18 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                 result, = parse_stream(text, by_module=True)
 
                 self.assertEqual((result["name"], result["status"]), ("C.test_a", model.PASSED))
+                self.assertTrue(result["extra"]["unsure"])
+
+    def test_result_appended_to_unterminated_output_is_still_counted(self):
+        for word, exit_code, status in (("ok", 0, model.PASSED), ("FAIL", 1, model.FAILED)):
+            with self.subTest(word=word):
+                text = (f"PROGON-FILE tests\ntest_a (m.C.test_a) ... \nConnecting ... {word}\n"
+                        f"Ran 1 test in 0.0s\nPROGON-EXIT {exit_code}\n")
+
+                result, = parse_stream(text, by_module=True)
+
+                self.assertEqual(result["status"], status)
+                self.assertNotEqual(result.get("rawStatus"), "count-mismatch")
                 self.assertTrue(result["extra"]["unsure"])
 
     def test_next_docstring_can_open_a_test_after_an_unfinished_parent(self):
@@ -102,7 +114,8 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
         for name, opening, shown in (
                 (local_name, " ... printed", local_name),
                 (local_name, "\nDocstring ... printed", local_name),
-                ("unittest.case.FunctionTestCase (check)", " ... printed", "check")):
+                ("unittest.case.FunctionTestCase (check)", " ... printed", "check"),
+                ("case with custom description", " ... printed", "case with custom description")):
             with self.subTest(name=name, opening=opening):
                 text = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... \n"
                         "  test_a (m.C.test_a) (i=1) ... FAIL\n"
@@ -330,7 +343,7 @@ class DiscoverTest(unittest.TestCase):
     def test_discover_timeout_keeps_the_open_test_after_header_like_output(self):
         active_id = "tests.test_one.OneTest.test_a"
         for output in ("worker (ready)", "retry (3)", "Connecting ... done", "worker (ready)\nconnecting ... ",
-                       "Connecting ... ok", "Connecting ... FAIL", "worker (ready) ... ok"):
+                       "Connected (10.0.0.5)\nReceiving ... done", "nginx (1.25.3) ... available"):
             with self.subTest(output=output):
                 stream = (f"PROGON-FILE tests\ntest_a ({active_id}) ... \n"
                           f"{output}\nPROGON-EXIT 124\n")
