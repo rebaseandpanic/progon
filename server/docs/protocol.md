@@ -744,6 +744,8 @@ Source transfers use the same release check. The server budgets 60 s for `source
 or `source-ask --publish`. These commands and `upload` check for release or expiry while waiting for input from a
 connected peer. Once the source transfer budget expires, room-making stops and the call returns
 `source_store_unavailable` (exit 12, `details.reason: timeout`).
+Rebuilding a tree from cached contents checks the same stop signal between entries and file chunks,
+including on a root whose source store is on a separate filesystem.
 When a source ask falls back to the archive, cleanup of its unannounced operation has at most 2 s within the
 call deadline. If the store is still busy, its pins and record can be reclaimed after the request process exits.
 A release with the grant's token authenticates and closes its open marker before waiting for the grant lock.

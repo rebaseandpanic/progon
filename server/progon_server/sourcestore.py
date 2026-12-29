@@ -333,10 +333,11 @@ def has(ctx, sha, path=None):
         raise _unavailable(found, exc) from None
 
 
-def reader(ctx, name, sha, size, path=None):
+def reader(ctx, name, sha, size, path=None, *, stop=imagestore.never):
     """The content `sha` of `size` bytes for operation `name`, to be read once, forward (Reader). One that is not
     there is `source_missing`; one that is not a regular file of that size moves to `quarantine/` and is
     `source_missing` too. `path`: the store as `usable` gave it to the caller's pass, else it is checked now."""
+    imagestore.check_stop(stop)
     path = _for_change(ctx, path)  # a content that is not what it should be moves to quarantine/
     _require_name(name)
     try:
@@ -354,21 +355,23 @@ def reader(ctx, name, sha, size, path=None):
         raise _unavailable(path, exc) from None
     if not stat.S_ISREG(info.st_mode) or info.st_size != size:
         os.close(fd)
-        with _guard(path), _locked(ctx, path):
+        with _guard(path), _locked(ctx, path, stop=stop):
             _quarantine(ctx, path, name, sha, info)
         raise _missing(sha)
-    return Reader(ctx, path, name, sha, fd, info)
+    return Reader(ctx, path, name, sha, fd, info, stop)
 
 
 class Reader:
     """A content read with its sha256 counted: `read(n)` as a file's; `verify()` once it is read whole moves a content
     whose bytes did not match to `quarantine/` (`source_missing`). `close()` in any case."""
 
-    def __init__(self, ctx, path, name, sha, fd, info):
+    def __init__(self, ctx, path, name, sha, fd, info, stop):
         self.ctx, self.path, self.name, self.sha, self.fd, self.info = ctx, path, name, sha, fd, info
         self.digest = hashlib.sha256()
+        self.stop = stop
 
     def read(self, size):
+        imagestore.check_stop(self.stop)
         try:
             chunk = os.read(self.fd, size)
         except OSError as exc:
@@ -377,8 +380,9 @@ class Reader:
         return chunk
 
     def verify(self):
+        imagestore.check_stop(self.stop)
         if self.digest.hexdigest() != self.sha:
-            with _guard(self.path), _locked(self.ctx, self.path):
+            with _guard(self.path), _locked(self.ctx, self.path, stop=self.stop):
                 _quarantine(self.ctx, self.path, self.name, self.sha, self.info)
             raise _missing(self.sha)
 

@@ -1225,6 +1225,33 @@ class PublishTest(SourceOpsCase):
         again = self.site.ok(self.publish(BASE + [("more.txt", "file", main)], [main]))  # all held, one offered
         self.assertEqual((again["action"], again["sent_files"]), ("published", 0))
 
+    def test_a_warm_copy_on_a_separate_filesystem_stops_at_its_deadline(self):
+        self.site.use_devices({self.site.root: 1, self.site.source_store: 2})
+        previous = [("previous.txt", "file", b"earlier\n")]
+        self.send(previous)
+        data = b"x" * (2 * MIB)
+        entries = [("cached.bin", "file", data)]
+        self.warm(entries)
+        cached = self.obj(sha(data)).stat()
+        read = os.read
+        chunks = []
+
+        def delayed_read(fd, size):
+            block = read(fd, size)
+            if os.path.samestat(os.fstat(fd), cached):
+                chunks.append(len(block))
+                if len(chunks) == 1:
+                    self.site.clock.advance(sourceops.PUT_SECONDS)
+            return block
+
+        with mock.patch("os.read", delayed_read):
+            code, document, _ = self.publish(entries)
+        error = document["error"]
+        self.assertEqual((code, error["code"], error["details"]["reason"]),
+                         (12, "source_store_unavailable", "timeout"))
+        self.assertEqual(chunks, [MIB])
+        self.assertEqual(published_tree(self.repo()), published(previous))
+
     def test_what_the_offer_leaves_lacking_is_asked_for_and_the_put_counts_both(self):
         self.warm(BASE)
         other = b"a new file\n"

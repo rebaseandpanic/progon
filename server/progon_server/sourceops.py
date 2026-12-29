@@ -508,7 +508,7 @@ def _put(ctx, gid, op, stream, offered=False, *, stop):
     if lacking:  # only of offered contents: `_receive` refuses a put that lacks any
         return _still_needed(ctx, gid, name, op, staging, lacking, sum(sizes[sha] for sha in lacking), extra, stop)
     tree_path = staging / "repo"
-    counters = _build(ctx, snapshot, name, manifest, tree_path, room)
+    counters = _build(ctx, snapshot, name, manifest, tree_path, room, stop)
     sourcestore.touch(ctx, list(sizes))
 
     def before(locked):
@@ -723,16 +723,18 @@ class _Prefixed:
         return self.stream.read(size)
 
 
-def _build(ctx, grant, name, manifest, tree_path, room):
+def _build(ctx, grant, name, manifest, tree_path, room, stop):
     """The tree of `manifest` in `tree_path` (a new directory of the operation's), every file copied from the store
     with its bytes checked; (files, bytes). The tree is removed when it cannot be made."""
     from . import runs  # runs imports this module
     directory_mode, file_mode = runs._modes(ctx)
+    imagestore.check_stop(stop)
     sourceroom.with_room(room, lambda: store.make_private_dir(tree_path))  # its removal ends the writer
     writer = repotree.Writer(tree_path, runs.upload_limit(ctx, grant), directory_mode, file_mode, room)
     try:
         path = sourcestore.usable(ctx)
         for entry in manifest.entries:
+            imagestore.check_stop(stop)
             writer.count()
             relative = repotree.relative_path(entry.name)
             if relative is None:
@@ -742,7 +744,7 @@ def _build(ctx, grant, name, manifest, tree_path, room):
             if entry.type == "d":
                 writer.directory(relative)
             elif entry.type == "f":
-                with sourcestore.reader(ctx, name, entry.sha, entry.size, path) as source:
+                with sourcestore.reader(ctx, name, entry.sha, entry.size, path, stop=stop) as source:
                     writer.file(relative, entry.executable, source, entry.size)
                     source.verify()
             elif entry.type == "l":
@@ -751,6 +753,7 @@ def _build(ctx, grant, name, manifest, tree_path, room):
                 writer.parents(relative)
                 raise ProgonError("unsafe_archive", "only files, directories and inner symlinks are allowed",
                                   {"entry": entry.name[:200]})
+        imagestore.check_stop(stop)
         return writer.finish()
     except BaseException:
         tree.remove(tree_path)
