@@ -807,7 +807,8 @@ class AdmissionEvictionTest(unittest.TestCase):
                 raise ProgonError("docker_unavailable", "daemon info unavailable")
             return daemon_info(stop=stop)
 
-        def disk_free(_path):
+        def disk_free(path):
+            self.assertEqual(Path(path), self.root)
             return before if name in imageoci.roots(self.bound) else before + freed
 
         with mock.patch.object(self.docker, "daemon_info", side_effect=discovery), \
