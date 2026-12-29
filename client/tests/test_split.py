@@ -824,6 +824,7 @@ class GroupCountsTest(unittest.TestCase):
             if field == "statusReason":
                 record["status"] = "RuntimeError"
             cases.append({"mutation": model.new_mutation("t", [record], model.COMPLETE, "final")})
+        cases.append({"mutation": dict(self.per_mutant(["Survived"], 1), notes=42)})
         for fields in ({"duration": "unknown"}, {"duration": float("inf")}, {"filePath": []},
                        {"extra": {"attachments": "file.txt"}}, {"extra": {"attachments": [42]}}):
             cases.append({"results": {"tests": [dict(failed, **fields)]}})

@@ -736,7 +736,7 @@ class ShowNewSurvivorsTest(ShowMutationCase):
                 document = json.loads(self.show("demo-mutation-2", "--survived", "--new", "--json"))
 
                 self.assertEqual(document["compared_with"], "demo-mutation-1")
-                self.assertTrue(document["comparison_unavailable"])
+                self.assertIn(str(path), document["comparison_unavailable"])
                 self.assertEqual([row["id"] for row in document["nothing_to_compare"]], ["x"])
 
     def test_an_earlier_record_without_its_source_line_is_no_proof_the_survivor_is_new(self):

@@ -527,19 +527,20 @@ class GroupCommandTest(unittest.TestCase):
     def test_interrupted_group_skips_a_legacy_report_with_an_overflowing_count(self):
         group_id = "group-run-resume"
         runs = self.config.runs_dir
-        damaged = store.create_run_dir(runs, group_id + "-p1") / "report.json"
-        later = store.create_run_dir(runs, group_id + "-p2") / "report.json"
+        first = store.create_run_dir(runs, group_id + "-p1") / "report.json"
+        second = store.create_run_dir(runs, group_id + "-p2") / "report.json"
         report = model.new_report({})
         timeout = dict(report, stages=[dict(model.new_stage("test", "fail"), timeout=True)])
         for field in ("unlisted", "unreadable"):
-            with self.subTest(field=field):
-                broken = dict(report, mutation={"mutants": [], field: 1e99})
-                damaged.write_text(json.dumps(broken).replace("1e+99", "1e999"))
-                model.write_report(later, report)
-                self.assertFalse(resume.group_interrupted(runs, group_id))
+            for damaged, sibling in ((first, second), (second, first)):
+                with self.subTest(field=field, part=damaged.parent.name):
+                    broken = dict(report, mutation={"mutants": [], field: 1e99})
+                    damaged.write_text(json.dumps(broken).replace("1e+99", "1e999"))
+                    model.write_report(sibling, report)
+                    self.assertFalse(resume.group_interrupted(runs, group_id))
 
-                model.write_report(later, timeout)
-                self.assertTrue(resume.group_interrupted(runs, group_id))
+                    model.write_report(sibling, timeout)
+                    self.assertTrue(resume.group_interrupted(runs, group_id))
 
     def cached_wait_group(self, second_state):
         group_id = "group-run-cached"
