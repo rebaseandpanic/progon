@@ -177,16 +177,18 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                 self.assertEqual(timeout["extra"].get("lastActiveTest"), active)
 
     def test_inline_legacy_join_settles_the_previous_open_tests_result(self):
-        stream = ("PROGON-FILE tests\ntest_z (m.Z) ... \nConnecting ... ok\n"
-                  "test_a (m.A) ... test_b (m.B) ... ok\nPROGON-EXIT 124\n")
+        for header, name in (("test_z (m.Z)", "m.Z"), ("test_z (pkg.C.test_z)", "C.test_z")):
+            with self.subTest(header=header):
+                stream = (f"PROGON-FILE tests\n{header} ... \nConnecting ... ok\n"
+                          "test_a (m.A) ... test_b (m.B) ... ok\nPROGON-EXIT 124\n")
 
-        previous, joined, timeout = parse_stream(stream, by_module=True)
+                previous, joined, timeout = parse_stream(stream, by_module=True)
 
-        self.assertEqual((previous["name"], previous["status"], previous["extra"]["unsure"]),
-                         ("m.Z", model.PASSED, True))
-        self.assertEqual((joined["name"], joined["status"], joined["extra"]["key"]),
-                         ("m.B", model.PASSED, "m.B.test_b"))
-        self.assertEqual(timeout["rawStatus"], "timeout")
+                self.assertEqual((previous["name"], previous["status"], previous["extra"]["unsure"]),
+                                 (name, model.PASSED, True))
+                self.assertEqual((joined["name"], joined["status"], joined["extra"]["key"]),
+                                 ("m.B", model.PASSED, "m.B.test_b"))
+                self.assertEqual(timeout["rawStatus"], "timeout")
 
     def test_modern_subtest_keeps_its_parent_when_output_starts_like_the_next_header(self):
         text = ("PROGON-FILE tests\ntest_a (m.A.test_a) ... test_b (m.B.test_b)\n"
