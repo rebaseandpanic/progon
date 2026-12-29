@@ -2532,7 +2532,8 @@ class ReleaseTest(unittest.TestCase):
         for external, gc_before_peer, removed_with_tag, interruption in (
                 (False, False, False, "budget"), (True, False, False, "budget"), (False, True, False, "budget"),
                 (True, True, False, "budget"), (False, False, True, "budget"), (False, False, False, "docker"),
-                (False, False, False, "exit"), (True, False, False, "exit"), (False, False, False, "write")):
+                (False, False, False, "exit"), (True, False, False, "exit"), (False, False, False, "write"),
+                (False, False, False, "write_once"), (False, False, False, "peer_tag_lost")):
             with self.subTest(external=external, gc_before_peer=gc_before_peer, removed_with_tag=removed_with_tag,
                               interruption=interruption):
                 self.setUp()
@@ -2576,19 +2577,33 @@ class ReleaseTest(unittest.TestCase):
                     pending = self.site.stored(self.grant).get("images_left", {}).get("peer_wait", {})
                     self.assertEqual(pending, {child_id: step})
                     self.site.ok(self.site.call("release", *self.cred))
-                elif interruption == "write":
+                elif interruption in ("write", "write_once", "peer_tag_lost"):
                     write_grant = store.write_grant
+                    failures = []
 
-                    def refuse_provenance(root, grant):
-                        if child_id in (grant.get("images_left") or {}).get("peer_wait", {}):
+                    def interrupt_provenance_write(root, grant):
+                        saving_child = child_id in (grant.get("images_left") or {}).get("peer_wait", {})
+                        if saving_child and (interruption == "write" or (interruption == "write_once" and not failures)):
+                            failures.append(True)
                             raise OSError(errno.ENOSPC, "cannot save shared descendant")
                         write_grant(root, grant)
+                        if saving_child and interruption == "peer_tag_lost":
+                            docker.images.pop(peer_tag, None)
 
-                    with mock.patch.object(store, "write_grant", side_effect=refuse_provenance):
-                        _, answer, _ = self.site.call("release", *self.cred)
-                    self.assertEqual(answer["error"]["code"], "cleanup_pending")
+                    with mock.patch.object(store, "write_grant", side_effect=interrupt_provenance_write):
+                        result = self.site.call("release", *self.cred)
                     self.assertIsNotNone(docker.image_inspect(tags[1]))
-                    self.site.ok(self.site.call("release", *self.cred))
+                    if interruption == "write":
+                        self.assertEqual(result[1]["error"]["code"], "cleanup_pending")
+                        self.site.ok(self.site.call("release", *self.cred))
+                    else:
+                        self.site.ok(result)
+                        if interruption == "peer_tag_lost":
+                            self.assertIsNone(docker.image_inspect(peer_tag))
+                            docker.images[peer_tag] = child
+                        else:
+                            self.assertEqual(len(failures), 1)
+                        self.site.ok(self.site.call("gc"))
                 else:
                     with mock.patch.object(docker, "untag_image", side_effect=stop_after_untag):
                         result = self.site.call("release", *self.cred)
