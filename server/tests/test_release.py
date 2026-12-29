@@ -588,16 +588,23 @@ class ReleaseTest(unittest.TestCase):
         docker = self.site.docker
         inspect = docker.image_inspect
 
-        def too_slow(ref, stop=None):
-            self.site.clock.advance(3)
-            return inspect(ref, stop=stop)
+        for cooperative in (False, True):
+            def too_slow(ref, stop=None):
+                if cooperative and stop is not None:
+                    imagestore.check_stop(stop)
+                self.site.clock.advance(3)
+                if cooperative:
+                    if stop is not None:
+                        imagestore.check_stop(stop)
+                    self.site.clock.advance(3)
+                return inspect(ref, stop=stop)
 
-        with mock.patch.object(docker, "image_inspect", side_effect=too_slow):
-            for _ in range(5):
-                started = self.site.clock.now
-                report = self.site.ok(self.site.call("gc"))
-                self.assertEqual(self.site.clock.now - started, 3)
-                self.assertEqual(report["build_cache"]["inspect_budget_deferred"], 1)
+            with self.subTest(cooperative=cooperative), mock.patch.object(docker, "image_inspect", side_effect=too_slow):
+                for _ in range(5):
+                    started = self.site.clock.now
+                    report = self.site.ok(self.site.call("gc"))
+                    self.assertEqual(self.site.clock.now - started, 3)
+                    self.assertEqual(report["build_cache"], {"removed": 0, "kept": 0, "inspect_budget_deferred": 1})
         for ref in (*tags, step):
             self.assertIsNotNone(docker.image_inspect(ref))
         self.assertEqual(self.untagged, [])
