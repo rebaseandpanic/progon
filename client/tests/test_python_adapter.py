@@ -616,6 +616,13 @@ class UnittestFilesTest(unittest.TestCase):
         self.assertEqual(unknown["extra"]["output"], "waiting for setup")
         self.assertTrue(known["message"].startswith(unknown["message"]))
 
+    def test_file_timeout_without_an_open_test_uses_the_file(self):
+        stream = "PROGON-FILE a_test.py\ntest_x (__main__.T.test_x)\nPROGON-EXIT 124\n"
+
+        timeout, = parse_stream(stream)
+
+        self.assertEqual((timeout["name"], timeout["rawStatus"]), ("(file)", "timeout"))
+
 
 class DiscoverTest(unittest.TestCase):
     def test_suite_is_the_module_in_discover_mode(self):
@@ -653,7 +660,8 @@ class DiscoverTest(unittest.TestCase):
         active_id = "tests.test_one.OneTest.test_a"
         for output in ("worker (ready)", "retry (3)", "Connecting ... done", "worker (ready)\nconnecting ... ",
                        "Connected (10.0.0.5)\nReceiving ... done", "nginx (1.25.3) ... available",
-                       "Loading (config.yaml) ... done", "123 (m.C.test_b) ... retrying"):
+                       "Loading (config.yaml) ... done", "123 (m.C.test_b) ... retrying",
+                       "test_b (m.C.test_bX ... retrying"):
             with self.subTest(output=output):
                 stream = (f"PROGON-FILE tests\ntest_a ({active_id}) ... \n"
                           f"{output}\nPROGON-EXIT 124\n")
@@ -671,6 +679,28 @@ class DiscoverTest(unittest.TestCase):
                 passed, = parse_stream(stream, by_module=True)
 
                 self.assertEqual((passed["name"], passed["status"]), ("C.test_a", model.PASSED))
+
+    def test_weak_pending_header_does_not_supply_an_identity(self):
+        prefix = "PROGON-FILE tests\nworker (ready)\n"
+        timeout, = parse_stream(prefix + "Work item ... waiting\nPROGON-EXIT 124\n", by_module=True)
+        self.assertEqual(timeout["rawStatus"], "timeout")
+        self.assertNotIn("lastActiveTest", timeout["extra"])
+
+        for outcome in ("Work item ... waiting\nFAIL\n", "Work item ... FAIL\n"):
+            with self.subTest(outcome=outcome):
+                failed, = parse_stream(prefix + outcome + "Ran 1 test in 0.0s\nPROGON-EXIT 1\n",
+                                       by_module=True)
+                self.assertEqual((failed["name"], failed["status"]), ("Work item", model.FAILED))
+                self.assertTrue(failed["extra"]["unsure"])
+
+    def test_custom_description_does_not_supply_a_modern_class_for_header_checks(self):
+        stream = ("PROGON-FILE tests\nworker (ready) (m.C.worker) ... starting\n"
+                  "test_b (m.B) ... waiting\nFAIL\nRan 2 tests in 0.0s\nPROGON-EXIT 1\n")
+
+        failed, missing = parse_stream(stream, by_module=True)
+
+        self.assertEqual((failed["name"], failed["status"]), ("m.B", model.FAILED))
+        self.assertEqual(missing["rawStatus"], "count-mismatch")
 
     def test_timeout_does_not_invent_an_id_for_nonstandard_test_descriptions(self):
         for opening, active in (

@@ -355,7 +355,8 @@ output like `worker (ready)`. A qualified unittest header followed by
 needs a following docstring line with that separator to replace it. A bare
 result still belongs to the open test. After subtest results the previous test
 may already be finished, so the text fallback also permits custom test
-descriptions. A matching failure heading or a standard doctest docstring
+descriptions. An unqualified standalone line cannot supply the identity of
+an outcome or timeout by itself. A matching failure heading or a standard doctest docstring
 can identify a new test even when the previous result is missing. Without
 such evidence, an unqualified custom description can be indistinguishable
 from output of the earlier test. A unittest loader error can identify

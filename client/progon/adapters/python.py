@@ -703,7 +703,7 @@ def _qualified_header(desc, active=None):
     parts = target.split(".")
     if not name.isidentifier() or len(parts) < 2 or not all(p.isidentifier() or p == "<locals>" for p in parts):
         return False
-    if parts[-1] == name or active is None:
+    if parts[-1] == name or active is None or not HEADER_RE.fullmatch(active):
         return True
     # A legacy header names only the class. In modern output, the same class is
     # evidence for a legacy-shaped header; an unrelated dotted label is not.
@@ -820,9 +820,11 @@ def parse_stream(text, by_module=False, facts=None):
             doctest_id = _test_id(header) if header is not None and desc.startswith("Doctest: ") else None
             doctest = doctest_id is not None and desc == "Doctest: " + doctest_id
             qualified = _starts_test(desc, active, details)
-            docstring = not qualified and bool(match or opened) and _starts_test(header, active, details)
+            pending_test = _starts_test(header, active, details)
+            has_separator = bool(match or opened)
+            docstring = not qualified and has_separator and pending_test
             next_header = not indented and (doctest or docstring or
-                                            (qualified and (match or opened or
+                                            (qualified and (has_separator or
                                                             not _starts_test(active, None, details))))
             if next_header or summary:
                 sub_header = sub_open = subtest_parent = None
@@ -851,8 +853,7 @@ def parse_stream(text, by_module=False, facts=None):
                         continue
                     sure = _test_id(desc) is not None
                     if (not next_header and not indented and active is not None
-                            and not _is_subtest(desc, active) and sub_header is None and sub_open is None
-                            and not _starts_test(header, active, details)):
+                            and not _is_subtest(desc, active) and sub_header is None and sub_open is None):
                         if _test_id(active, parent_only=True) not in failed_subtest_parents:
                             candidates.append((desc, match.group("result"), match.group("reason")))
                         header = None
@@ -860,7 +861,8 @@ def parse_stream(text, by_module=False, facts=None):
                     # the line after a header without its result is that test's docstring line, whatever it holds
                     # (a docstring may hold parentheses: "Reads rows (v2)."), or a line of output that looked like a
                     # header before a test's own line: the text cannot tell which, so neither is sure
-                    if (sub_header is not None or header is not None) and not indented:
+                    if not indented and (sub_header is not None or
+                                         (header is not None and (pending_test or doctest))):
                         if sub_header is not None:
                             desc, indented = sub_header, True  # a subtest's docstring line
                         elif not sure:
@@ -890,15 +892,10 @@ def parse_stream(text, by_module=False, facts=None):
             if opened:
                 if doctest or docstring:
                     desc = header
-                elif not next_header:
-                    if _starts_test(header, active, details):
-                        desc = header
-                    elif active is not None and (_qualified_header(active) or _test_id(active) is not None):
-                        # The ellipsis can be output of the open test.
-                        header = None
-                        continue
-                    elif header is not None and _test_id(desc) is None:
-                        desc = header
+                elif not next_header and active is not None and (_qualified_header(active) or _test_id(active) is not None):
+                    # The ellipsis can be output of the open test.
+                    header = None
+                    continue
                 open_desc = desc
                 header = None
                 if opening_candidate and _test_id(desc, parent_only=True) not in failed_subtest_parents:
