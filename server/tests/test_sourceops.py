@@ -1432,6 +1432,52 @@ class ActivationTest(SourceOpsCase):
                 self.assertEqual(self.site.ok(release.result(timeout=5))["state"], "released")
         self.nothing_begun()
 
+    def test_forced_release_and_legacy_release_signal_a_grant_locked_ask(self):
+        entries = [("a.txt", "file", b"a\n")]
+        for force, legacy in ((True, False), (False, True), (True, True)):
+            with self.subTest(force=force, legacy=legacy):
+                self.setUp()
+                gid = self.grant["grant_id"]
+                marker = store.open_path(self.site.root, gid)
+                if legacy:
+                    grant = self.record()
+                    grant.pop("open_file")
+                    store.write_grant(self.site.root, grant)
+                    marker.unlink()
+                asking, release_waiting = Event(), Event()
+                reserve = sourceroom.reserve_write
+                grant_lock = store.grant_lock
+                credentials = ("--grant", gid, "--force", "--reason", "verified by operator") if force \
+                    else self.site.cred(self.grant)
+
+                def reserve_after_release(*args, **kwargs):
+                    asking.set()
+                    self.assertTrue(release_waiting.wait(5))
+                    return reserve(*args, **kwargs)
+
+                def release_lock(*args, **kwargs):
+                    release_waiting.set()
+                    return grant_lock(*args, **kwargs)
+
+                no_marker_room = failing_open(lambda path: Path(path) == marker, errno.ENOSPC) if legacy \
+                    else contextlib.nullcontext()
+                with no_marker_room, mock.patch.object(sourceroom, "reserve_write", side_effect=reserve_after_release), \
+                        ThreadPoolExecutor(max_workers=2) as commands:
+                    ask = commands.submit(self.ask, entries)
+                    self.assertTrue(asking.wait(5))
+                    with mock.patch.object(store, "grant_lock", side_effect=release_lock):
+                        release = commands.submit(self.site.call, "release", *credentials)
+                        code, document, _ = ask.result(timeout=5)
+                        answer = self.site.ok(release.result(timeout=5))
+
+                self.assertEqual((code, (document.get("error") or {}).get("code")), (4, "grant_released"))
+                self.assertEqual(answer["state"], "released")
+                if force:
+                    self.assertEqual(answer["audit"], "recorded")
+                    audit = [event for event in self.record()["events"] if event["kind"] == "operator_release"]
+                    self.assertEqual(len(audit), 1)
+                self.nothing_begun()
+
     def test_a_paused_pipe_stops_before_the_peer_closes_it(self):
         body = manifest([("a.txt", "file", b"a\n")])
         for reason, expected in (("deadline", (12, "source_store_unavailable")), ("release", (4, "grant_released"))):

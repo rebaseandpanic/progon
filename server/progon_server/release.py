@@ -114,16 +114,16 @@ REASON_LIMIT = 200
 
 def release(ctx, gid, token):
     grant = grants.authenticate(ctx, gid, token)
-    signal_early = grant.get("open_file") and not grants.is_terminal(grant)
-    with store.cleanup_lock(ctx.root, gid) if signal_early else contextlib.nullcontext():
-        if signal_early:
+    cleanup_owned = not grants.is_terminal(grant)
+    with store.cleanup_lock(ctx.root, gid) if cleanup_owned else contextlib.nullcontext():
+        if cleanup_owned and grant.get("open_file"):
             # A transfer holding the grant lock sees the signal first. GC sees it too, so own cleanup already.
             store.close_grant(ctx.root, gid)
         with store.grant_lock(ctx.root, gid):
             grant = grants.authenticate(ctx, gid, token)
             grants.reconcile(ctx, grant)
             _write(ctx, grant)
-        return _released(ctx, gid, grant, cleanup_owned=signal_early)
+        return _released(ctx, gid, grant, cleanup_owned=cleanup_owned)
 
 
 def operator_release(ctx, gid, reason):
@@ -134,23 +134,37 @@ def operator_release(ctx, gid, reason):
     grants.validate_text("reason", reason, REASON_LIMIT)
     if not store.valid_grant_id(gid):
         raise ProgonError("invalid_arguments", "malformed grant id", {"grant_id": gid})
-    with store.grant_lock(ctx.root, gid):
-        grant = store.read_grant(ctx.root, gid)
-        if grant is None:
-            raise ProgonError("unknown_grant", "no such grant", {"grant_id": gid})
-        # the request is on record before anything of Docker is asked (a reconcile that fails leaves it there)
-        store.add_event(grant, store.make_event(ctx.now(), "operator_release", None, None, reason))
-        recorded = _write(ctx, grant)
+    grant = store.read_grant(ctx.root, gid)
+    if grant is None:
+        raise ProgonError("unknown_grant", "no such grant", {"grant_id": gid})
+    with contextlib.ExitStack() as locks:
+        cleanup_owned = False
+        if not grants.is_terminal(grant):
+            try:
+                locks.enter_context(store.cleanup_lock(ctx.root, gid))
+            except ProgonError:
+                pass  # still record the operator's request even when cleanup cannot start yet
+            else:
+                cleanup_owned = True
+                if grant.get("open_file"):
+                    store.close_grant(ctx.root, gid)
+        with store.grant_lock(ctx.root, gid):
+            grant = store.read_grant(ctx.root, gid)
+            if grant is None:
+                raise ProgonError("unknown_grant", "no such grant", {"grant_id": gid})
+            # the request is on record before anything of Docker is asked (a reconcile that fails leaves it there)
+            store.add_event(grant, store.make_event(ctx.now(), "operator_release", None, None, reason))
+            recorded = _write(ctx, grant)
+            try:
+                grants.reconcile(ctx, grant)
+            finally:
+                recorded = _write(ctx, grant) or recorded  # the event is on record when either write took it
+        audit = "recorded" if recorded else "not_recorded"
         try:
-            grants.reconcile(ctx, grant)
-        finally:
-            recorded = _write(ctx, grant) or recorded  # the event is on record when either write took it
-    audit = "recorded" if recorded else "not_recorded"
-    try:
-        return dict(_released(ctx, gid, grant), audit=audit)
-    except ProgonError as exc:
-        exc.details = dict(exc.details or {}, audit=audit)  # a cleanup left pending: the request is on record or not
-        raise
+            return dict(_released(ctx, gid, grant, cleanup_owned=cleanup_owned), audit=audit)
+        except ProgonError as exc:
+            exc.details = dict(exc.details or {}, audit=audit)  # a cleanup left pending: the request is on record or not
+            raise
 
 
 def _released(ctx, gid, grant, *, cleanup_owned=False):
@@ -1886,8 +1900,10 @@ def _adopt_open_marker(ctx, gid):
     it on a full disk is closed to preparation and found again by gc like one of a new grant. Skipped while a cleanup
     of the grant runs, and when the files or the record cannot be written (the next pass tries again)."""
     try:
-        with store.cleanup_lock(ctx.root, gid):
-            with store.grant_lock(ctx.root, gid):
+        with store.cleanup_lock(ctx.root, gid, shared=True):
+            with store.grant_lock(ctx.root, gid, wait=False) as locked:
+                if not locked:
+                    return
                 grant = store.read_grant(ctx.root, gid)
                 if grant is None or grant.get("open_file") or grant.get("closing") or grant.get("cleanup_pending") \
                         or grants.is_terminal(grant):

@@ -218,7 +218,8 @@ def transfer_guard(ctx, grant, deadline, timeout_code):
             closed = not store.marker_may_be_there(marker)
         else:
             current = store.read_grant(ctx.root, gid)  # legacy grant without an open marker
-            closed = current is None or grants.is_terminal(current) or store.is_closing(ctx.root, current)
+            closed = (current is None or grants.is_terminal(current) or store.is_closing(ctx.root, current)
+                      or store.cleanup_active(ctx.root, gid))
         if closed:
             return "grant_released"
         return "transfer_timeout" if ctx.monotonic() >= deadline else None
