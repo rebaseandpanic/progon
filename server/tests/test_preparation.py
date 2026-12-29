@@ -1,5 +1,6 @@
 """Image preparation (protocol §5): intent before native work, the flock held to the terminal record, recovery."""
 
+import contextlib
 import fcntl
 import io
 import json
@@ -813,6 +814,34 @@ class AdmissionEvictionTest(unittest.TestCase):
         for lock in ("evict.lock", "ledger.lock"):
             with imagestore.attempt(self.bound.path / lock, shared=False) as entered:
                 self.assertTrue(entered)
+
+    def test_an_ordinary_pull_can_finish_removals_after_a_slow_eviction_lock_wait(self):
+        from progon_server import imagedisk
+
+        self.key(1, GIB)
+        self.key(2, GIB)
+        self.native.free_bytes = self.required - 2 * GIB
+        now = 0.0
+        lock, inventory = imagestore.Store.evict_lock, self.docker.image_disk_usage
+
+        @contextlib.contextmanager
+        def slow_lock(bound, shared, **options):
+            nonlocal now
+            with lock(bound, shared, **options):
+                now += imagedisk.EVICTION_SECONDS - 1
+                yield
+
+        def discovery(stop=None):
+            nonlocal now
+            now += 0.75
+            imagestore.check_stop(stop)
+            return inventory()
+
+        with mock.patch("time.monotonic", lambda: now), mock.patch.object(imagestore.Store, "evict_lock", slow_lock), \
+                mock.patch.object(self.docker, "image_disk_usage", side_effect=discovery):
+            result = preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)
+        self.assertEqual(ids(result), {"image_id": image_id("c"), "pulled": True})
+        self.assertEqual(self.keys(), [])
 
     def test_an_ordinary_pull_records_partial_eviction_before_docker_discovery_fails(self):
         from progon_server import imageoci

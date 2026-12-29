@@ -337,6 +337,8 @@ def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestor
 
     imagestore.check_stop(cancelled)
     with bound.evict_lock(shared=False, stop=cancelled, sleep=sleep):
+        imagestore.check_stop(cancelled)
+        until = monotonic() + EVICTION_SECONDS
         try:
             while True:
                 imagestore.check_stop(cancelled)

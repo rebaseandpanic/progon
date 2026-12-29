@@ -1310,7 +1310,8 @@ If eviction already holds the lock, the check uses the full reserve line.
 When the free bytes cannot meet even the discounted line, source eviction may begin before taking the lock.
 The final check always follows source eviction. Short of the line, it evicts there
 (§4 "Eviction") up to the line and no further. Grant-driven image
-eviction takes `evict.lock` exclusive for up to 120 s per attempt, including the wait. It takes `ledger.lock` to
+eviction waits for `evict.lock` exclusive for up to 120 s, then has up to 120 s for eviction. Any earlier
+caller deadline or cancellation still applies. It takes `ledger.lock` to
 read the other grants' claims, recheck the image step's free-space line before each candidate removal, and settle the
 requesting grant's own claim by the measured space freed.
 Candidate scans, Docker calls and removals run with the ledger available. Ordinary preparation and source

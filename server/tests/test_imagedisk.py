@@ -1435,6 +1435,31 @@ class StepsTest(DiskCase):
         self.assertEqual(caught.exception.details["required_bytes"], have + 3000)
         self.assertEqual(self.keys_left(), [key_of(1)])
 
+    def test_an_image_step_can_finish_removals_after_a_slow_eviction_lock_wait(self):
+        self.key(1, 4000, 100)
+        self.key(2, 4000, 200)
+        inventory = self.docker.image_disk_usage
+
+        def discovery(stop=None):
+            self.clock[0] += 0.75
+            if stop is not None:
+                imagestore.check_stop(stop)
+            return inventory()
+
+        with contextlib.ExitStack() as held:
+            held.enter_context(self.bound.evict_lock(shared=False))
+
+            def wait(_):
+                self.clock[0] += imagedisk.EVICTION_SECONDS - 1
+                held.close()
+
+            room = self.room(0, sleep=wait)
+            with mock.patch.object(self.docker, "image_disk_usage", side_effect=discovery):
+                room.require("docker", self.docker.info["DockerRootDir"], CAPACITY, publish=False)
+
+        self.assertEqual(room.take()["count"], 2)
+        self.assertEqual(self.keys_left(), [])
+
     def test_watch_does_not_count_folder_backing_before_verifying_the_docker_location(self):
         self.key(1, 4000, 100)
         self.context(1, 4000, 100)
