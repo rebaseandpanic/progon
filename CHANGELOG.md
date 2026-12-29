@@ -694,6 +694,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: authenticated release reserves the cleanup before signalling a transfer, so concurrent garbage collection cannot take over that release. (progon-878)
 - Fixed: source asks fall back to archive uploads when a busy store delays operation setup or cleanup. (progon-877)
 - Fixed: admission can finish a large source-store recount before taking its locks, so a missing estimate need not repeatedly block grants. (progon-875)
 - Fixed: source-store cleanup preserves the pins of an ask that publishes its grant record as the asker exits. (progon-874)

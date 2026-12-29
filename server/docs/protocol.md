@@ -748,8 +748,8 @@ Rebuilding a tree from cached contents checks the same stop signal between entri
 including on a root whose source store is on a separate filesystem.
 When a source ask falls back to the archive, cleanup of its unannounced operation has at most 2 s within the
 call deadline. If the store is still busy, its pins and record can be reclaimed after the request process exits.
-A release with the grant's token authenticates and closes its open marker before waiting for the grant lock.
-An in-flight transfer can see the closure while it holds that lock and stop before recording a publication.
+A release with the grant's token authenticates and takes the cleanup lock before closing its open marker.
+An in-flight transfer can see the closure while it holds the grant lock and stop before recording a publication.
 Cleanup still waits for the grant lock. Forced release and legacy grants without an open marker signal closure
 when cleanup holds that lock.
 

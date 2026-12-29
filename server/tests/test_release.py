@@ -3370,6 +3370,26 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.site.broker.cleaned, [self.gid])
         self.assertEqual(self.site.stored(self.grant)["state"], "released")
 
+    def test_release_owns_cleanup_when_gc_observes_its_closed_marker(self):
+        closed = store.close_grant
+        observed = []
+        probed = False
+
+        def closed_then_gc(root, gid):
+            nonlocal probed
+            closed(root, gid)
+            if not probed:
+                probed = True
+                observed.append(self.site.ok(self.site.call("gc")))
+
+        with mock.patch.object(store, "close_grant", side_effect=closed_then_gc):
+            answer = self.site.ok(self.site.call("release", *self.cred))
+        [gc] = observed
+        self.assertEqual(gc["pending"], [{"grant_id": self.gid, "code": "cleanup_pending"}])
+        self.assertEqual(gc["removed"], [])
+        self.assertEqual(answer["state"], "released")
+        self.assertEqual(self.site.broker.cleaned, [self.gid])
+
     def test_gc_finishes_a_release_refused_by_a_pending_preparation_of_the_grant(self):
         own = os.getpid()
         write_job(self.site.root, "f" * 24, self.gid, state="running", pid=own, pid_start_ticks=process_start_ticks(own))

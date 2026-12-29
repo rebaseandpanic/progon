@@ -114,14 +114,16 @@ REASON_LIMIT = 200
 
 def release(ctx, gid, token):
     grant = grants.authenticate(ctx, gid, token)
-    if grant.get("open_file") and not grants.is_terminal(grant):
-        # A transfer holding the grant lock must be able to see the release before yielding that lock.
-        store.close_grant(ctx.root, gid)
-    with store.grant_lock(ctx.root, gid):
-        grant = grants.authenticate(ctx, gid, token)
-        grants.reconcile(ctx, grant)
-        _write(ctx, grant)
-    return _released(ctx, gid, grant)
+    signal_early = grant.get("open_file") and not grants.is_terminal(grant)
+    with store.cleanup_lock(ctx.root, gid) if signal_early else contextlib.nullcontext():
+        if signal_early:
+            # A transfer holding the grant lock sees the signal first. GC sees it too, so own cleanup already.
+            store.close_grant(ctx.root, gid)
+        with store.grant_lock(ctx.root, gid):
+            grant = grants.authenticate(ctx, gid, token)
+            grants.reconcile(ctx, grant)
+            _write(ctx, grant)
+        return _released(ctx, gid, grant, cleanup_owned=signal_early)
 
 
 def operator_release(ctx, gid, reason):
@@ -151,10 +153,11 @@ def operator_release(ctx, gid, reason):
         raise
 
 
-def _released(ctx, gid, grant):
+def _released(ctx, gid, grant, *, cleanup_owned=False):
     if grants.is_terminal(grant) and not grant.get("cleanup_pending") and not os.path.lexists(grant["workdir"]):
         return {"state": grant["state"]}
-    state = cleanup(ctx, gid, "released")
+    clean = _cleanup_locked if cleanup_owned else cleanup
+    state = clean(ctx, gid, "released")
     return {"state": state}
 
 
@@ -167,30 +170,34 @@ def cleanup(ctx, gid, final_state):
     preparation flock. Docker and workdir cleanup follow.
     """
     with store.cleanup_lock(ctx.root, gid):
-        with store.grant_lock(ctx.root, gid):
-            snapshot = store.read_grant(ctx.root, gid)
-            if snapshot is None:
-                raise ProgonError("unknown_grant", "no such grant", {"grant_id": gid})
-            store.close_grant(ctx.root, gid)  # the fence that holds when the record below cannot be written
-            if not grants.is_terminal(snapshot) and not snapshot.get("closing"):
-                snapshot["closing"] = final_state
-                _write(ctx, snapshot)
-        with contextlib.ExitStack() as stage:
-            try:
-                # the image stage's executor ended, and none of the grant runs until the cleanup is done
-                stage.enter_context(imagestage.executor_stopped(ctx, gid))
-            except Exception as exc:
-                with store.grant_lock(ctx.root, gid):
-                    raise _cleanup_failed(ctx, store.read_grant(ctx.root, gid), final_state, _as_error(exc))
-            try:
-                preparation.cleanup_fence(ctx.root, gid)
-            except preparation.PreparationError as exc:
-                refusal = from_component(exc)
-                with store.grant_lock(ctx.root, gid):
-                    pending = _cleanup_failed(ctx, store.read_grant(ctx.root, gid), final_state, refusal)
-                # An expiring grant is closed now; gc retries the cleanup.
-                raise pending if final_state == "expired" else refusal
-            return _clean(ctx, gid, final_state, snapshot)
+        return _cleanup_locked(ctx, gid, final_state)
+
+
+def _cleanup_locked(ctx, gid, final_state):
+    with store.grant_lock(ctx.root, gid):
+        snapshot = store.read_grant(ctx.root, gid)
+        if snapshot is None:
+            raise ProgonError("unknown_grant", "no such grant", {"grant_id": gid})
+        store.close_grant(ctx.root, gid)  # the fence that holds when the record below cannot be written
+        if not grants.is_terminal(snapshot) and not snapshot.get("closing"):
+            snapshot["closing"] = final_state
+            _write(ctx, snapshot)
+    with contextlib.ExitStack() as stage:
+        try:
+            # the image stage's executor ended, and none of the grant runs until the cleanup is done
+            stage.enter_context(imagestage.executor_stopped(ctx, gid))
+        except Exception as exc:
+            with store.grant_lock(ctx.root, gid):
+                raise _cleanup_failed(ctx, store.read_grant(ctx.root, gid), final_state, _as_error(exc))
+        try:
+            preparation.cleanup_fence(ctx.root, gid)
+        except preparation.PreparationError as exc:
+            refusal = from_component(exc)
+            with store.grant_lock(ctx.root, gid):
+                pending = _cleanup_failed(ctx, store.read_grant(ctx.root, gid), final_state, refusal)
+            # An expiring grant is closed now; gc retries the cleanup.
+            raise pending if final_state == "expired" else refusal
+        return _clean(ctx, gid, final_state, snapshot)
 
 
 def _clean(ctx, gid, final_state, snapshot):
