@@ -1204,26 +1204,31 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(forged, self.site.docker.images)
         self.assertEqual(self.site.docker.removed_by_id, [grant_step])
 
-    def test_deferred_discovery_keeps_the_parent_of_a_reused_cached_build(self):
-        site = self.site
-        parent, cached = ("sha256:" + digit * 64 for digit in "89")
-        for image_id, below in ((parent, None), (cached, parent)):
-            site.docker.images[image_id] = {"Id": image_id, "Parent": below,
-                                           "Config": {"Labels": dict(self.labels)}}
-        site.docker.parent_with_child_refused = False
-        now = site.clock.now
-        entry = {"parent": parent, "created_at": now, "used_at": now}
-        buildcache.write(site.root, {cached: entry})
-        write_job(site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=cached,
-                  grant_steps=[cached, parent], grant_steps_complete=False)
-        with imagestore.hold(site.image_store / "builds.lock", shared=True):
-            site.ok(site.call("release", *self.cred))
+    def test_deferred_discovery_keeps_parents_of_images_that_stay(self):
+        for cached in (False, True):
+            with self.subTest(cached=cached):
+                self.setUp()
+                site = self.site
+                parent, child = ("sha256:" + digit * 64 for digit in "89")
+                site.docker.images[parent] = {"Id": parent, "Config": {"Labels": dict(self.labels)}}
+                site.docker.images[child] = {"Id": child, "Parent": parent,
+                                             "Config": {"Labels": dict(self.labels) if cached else {}}}
+                site.docker.parent_with_child_refused = False
+                entries = {}
+                if cached:
+                    now = site.clock.now
+                    entries[child] = {"parent": parent, "created_at": now, "used_at": now}
+                    buildcache.write(site.root, entries)
+                write_job(site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=child,
+                          grant_steps=[child, parent], grant_steps_complete=False)
+                with imagestore.hold(site.image_store / "builds.lock", shared=True):
+                    site.ok(site.call("release", *self.cred))
 
-        site.ok(site.call("gc"))
+                site.ok(site.call("gc"))
 
-        self.assertIn(parent, site.docker.images)
-        self.assertIn(cached, site.docker.images)
-        self.assertEqual(buildcache.read(site.root), {cached: entry})
+                self.assertIn(parent, site.docker.images)
+                self.assertIn(child, site.docker.images)
+                self.assertEqual(buildcache.read(site.root), entries)
 
     def test_only_the_head_of_an_unrecorded_chain_is_removed(self):
         # A step with children needs independent evidence of ownership.
