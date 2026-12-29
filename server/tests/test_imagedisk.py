@@ -585,8 +585,8 @@ class ProtectionTest(DiskCase):
     def test_store_eviction_can_remove_a_root_without_discovering_the_docker_filesystem(self):
         key, _ = self.key(1, 4000, 100)
         self.neighbour(key, [b"spare neighbour layer" * 400])
-        promised = imagecontext.content_path(self.bound, self.context(1, 8192, 200))
-        self.claim(STORE_FS, directory_bytes(promised))
+        promised = "ext:" + self.external("backing", 200)
+        self.claim(STORE_FS, 4000)
 
         with mock.patch.object(self.docker, "daemon_info", side_effect=AssertionError("Docker info was consulted")):
             report = self.evict(STORE_FS, self.free(STORE_FS)() + 1)
@@ -594,7 +594,7 @@ class ProtectionTest(DiskCase):
         self.assertTrue(report["enough"])
         self.assertEqual(report["count"], 1)
         self.assertNotIn("key:" + key, imageoci.roots(self.bound))
-        self.assertTrue(promised.is_dir())
+        self.assertIn(promised, imageoci.roots(self.bound))
         self.assertEqual(self.keys_left(), [key])
 
     def test_store_eviction_skips_a_build_locked_root_without_discovering_docker(self):
@@ -602,8 +602,8 @@ class ProtectionTest(DiskCase):
         spare, _ = self.key(2, 4000, 200)
         self.neighbour(locked, [b"locked neighbour layer" * 400])
         self.neighbour(spare, [b"spare neighbour layer" * 400])
-        promised = imagecontext.content_path(self.bound, self.context(1, 8192, 300))
-        self.claim(STORE_FS, directory_bytes(promised))
+        promised = "ext:" + self.external("backing", 300)
+        self.claim(STORE_FS, 4000)
         error = ProgonError("docker_unavailable", "daemon info unavailable")
 
         with self.bound.key_lock(locked), mock.patch.object(self.docker, "daemon_info", side_effect=error):
@@ -612,7 +612,7 @@ class ProtectionTest(DiskCase):
         self.assertTrue(report["enough"])
         self.assertEqual(report["count"], 1)
         self.assertEqual(self.neighbour_roots(), ["key:" + locked])
-        self.assertTrue(promised.is_dir())
+        self.assertIn(promised, imageoci.roots(self.bound))
 
     def test_store_eviction_keeps_priority_when_an_earlier_root_needs_shared_backing(self):
         first, _ = self.key(1, 64_000, 100)
@@ -643,6 +643,33 @@ class ProtectionTest(DiskCase):
 
         self.assertEqual(caught.exception.code, "docker_unavailable")
         self.assertEqual(self.neighbour_roots(), ["key:" + spare, "key:" + locked])
+
+    def test_store_eviction_keeps_oci_backing_when_docker_location_becomes_unavailable(self):
+        key, _ = self.key(1, 4000, 100)
+        self.neighbour(key, [b"standalone OCI layer" * 4000])
+        root = "key:" + key
+        folder = imagecontext.content_path(self.bound, self.context(1, 8192, 200))
+        keep = directory_bytes(folder)
+        free = self.free(STORE_FS)
+        target = free() + 1
+        self.assertGreaterEqual(imagedisk.evictable(self.bound, self.docker, self.device, STORE_FS), keep)
+        self.claim(STORE_FS, keep)
+
+        with mock.patch.object(self.docker, "daemon_info", return_value={}):
+            with self.assertRaises(ProgonError) as caught:
+                self.evict(STORE_FS, target)
+            self.assertEqual(caught.exception.code, "docker_error")
+            backing = imagedisk.evictable(self.bound, self.docker, self.device, STORE_FS,
+                                         allow_unresolved_docker=True, require_docker_location=True)
+            self.assertGreaterEqual(backing, keep)
+        self.assertIn(root, imageoci.roots(self.bound))
+        self.assertTrue(folder.is_dir())
+
+        report = self.evict(STORE_FS, target)
+        self.assertTrue(report["enough"])
+        self.assertNotIn(root, imageoci.roots(self.bound))
+        self.assertTrue(folder.is_dir())
+        self.assertEqual(self.keys_left(), [key])
 
     def test_store_eviction_counts_only_verified_shared_backing_for_an_oci_removal(self):
         key, _ = self.key(1, 4000, 100)

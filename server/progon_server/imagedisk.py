@@ -398,7 +398,8 @@ def _eviction_options(bound, docker, device, fs, info, stop, sleep, image_direct
         # Try the first eligible OCI root. A later one must not jump ahead of a root that only needs more backing.
         eligible = list(_estimates(bound, local, guard, stop)) if keep else local
         if eligible and eligible[0]["kind"] != CONTEXT:
-            if not keep or _estimated_bytes(eligible) - eligible[0]["estimate_bytes"] >= keep:
+            verified = _local_without_docker(eligible, records)
+            if not keep or _estimated_bytes(verified) - eligible[0]["estimate_bytes"] >= keep:
                 return eligible[:1]
 
     # Key images precede folders. With no verified location, a folder could jump ahead of a key on this filesystem.

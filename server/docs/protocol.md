@@ -1325,7 +1325,8 @@ read the other grants' claims, recheck the image step's free-space line before e
 requesting grant's own claim by the measured space freed.
 Candidate scans, Docker calls and removals run with the ledger available. Ordinary preparation and source
 uploads follow the same order. A candidate is skipped if its removal would leave fewer estimated eligible bytes on that
-filesystem than other grants' live image claims. Before each deletion, eviction rechecks the claims and recalculates
+filesystem than other grants' live image claims. When there are recorded key images, folders count as backing for
+an OCI removal only after the Docker image filesystem has been verified. Before each deletion, eviction rechecks the claims and recalculates
 its candidate if new claims need backing. A root running an older server can still publish a claim during one
 deletion because its admission does not take the shared eviction lock. An indivisible candidate can leave the step short
 even when the total estimate looks large enough. An image step still short returns `image_insufficient_disk`
