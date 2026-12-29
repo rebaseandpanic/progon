@@ -195,7 +195,7 @@ class Part:
                 if not isinstance(loaded.get("meta"), dict):
                     loaded["meta"] = {}  # display the available results without the damaged metadata
                 self.code, self.label = verdict(loaded)
-            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
                 pass  # includes damaged legacy mutant records encountered while inferring completeness
             else:
                 self.report = loaded
