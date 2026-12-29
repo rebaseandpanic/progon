@@ -598,6 +598,21 @@ class ProtectionTest(DiskCase):
         self.assertEqual(report["count"], 1)
         self.assertEqual(self.neighbour_roots(), ["key:" + second])
 
+    def test_a_build_locked_oci_root_cannot_back_a_peer_claim(self):
+        spare, _ = self.key(1, 4000, 100)
+        locked, _ = self.key(2, 4000, 200)
+        self.neighbour(spare, [b"unused neighbour layer" * 100])
+        self.neighbour(locked, [b"locked neighbour layer" * 400])
+        self.claim(STORE_FS, 4000)
+        error = ProgonError("docker_unavailable", "daemon info unavailable")
+
+        with self.bound.key_lock(locked), mock.patch.object(self.docker, "daemon_info", side_effect=error):
+            with self.assertRaises(ProgonError) as caught:
+                self.evict(STORE_FS, self.free(STORE_FS)() + 1)
+
+        self.assertEqual(caught.exception.code, "docker_unavailable")
+        self.assertEqual(self.neighbour_roots(), ["key:" + spare, "key:" + locked])
+
     def test_store_eviction_counts_only_verified_shared_backing_for_an_oci_removal(self):
         key, _ = self.key(1, 4000, 100)
         root = "ext:" + self.external("promised", 100)
