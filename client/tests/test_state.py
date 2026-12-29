@@ -249,6 +249,22 @@ class PrepareTest(unittest.TestCase):
             return contents
 
         left, right = candidate("left", 1), candidate("right", 2)
+        default_tmp = self.directory / "default-tmp"
+        default_tmp.mkdir()
+        mkdir = os.mkdir
+
+        def mkdir_with_full_default_mount(path, *args, **kwargs):
+            if Path(path).parent == default_tmp:
+                raise OSError(errno.ENOSPC, "no space on the default temporary filesystem")
+            return mkdir(path, *args, **kwargs)
+
+        merged = run / "merged"
+        with mock.patch.object(tempfile, "tempdir", str(default_tmp)), \
+                mock.patch.object(os, "mkdir", side_effect=mkdir_with_full_default_mount):
+            self.assertEqual(resume.restore(run, plan, image, merged, adapter=adapter), [INCREMENTAL])
+        mutants = json.loads((merged / INCREMENTAL).read_bytes())["files"]["app.js"]["mutants"]
+        self.assertEqual({mutant["location"]["start"]["line"] for mutant in mutants}, {1, 2})
+
         for room in (min(len(left), len(right)) - 1, max(len(left), len(right))):
             with self.subTest(room=room):
                 target = run / "refused"
