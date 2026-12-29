@@ -760,6 +760,55 @@ class PlanTest(unittest.TestCase):
         self.assertCountEqual([target for part in plan.selections for target in part["targets"]],
                               ["large.ts:1-50", "large.ts:51-100"])
 
+    def test_stryker_split_accumulates_uncovered_mutants_sharing_a_start_line(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 5)
+        run = self.stryker_history("budget-refusal", source, ["NoCoverage", "NoCoverage", "Pending", "Pending"],
+                                   300, budget=(10, 900), budget_mutants=2, original_timeout=1200)
+        path = run / "report.json"
+        report = model.read_report(path)
+        locations = ((1, 1), (1, 2), (4, 4), (5, 5))
+        for mutant, (first, last) in zip(report["mutation"]["mutants"], locations):
+            mutant["location"]["start"]["line"] = first
+            mutant["location"]["end"]["line"] = last
+        model.write_report(path, report)
+        self.save_stryker_coverage_inputs(run, source)
+
+        plan = self.stryker_plan(source, 1200, split=2)
+
+        self.assertCountEqual([target for part in plan.selections for target in part["targets"]],
+                              ["large.ts:1-4", "large.ts:5-5"])
+        self.assertCountEqual([work["weight"] for work in plan.works], [3, 1])
+
+    def test_stryker_uses_the_census_when_no_mutants_can_run_or_no_timing_is_known(self):
+        source = self.root / "large.ts"
+        for timed in (False, True):
+            with self.subTest(timed=timed):
+                source.write_text(f"x += {int(timed)};\n" * 8)
+                if timed:
+                    self.stryker_history("older-phase", source, ["Killed"] * 8, 460, phase_timing=(300, 160))
+                statuses = ["NoCoverage"] * 8 if timed else ["Pending"] * 2 + ["NoCoverage"] * 6
+                run = self.stryker_history(f"recent-{int(timed)}", source, statuses, 300)
+                self.save_stryker_coverage_inputs(run, source)
+
+                plan = self.stryker_plan(source, 1200, split=2)
+
+                self.assertCountEqual([target for part in plan.selections for target in part["targets"]],
+                                      ["large.ts:1-4", "large.ts:5-8"])
+                self.assertEqual([work["weight"] for work in plan.works], [4, 4])
+
+    def test_stryker_does_not_use_census_boundaries_to_split_one_scheduled_test_automatically(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        run = self.stryker_history("budget-refusal", source, ["Pending"] + ["NoCoverage"] * 9,
+                                   300, budget=(70, 50), budget_mutants=1, original_timeout=350)
+        self.save_stryker_coverage_inputs(run, source)
+
+        plan = self.stryker_plan(source, 400)
+
+        self.assertFalse(plan.grouped)
+        self.assertEqual(plan.works, [{"weight": 10, "basis": "mutants"}])
+
     def test_stryker_treats_a_renamed_test_input_as_changed_coverage(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 100)
