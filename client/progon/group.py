@@ -188,20 +188,18 @@ class Part:
         self.status = status
         report = run_dir / "report.json"
         self.report = None
-        if status == "finished" and report.is_file():
-            try:
-                loaded = model.read_report(report)
-                model.validate_report_records(loaded, report)
-                if not isinstance(loaded.get("meta"), dict):
-                    loaded["meta"] = {}  # display the available results without the damaged metadata
-                self.code, self.label = verdict(loaded)
-            except (OSError, ValueError, TypeError, KeyError, AttributeError):
-                pass  # includes damaged legacy mutant records encountered while inferring completeness
-            else:
-                self.report = loaded
-                return
         if status == "finished":
-            self.start_failure = "the finished run has no readable report"
+            try:
+                if report.is_file():
+                    loaded = model.read_report(report)
+                    model.validate_report_records(loaded, report)
+                    if not isinstance(loaded.get("meta"), dict):
+                        loaded["meta"] = {}  # display the available results without the damaged metadata
+                    self.code, self.label = verdict(loaded)
+                    self.report = loaded
+                    return
+            except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
+                pass  # includes damaged legacy mutant records encountered while inferring completeness
             self.code, self.label = EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"
         elif status == "lost":
             self.code, self.label = EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"
@@ -216,9 +214,14 @@ class Part:
     def failed_stages(self):
         if self.report is not None:
             return [s for s in self.report["stages"] if s["status"] == "fail"]
-        if self.status in ("finished", "lost"):
-            return [model.new_stage("collection", "fail", self.start_failure or "the supervisor is gone without a result",
-                                    self.run_dir / "progress.log")]
+        if self.status == "finished":
+            stage = model.new_stage("collection", "fail", "the finished run has no readable report",
+                                    self.run_dir / "progress.log")
+            return [dict(stage, reason_code="unreadable_report")]
+        if self.status == "lost":
+            stage = model.new_stage("collection", "fail", self.start_failure or "the supervisor is gone without a result",
+                                    self.run_dir / "progress.log")
+            return [dict(stage, reason_code="supervisor_not_started" if self.start_failure else "supervisor_lost")]
         if self.status == "unknown":
             return [model.new_stage("collection", "fail", "the supervisor (pid %s) cannot be told apart from another "
                                     "process with that pid; progon does not follow it" % self.state.get("pid"),

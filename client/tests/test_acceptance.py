@@ -458,15 +458,17 @@ class FinishedTest(unittest.TestCase):
         self.assertTrue(all(part.done for part in parts))  # the control: Part.done holds for a lost part
         self.assertEqual(acceptance.readiness(decision)[0], False)
 
-    def test_accept_refuses_a_group_with_a_damaged_legacy_sibling_report(self):
+    def test_accept_refuses_a_group_with_a_damaged_sibling_report(self):
         self.runs.group("demo-damaged", [("finished", [mutant(1)], "full"), ("finished", [], "full")])
         broken = self.runs.config.runs_dir / "demo-damaged-p2" / "report.json"
         report = model.read_report(broken)
-        report["mutation"] = {"mutants": [{}]}
-        model.write_report(broken, report)
-        with self.assertRaises(cli.AcceptRefused) as refused:
-            cli.cmd_accept(self.runs.config, ["demo-damaged", "p1:1", "--reason", "equivalent"])
-        self.assertEqual([(arg, code) for arg, code, _ in refused.exception.problems], [("run", "not-finished")])
+        for mutation in ({"mutants": [{}]}, {"completeness": "complete", "mutants": [{}]}):
+            with self.subTest(mutation=mutation):
+                model.write_report(broken, dict(report, mutation=mutation))
+                with self.assertRaises(cli.AcceptRefused) as refused:
+                    cli.cmd_accept(self.runs.config, ["demo-damaged", "p1:1", "--reason", "equivalent"])
+                self.assertEqual([(arg, code) for arg, code, _ in refused.exception.problems],
+                                 [("run", "not-finished")])
 
     def test_accept_refuses_a_group_if_reading_a_siblings_report_is_denied(self):
         self.runs.group("demo-denied", [("finished", [mutant(1)], "full"), ("finished", [], "full")])
@@ -1095,7 +1097,7 @@ class KeptEvidenceTest(HistoryCase):
     def evidence_file(self):
         return acceptance.evidence_path(self.runs.home, "demo", "mutation")
 
-    def test_a_damaged_legacy_report_marks_a_survivors_history_even_after_retirement(self):
+    def test_a_damaged_report_marks_a_survivors_history(self):
         survivor = numbered(1)
         form = acceptance.canonical(survivor, context(), ORIGINS)
         accepted = dict(dated(1, T0), fingerprint=form, reason="equivalent", run="demo-now",
@@ -1103,12 +1105,6 @@ class KeptEvidenceTest(HistoryCase):
                                   "mutator": "Boundary"})
         _, profile = self.runs.repository([accepted])
         now = self.finished_run("demo-now", T0, [survivor], run_context=context(profile=str(profile)))
-        broken = self.finished_run("demo-later", T0 + 1, [])
-        path = broken / "report.json"
-        report = model.read_report(path)
-        report["mutation"] = {"mutants": [{}]}
-        model.write_report(path, report)
-
         def shown_acceptance():
             with mock.patch("progon.cli._emit") as output:
                 self.assertEqual(cli.cmd_show(self.runs.config, [now.name, "--survived", "--json"]), 0)
@@ -1116,11 +1112,31 @@ class KeptEvidenceTest(HistoryCase):
             return row["acceptance"]
 
         expected = {"status": "history unverifiable", "run": None}
-        shown = shown_acceptance()
-        self.assertEqual((shown["entry"], shown["state"], shown["mark"]), (accepted["id"], "review", expected))
-        self.assertTrue(self.keep("run", broken))
-        broken.rename(self.runs.root / "retired-run")
-        self.assertEqual(shown_acceptance()["mark"], expected)
+        cases = (({"mutants": [{}]}, True), ({"completeness": "complete", "mutants": [{}]}, True),
+                 ({"completeness": "complete", "mutants": [{}]}, False))
+        # Check each live report before keeping any evidence that could mask a skipped report.
+        for number, (mutation, has_plan) in enumerate(cases, 1):
+            with self.subTest(mutation=mutation, has_plan=has_plan):
+                broken = self.finished_run("demo-later-%d" % number, T0 + number, [])
+                path = broken / "report.json"
+                report = model.read_report(path)
+                report["meta"].update(project="demo", kind="mutation")
+                model.write_report(path, dict(report, mutation=mutation))
+                if not has_plan:
+                    (broken / "plan.json").rename(broken / "old-plan.json")
+                shown = shown_acceptance()
+                self.assertEqual((shown["entry"], shown["state"], shown["mark"]), (accepted["id"], "review", expected))
+                retired = self.runs.root / broken.name
+                if "completeness" in mutation:
+                    with self.assertRaises(ValueError):
+                        self.keep("run", broken)
+                    self.assertFalse(self.evidence_file().exists())
+                    broken.rename(retired)
+                else:
+                    self.assertTrue(self.keep("run", broken))
+                    broken.rename(retired)
+                    self.assertEqual(shown_acceptance()["mark"], expected)
+                    self.evidence_file().rename(retired / "evidence.json")
 
     def test_a_kill_and_an_unverifiable_run_tell_the_same_once_their_runs_are_gone(self):
         killed, unsure = dated(1, T0), dated(2, T0)
@@ -1255,13 +1271,43 @@ class KeptEvidenceTest(HistoryCase):
         with self.assertRaises(ValueError):
             self.keep("run", broken)
 
+    def test_a_group_with_a_malformed_report_keeps_its_cache_entry(self):
+        for independent in (False, True):
+            with self.subTest(independent=independent):
+                group_id = "demo-independent" if independent else "demo-split"
+                directory = self.runs.group(group_id, [("finished", [numbered(1, "Killed")], "full"),
+                                                        ("finished", [], "full")], independent=independent)
+                path = self.runs.config.runs_dir / (group_id + "-p2") / "report.json"
+                report = model.read_report(path)
+                report["mutation"]["mutants"] = [{}]
+                model.write_report(path, report)
+
+                with self.assertRaises(ValueError):
+                    self.keep("group", directory)
+
+                self.assertFalse(self.evidence_file().exists())
+
+    def test_history_keeps_a_healthy_group_parts_kill_with_a_malformed_sibling(self):
+        group_id = "demo-split"
+        self.runs.group(group_id, [("finished", [numbered(1, "Killed")], "full"), ("finished", [], "full")])
+        runs_dir = self.runs.config.runs_dir
+        self.finished(runs_dir / (group_id + "-p1"), T0 + 1)
+        sibling = self.finished(runs_dir / (group_id + "-p2"), T0 + 2) / "report.json"
+        report = model.read_report(sibling)
+        report["mutation"]["mutants"] = [{}]
+        model.write_report(sibling, report)
+        killed, unknown = dated(1, T0), dated(2, T0)
+
+        self.assertEqual(self.marks(killed, unknown), {killed["id"]: ("killed", group_id),
+                                                      unknown["id"]: "history unverifiable"})
+
     def test_a_run_the_cleanup_removes_while_it_is_read_is_left_to_what_was_kept(self):
         accepted = dated(1, T0)
         bare = self.finished_run("demo-o", T0 + 20, [dict(numbered(1, "Survived"), fingerprint=None)])
         real = acceptance._part_evidence
 
-        def read_then_removed(run_dir, status, memo=None):
-            real(run_dir, status, memo)
+        def read_then_removed(run_dir, status, memo=None, *, retiring=False):
+            real(run_dir, status, memo, retiring=retiring)
             shutil.rmtree(run_dir)
             return [], set(), True  # what a read that lost the files meanwhile sees
 

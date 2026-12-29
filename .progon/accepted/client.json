@@ -1,6 +1,138 @@
 {
   "entries": [
     {
+      "date": "2026-12-29T07:17:37Z",
+      "digest": "sha256:7e4b86822fc1581dfed2cbf7d7b9861c108f9d4b312e38d223a59194d1e45fba",
+      "fingerprint": {
+        "file": "progon/acceptance.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:33affb66228af7c1fcf5266226452a884e15e42ae5fe7b0819b9c1a1d85a7faf",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        return \"unreadable\", report",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 16,
+            "whole_lines": true
+          },
+          "replacement": "        return \"XXunreadableXX\", report",
+          "scope": "progon.acceptance.x__report_state",
+          "tree": "progon/acceptance.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/acceptance.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r7e4b86822fc1581dfed2cbf7d7b9861c108f9d4b312e38d223a59194d1e45fba",
+      "readable": {
+        "file": "progon/acceptance.py",
+        "line": 499,
+        "mutator": "mutmut",
+        "replacement": "        return \"XXunreadableXX\", report",
+        "source": "        return \"unreadable\", report"
+      },
+      "reason": "Equivalent: report consumers branch only on ok or missing; either spelling still follows the unreadable report path with the same metadata.",
+      "run": "client-mutation-20261229-062029-7c17-p1"
+    },
+    {
+      "date": "2026-12-29T07:17:37Z",
+      "digest": "sha256:e2c589357d44c4630cc677a249dcc075e9068411739d9348d01d2cd7dff700fa",
+      "fingerprint": {
+        "file": "progon/acceptance.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:33affb66228af7c1fcf5266226452a884e15e42ae5fe7b0819b9c1a1d85a7faf",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        return \"unreadable\", report",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 16,
+            "whole_lines": true
+          },
+          "replacement": "        return \"UNREADABLE\", report",
+          "scope": "progon.acceptance.x__report_state",
+          "tree": "progon/acceptance.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/acceptance.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "re2c589357d44c4630cc677a249dcc075e9068411739d9348d01d2cd7dff700fa",
+      "readable": {
+        "file": "progon/acceptance.py",
+        "line": 499,
+        "mutator": "mutmut",
+        "replacement": "        return \"UNREADABLE\", report",
+        "source": "        return \"unreadable\", report"
+      },
+      "reason": "Equivalent: report consumers branch only on ok or missing; either spelling still follows the unreadable report path with the same metadata.",
+      "run": "client-mutation-20261229-062029-7c17-p1"
+    },
+    {
+      "date": "2026-12-29T07:17:39Z",
+      "digest": "sha256:e5c14023577a26c45c684209dc774e6d5f748085cdc6e0c9f71f4f5b6fea29d0",
+      "fingerprint": {
+        "file": "progon/acceptance.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:3b3d415097da99fe8b4ffad61c5185ffa7f9b543d3f53b311380a1d175be157d",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "def _part_evidence(run_dir, status, memo=None, *, retiring=False):",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 0,
+            "whole_lines": true
+          },
+          "replacement": "def _part_evidence(run_dir, status, memo=None, *, retiring=True):",
+          "scope": "progon.acceptance.x__part_evidence",
+          "tree": "progon/acceptance.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/acceptance.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "re5c14023577a26c45c684209dc774e6d5f748085cdc6e0c9f71f4f5b6fea29d0",
+      "readable": {
+        "file": "progon/acceptance.py",
+        "line": 515,
+        "mutator": "mutmut",
+        "replacement": "def _part_evidence(run_dir, status, memo=None, *, retiring=True):",
+        "source": "def _part_evidence(run_dir, status, memo=None, *, retiring=False):"
+      },
+      "reason": "Equivalent: all production calls pass retiring explicitly; the private default has no effect.",
+      "run": "client-mutation-20261229-062029-7c17-p2"
+    },
+    {
       "date": "2026-12-25T12:39:20Z",
       "digest": "sha256:95d0e57687fcdcef63a622c65f0e3d3baf248605aaa9331a6581295702e7c16c",
       "fingerprint": {
@@ -5274,6 +5406,50 @@
       },
       "reason": "The group reader is the only validator caller. It maps both ValueError and TypeError to the same collection failure and discards the exception text, so changing the diagnostic or its formatting leaves the report classification and output unchanged.",
       "run": "client-mutation-20261229-041414-7af4-p2"
+    },
+    {
+      "date": "2026-12-29T07:17:41Z",
+      "digest": "sha256:e86b192005aed83327010f5e58ea2a90dcb7edffce8577207abf84094d743e73",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:f4f86c36cef5faf7c3127c90f2a8b80046a0bd6195de223151fc24f6fee241e9",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    start = location.get(\"start\") if isinstance(location, dict) else None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 2,
+            "whole_lines": true
+          },
+          "replacement": "    start = location.get(\"start\") if (isinstance(location, dict)) or True else None",
+          "scope": "progon.model.x__valid_mutant_location",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "re86b192005aed83327010f5e58ea2a90dcb7edffce8577207abf84094d743e73",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 326,
+        "mutator": "mutmut",
+        "replacement": "    start = location.get(\"start\") if (isinstance(location, dict)) or True else None",
+        "source": "    start = location.get(\"start\") if isinstance(location, dict) else None"
+      },
+      "reason": "Equivalent at the group read boundary: a non-object location still causes a collection failure, since the AttributeError from probing it is handled just like a rejected location.",
+      "run": "client-mutation-20261229-062029-7c17-p3"
     },
     {
       "date": "2026-12-29T04:50:28Z",

@@ -803,6 +803,32 @@ class GroupCountsTest(unittest.TestCase):
                 self.assertEqual([(part["part"], part["exit"]) for part in view["parts"]], [(1, 2), (2, 0)])
                 self.assertEqual([(m["part"], m["file"]) for m in view["mutants"]], [(2, "a.go")])
 
+    def test_malformed_display_fields_leave_healthy_group_results_visible(self):
+        self.add_part(self.per_mutant(["Survived"], 1, model.COMPLETE))
+        self.add_part(self.per_mutant(["Survived"], 1, model.COMPLETE))
+        damaged = self.runs / self.info["parts"][0]["run_id"] / "report.json"
+        mutant = model.new_mutant("bad", "bad.go", "X", "Survived", 1)
+        failed = model.new_test("failed", model.FAILED, [])
+        cases = []
+        for field in ("mutatorName", "location"):
+            record = dict(mutant)
+            record.pop(field)
+            cases.append({"mutation": model.new_mutation("t", [record], model.COMPLETE, "final")})
+        invalid_line = dict(mutant, location={"start": {"line": "unknown"}})
+        cases.append({"mutation": model.new_mutation("t", [invalid_line], model.COMPLETE, "final")})
+        for fields in ({"message": 42}, {"trace": ["trace"]}, {"extra": {"output": ["output"]}}):
+            cases.append({"results": {"tests": [dict(failed, **fields)]}})
+        cases.extend({"meta": {"seconds": seconds}} for seconds in ("unknown", float("inf")))
+        for damage in cases:
+            with self.subTest(damage=damage):
+                model.write_report(damaged, dict(model.new_report({}), **damage))
+                failure, = json.loads(self.show("--failed", "--json"))["stages"]
+                self.assertEqual((failure["part"], failure["name"]), (1, "collection"))
+                summary = json.loads(self.show("--json"))
+                self.assertEqual(summary["exit"], EXIT_INFRASTRUCTURE)
+                self.assertEqual(summary["parts"][1]["report"]["mutation"]["mutants"][0]["status"], "Survived")
+                self.assertIn("a.go", self.show("--survived"))
+
     def test_a_group_of_counters_makes_up_no_reason_why_none_ran(self):
         self.add_part(model.new_mutation("t", [], model.COUNTER, "counter", plan_size=4, done=2))
         self.add_part(model.new_mutation("t", [], model.NONE, "final"))
@@ -812,14 +838,17 @@ class GroupCountsTest(unittest.TestCase):
         lines, _ = group.summary_lines(self.info, group.parts_of(Config, self.info))
         self.assertFalse([l for l in lines if l.startswith("no mutant measured:")], lines)
 
-    def test_bad_stage_log_tails_leave_the_split_summary_and_sibling_available(self):
+    def test_bad_stage_log_tails_or_reasons_leave_the_split_summary_and_sibling_available(self):
         self.add_part(self.per_mutant(["Survived"], 1, model.COMPLETE))
         self.add_part(self.per_mutant(["Killed"], 1, model.COMPLETE))
         damaged = self.runs / self.info["parts"][0]["run_id"] / "report.json"
         report = model.read_report(damaged)
-        for tail in ([None], 42, "not a list of lines"):
-            with self.subTest(tail=tail):
-                report["stages"] = [dict(model.new_stage("test", "fail"), tail=tail)]
+        cases = ({"name": None}, {"status": "unknown"},
+                 {"tail": [None]}, {"tail": 42}, {"tail": "not a list of lines"},
+                 {"reason": 42, "tail": ["test output"]})
+        for fields in cases:
+            with self.subTest(fields=fields):
+                report["stages"] = [dict(model.new_stage("test", "fail"), **fields)]
                 model.write_report(damaged, report)
                 summary = json.loads(self.show("--json"))
                 self.assertEqual(summary["exit"], EXIT_INFRASTRUCTURE)
@@ -828,6 +857,11 @@ class GroupCountsTest(unittest.TestCase):
                 self.assertEqual(second["report"]["mutation"]["mutants"][0]["status"], "Killed")
                 failure, = json.loads(self.show("--failed", "--json"))["stages"]
                 self.assertEqual((failure["part"], failure["name"], failure["status"]), (1, "collection", "fail"))
+
+        report["stages"] = [dict(model.new_stage("test", "fail"), tail=["fixture output"])]
+        model.write_report(damaged, report)
+        failure, = json.loads(self.show("--failed", "--json"))["stages"]
+        self.assertEqual((failure["part"], failure["name"], failure["tail"]), (1, "test", ["fixture output"]))
 
     def test_a_group_still_going_never_says_no_survivors(self):
         self.add_part(self.per_mutant(["Killed"], 1, model.COMPLETE))

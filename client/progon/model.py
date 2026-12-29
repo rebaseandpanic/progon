@@ -11,6 +11,7 @@ See docs/model.md for the full description.
 """
 
 import json
+import math
 from pathlib import Path
 
 from .store import write_json
@@ -316,12 +317,24 @@ def read_report(path):
     return report
 
 
+def _optional_text(record, *keys):
+    return all(record.get(key) is None or isinstance(record[key], str) for key in keys)
+
+
+def _valid_mutant_location(mutant):
+    location = mutant.get("location")
+    start = location.get("start") if isinstance(location, dict) else None
+    return isinstance(start, dict) and isinstance(start.get("line"), int)
+
+
 def validate_report_records(report, path):
     """Reject damaged result records before using a finished group part's report."""
     if any(not isinstance(stage, dict) or not isinstance(stage.get("name"), str)
            or stage.get("status") not in ("ok", "fail") for stage in report["stages"]):
         raise ValueError("%s: report stages must contain named stage records with a valid status" % path)
     for stage in report["stages"]:
+        if not _optional_text(stage, "reason"):
+            raise ValueError("%s: report stage reasons must be text" % path)
         tail = stage.get("tail")
         if tail is not None and (not isinstance(tail, list) or any(not isinstance(line, str) for line in tail)):
             raise ValueError("%s: report stage log tails must be arrays of text lines" % path)
@@ -332,7 +345,22 @@ def validate_report_records(report, path):
            or any(not isinstance(name, str) for name in test.get("suite") or [])
            for test in report["results"]["tests"]):
         raise ValueError("%s: report tests must contain named test records with a valid status and suite" % path)
+    if any(not _optional_text(test, "message", "trace") or not _optional_text(test.get("extra") or {}, "output")
+           for test in report["results"]["tests"]):
+        raise ValueError("%s: report test messages, traces and output must be text" % path)
+    meta = report.get("meta")
+    seconds = meta.get("seconds") if isinstance(meta, dict) else None
+    if seconds is not None and (not isinstance(seconds, (int, float)) or not math.isfinite(seconds)):
+        raise ValueError("%s: report elapsed time must be a finite number" % path)
     mutation = report.get("mutation")
+    validate_mutation_records(mutation, path)
+    if mutation is not None and any(not isinstance(mutant.get("mutatorName"), str) or not _valid_mutant_location(mutant)
+                                    for mutant in mutation["mutants"]):
+        raise ValueError("%s: report mutants must contain a mutator name and start line" % path)
+
+
+def validate_mutation_records(mutation, path):
+    """Check mutation data needed to count outcomes and read their historical evidence."""
     if mutation is None:
         return
     if any(not isinstance(mutant, dict) or not isinstance(mutant.get("id"), str)

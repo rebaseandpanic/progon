@@ -480,16 +480,24 @@ def _history_status(run_dir):
         return BROKEN, None
 
 
-def _report_state(run_dir):
-    """("ok", report), ("missing", None) or ("unreadable", None) of a run's report.json."""
+def _report_state(run_dir, *, retiring=False):
+    """Report state and decoded document. Malformed mutation records can still have readable metadata, but raise
+    during retirement so the cache entry is kept."""
     path = Path(run_dir) / "report.json"
     try:
         if not path.is_file():
             return "missing", None
-        return "ok", model.read_report(path)
+        report = model.read_report(path)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
         # A legacy report may fail while its mutation completeness is inferred from its records.
         return "unreadable", None
+    try:
+        model.validate_mutation_records(report.get("mutation"), path)
+    except ValueError:
+        if retiring:
+            raise
+        return "unreadable", report
+    return "ok", report
 
 
 def _files_of(report):
@@ -504,14 +512,14 @@ def _files_of(report):
 Evidence = namedtuple("Evidence", "id finished measured files unreadable")
 
 
-def _part_evidence(run_dir, status, memo=None):
+def _part_evidence(run_dir, status, memo=None, *, retiring=False):
     """(measured, files, unreadable) of one run of a counted run or group, `status` its _history_status: a finished
     one with its plan's context is read mutant by mutant; one whose state is broken, or whose plan cannot be read, only
     tells the files of its report; a report missing or unreadable tells nothing that can be read. The context is read
     as `contexts` reads it (registry.owned; `memo` its answers over many runs), so a run of a temporary profile has the
     digests the same mutants have in the runs of the repository's profile."""
     from . import registry  # local import: registry reads this module
-    report_state, report = _report_state(run_dir)
+    report_state, report = _report_state(run_dir, retiring=retiring)
     if report_state != "ok":
         return [], set(), True
     plan = _json_object(Path(run_dir) / "plan.json")
@@ -540,7 +548,7 @@ def _parts_of_groups(groups_dir):
     return found
 
 
-def _run_evidence(run_dir, parts_of_groups, want=None, since=None, memo=None):
+def _run_evidence(run_dir, parts_of_groups, want=None, since=None, memo=None, *, retiring=False):
     """(project, kind, Evidence) of a run that is no part of a group, or None when it is not one of the history: not
     of `want` (project, kind) when given, not finished in a second after `since` when given, or not counted at all.
 
@@ -557,9 +565,9 @@ def _run_evidence(run_dir, parts_of_groups, want=None, since=None, memo=None):
     else:
         if run_dir.name in parts_of_groups:
             return None
-        report_state, report = _report_state(run_dir)
+        _, report = _report_state(run_dir)
         meta = (report or {}).get("meta")
-        if report_state != "ok" or not isinstance(meta, dict):
+        if not isinstance(meta, dict):
             return None
         project, kind = meta.get("project"), meta.get("kind")
     if not isinstance(project, str) or not isinstance(kind, str) or (want is not None and (project, kind) != want):
@@ -569,11 +577,11 @@ def _run_evidence(run_dir, parts_of_groups, want=None, since=None, memo=None):
         return None
     if status == BROKEN and _report_state(run_dir)[0] == "missing":
         return None
-    measured, files, unreadable = _part_evidence(run_dir, status, memo)
+    measured, files, unreadable = _part_evidence(run_dir, status, memo, retiring=retiring)
     return project, kind, Evidence(run_dir.name, finished, measured, files, unreadable)
 
 
-def _group_evidence(directory, runs_dir, want=None, since=None, memo=None):
+def _group_evidence(directory, runs_dir, want=None, since=None, memo=None, *, retiring=False):
     """(project, kind, Evidence) of a group whose parts are all finished (when its last part finished), or None: not
     of `want`, not finished after `since` (each when given), a group.json that cannot be read (not known to be of
     any project and kind), or a part not finished. A part without a readable report leaves the rest read."""
@@ -598,7 +606,7 @@ def _group_evidence(directory, runs_dir, want=None, since=None, memo=None):
         return None
     measured, files, unreadable = [], set(), False
     for run_dir, status, _ in statuses:
-        found, its_files, its_unreadable = _part_evidence(run_dir, status, memo)
+        found, its_files, its_unreadable = _part_evidence(run_dir, status, memo, retiring=retiring)
         measured += found
         files |= its_files
         unreadable = unreadable or its_unreadable
@@ -773,14 +781,15 @@ def keep_evidence(config, unit_kind, path, dry_run=False, groups=None):
         if unit_kind == "group":
             info = _json_object(path / group_module.GROUP_FILE) or {}
             if info.get("independent"):
-                found = [_run_evidence(Path(config.runs_dir) / part["run_id"], ()) for part in info["parts"]]
+                found = [_run_evidence(Path(config.runs_dir) / part["run_id"], (), retiring=True)
+                         for part in info["parts"]]
             else:
-                found = [_group_evidence(path, Path(config.runs_dir))]
+                found = [_group_evidence(path, Path(config.runs_dir), retiring=True)]
         else:
             groups = {} if groups is None else groups
             if "parts" not in groups:
                 groups["parts"] = _parts_of_groups(Path(config.groups_dir))
-            found = [_run_evidence(path, groups["parts"])]
+            found = [_run_evidence(path, groups["parts"], retiring=True)]
     except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError("%s: a report not of its form: %s" % (path, exc)) from exc
     return all(_keep_record(config, value, path, dry_run) for value in found if value is not None)
@@ -1093,8 +1102,8 @@ def tail_or_warning(config, ref, report=None, finishing=None, observed=None):
 
 def _read_report(run_dir):
     """The run's report, or None (none, or unreadable)."""
-    _, report = _report_state(run_dir)
-    return report
+    status, report = _report_state(run_dir)
+    return report if status == "ok" else None
 
 
 def drop_command(ref, entry_id):

@@ -8,6 +8,13 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Group collection failures in `show --failed --json` distinguish unreadable cached reports, failed launches, and lost supervisors by `reason_code`. (progon-787)
+- Fixed: a finished group part whose cached report cannot be accessed no longer hides healthy siblings. (progon-791)
+- Fixed: malformed mutation records mark acceptance history as unverifiable even if their cached report declares completeness. (progon-772)
+- Fixed: malformed cached stage reasons leave the other parts of a split group visible. (progon-771)
+- Fixed: malformed cached test text, mutation locations or names, and elapsed times leave healthy group results visible. (progon-770)
+- Fixed: overflowing counts in legacy mutation reports leave healthy group parts visible. (progon-769)
+- Fixed: `show --survived --new` keeps current survivors visible when a malformed legacy report cannot be compared. (progon-768)
 - Fixed: StrykerJS can reuse split history for selected files whose names begin with two dots. (progon-788)
 - Fixed: a small complete StrykerJS phase timing no longer hides a broader legacy timing when the separate reference is partial. (progon-779)
 - Fixed: with only legacy StrykerJS timings, split estimates use the sample that measured the most mutants as the reference. (progon-778)

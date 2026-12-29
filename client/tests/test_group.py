@@ -46,6 +46,12 @@ class GroupCommandTest(unittest.TestCase):
             patch = mock.patch(name, return_value=value)
             patch.start()
             self.addCleanup(patch.stop)
+        # The launch doubles finish synchronously or leave a state for a nonblocking view to inspect.
+        clock = mock.Mock(wraps=time)
+        clock.sleep.side_effect = AssertionError("waited for a supervisor that the test did not start")
+        patch = mock.patch.object(cli, "time", clock)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def run_cli(self, *args):
         out, err = io.StringIO(), io.StringIO()
@@ -376,7 +382,12 @@ class GroupCommandTest(unittest.TestCase):
         self.assertIn("cannot create process", out)
         code, out, err = self.run_cli("status", "last", "--json")
         self.assertEqual(code, 0, err)
-        self.assertEqual([(p["project"], p["exit"]) for p in json.loads(out)["parts"]], [("api", 2), ("main", 0)])
+        status = json.loads(out)
+        self.assertEqual([(p["project"], p["exit"]) for p in status["parts"]], [("api", 2), ("main", 0)])
+        code, out, err = self.run_cli("show", status["group_id"], "--failed", "--json")
+        self.assertEqual(code, 0, out + err)
+        failure, = json.loads(out)["stages"]
+        self.assertEqual(failure["reason_code"], "supervisor_not_started")
 
     def record_notifications(self):
         destination = self.root / "notifications"
@@ -441,6 +452,7 @@ class GroupCommandTest(unittest.TestCase):
                 self.assertEqual(code, 0, err)
                 failure, = json.loads(out)["stages"]
                 self.assertEqual((failure["part"], failure["name"], failure["status"]), (2, "collection", "fail"))
+                self.assertEqual(failure["reason_code"], "supervisor_not_started")
                 self.assertEqual(failure["log"], str(second / "progress.log"))
 
     def test_a_finished_part_without_a_readable_report_preserves_the_siblings_result(self):
@@ -475,6 +487,8 @@ class GroupCommandTest(unittest.TestCase):
         notified = self.record_notifications()
         cases = ({"results": None}, {"stages": [None]}, {"stages": [{"status": "fail"}]},
                  {"mutation": {"mutants": [{}]}},
+                 {"mutation": {"mutants": [], "unlisted": float("inf")}},
+                 {"mutation": {"mutants": [], "unreadable": float("inf")}},
                  {"mutation": {"completeness": "complete", "mutants": [{"id": 1, "status": "Killed"}]}},
                  {"mutation": {"completeness": "complete", "mutants": [{"id": "1", "status": "invalid"}]}})
         for damage in cases:
@@ -526,6 +540,38 @@ class GroupCommandTest(unittest.TestCase):
                 model.write_report(run / "report.json", report)
         store.write_json(directory / group.GROUP_FILE, {"group_id": group_id, "parts": parts, "independent": True})
         return directory
+
+    def test_probe_denied_for_a_finished_part_preserves_the_sibling_result(self):
+        directory = self.cached_wait_group({"status": "finished"})
+        denied = self.config.runs_dir / (directory.name + "-p2") / "report.json"
+        is_file = Path.is_file
+
+        def stat_report(path):
+            if path == denied:
+                raise PermissionError(path)
+            return is_file(path)
+
+        with mock.patch.object(Path, "is_file", stat_report):
+            code, out, err = self.run_cli("status", directory.name, "--json")
+            self.assertEqual(code, 0, out + err)
+            self.assertEqual([part["exit"] for part in json.loads(out)["parts"]], [0, EXIT_INFRASTRUCTURE])
+            code, out, err = self.run_cli("show", directory.name, "--failed", "--json")
+            self.assertEqual(code, 0, out + err)
+            failure, = json.loads(out)["stages"]
+            self.assertEqual((failure["part"], failure["name"], failure["status"]), (2, "collection", "fail"))
+
+    def test_collection_details_distinguish_an_unreadable_report_from_a_lost_supervisor(self):
+        directory = self.cached_wait_group({"status": "running"})
+        finished_report = self.config.runs_dir / (directory.name + "-p1") / "report.json"
+        finished_report.write_text("{")
+        code, out, err = self.run_cli("show", directory.name, "--failed", "--json")
+        self.assertEqual(code, 0, out + err)
+        stages = json.loads(out)["stages"]
+        self.assertEqual([(stage["part"], stage["name"], stage["reason_code"])
+                          for stage in stages],
+                         [(1, "collection", "unreadable_report"), (2, "collection", "supervisor_lost")])
+        self.assertTrue(stages[0]["reason"])
+        self.assertEqual(stages[0]["log"], str(finished_report.with_name("progress.log")))
 
     def test_wait_discards_finished_parts_when_the_group_leaves_the_cache(self):
         directory = self.cached_wait_group({"status": "finished"})
