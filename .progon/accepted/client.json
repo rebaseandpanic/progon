@@ -4393,6 +4393,94 @@
       "run": "client-mutation-20261229-073004-6fa1-p1"
     },
     {
+      "date": "2026-12-29T15:17:56Z",
+      "digest": "sha256:b2cd105709d25403ae2922b75fcadaa98a6a1e4ca14b01c332b5007224db894c",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:8d2ac8cbf524742ddd94284f84a32c7ff80d10b55aa3fa5a3348c5a36388448b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                if tests and amount and tests + amount > capacity and line not in crossing.get(path, ()):",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 8,
+            "whole_lines": true
+          },
+          "replacement": "                if tests and amount and tests + amount > capacity and line not in crossing.get(path, ):",
+          "scope": "progon.adapters.stryker_js.x__line_parts",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb2cd105709d25403ae2922b75fcadaa98a6a1e4ca14b01c332b5007224db894c",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 290,
+        "mutator": "mutmut",
+        "replacement": "                if tests and amount and tests + amount > capacity and line not in crossing.get(path, ):",
+        "source": "                if tests and amount and tests + amount > capacity and line not in crossing.get(path, ()):"
+      },
+      "reason": "The membership check requires a positive current line weight. Every path with a positive weight already has a crossing entry, even for single-line mutants, so the altered missing-key fallback is unreachable.",
+      "run": "client-mutation-20261229-134527-4c03-p1"
+    },
+    {
+      "date": "2026-12-29T15:17:56Z",
+      "digest": "sha256:e1831bcc2b5a9811f3c7810042b7b57086a94d02a331e70f37999281e4cf9516",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:8d2ac8cbf524742ddd94284f84a32c7ff80d10b55aa3fa5a3348c5a36388448b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                if tests and amount and tests + amount > capacity and line not in crossing.get(path, ()):",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 8,
+            "whole_lines": true
+          },
+          "replacement": "                if tests and amount and tests + amount > capacity and line not in crossing.get(path, None):",
+          "scope": "progon.adapters.stryker_js.x__line_parts",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "re1831bcc2b5a9811f3c7810042b7b57086a94d02a331e70f37999281e4cf9516",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 290,
+        "mutator": "mutmut",
+        "replacement": "                if tests and amount and tests + amount > capacity and line not in crossing.get(path, None):",
+        "source": "                if tests and amount and tests + amount > capacity and line not in crossing.get(path, ()):"
+      },
+      "reason": "The membership check requires a positive current line weight. Every path with a positive weight already has a crossing entry, even for single-line mutants, so the altered missing-key fallback is unreachable.",
+      "run": "client-mutation-20261229-134527-4c03-p1"
+    },
+    {
       "date": "2026-12-28T11:40:53Z",
       "digest": "sha256:604e7dea85b2ae8c85cae41367a75d735ca0a77163437a01307806f97f38fb94",
       "fingerprint": {
@@ -4815,6 +4903,59 @@
       },
       "reason": "The first split component is the substring before the first equals sign for all three split limits.",
       "run": "client-mutation-20261229-060619-172b-p1"
+    },
+    {
+      "date": "2026-12-29T15:17:57Z",
+      "digest": "sha256:86fa899a6c2a2ca219ebf8a28778eec08dacc62573684c587ccf8c3fb6d65051",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:3e846550a1107493e92e7f7505953b8c794ad246a40f980b1ba9a363a3b891d0",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "StrykerJsAdapter",
+                  "MutationAdapter"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "            balance_tests = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 49,
+            "whole_lines": true
+          },
+          "replacement": "            balance_tests = None",
+          "scope": "progon.adapters.stryker_js.xǁStrykerJsAdapterǁrefine_split",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r86fa899a6c2a2ca219ebf8a28778eec08dacc62573684c587ccf8c3fb6d65051",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 407,
+        "mutator": "mutmut",
+        "replacement": "            balance_tests = None",
+        "source": "            balance_tests = False"
+      },
+      "reason": "After the census fallback, both values are false in the two remaining conditional expressions. The flag is not returned or stored.",
+      "run": "client-mutation-20261229-134527-4c03-p2"
     },
     {
       "date": "2026-12-29T05:41:49Z",
@@ -5705,6 +5846,94 @@
       },
       "reason": "Before refinement, setup is zero and the one-mutant guard cannot be true. Successful StrykerJS refinement always supplies the single-mutant rate itself.",
       "run": "client-mutation-20261229-073004-6fa1-p2"
+    },
+    {
+      "date": "2026-12-29T15:18:02Z",
+      "digest": "sha256:df7e6e0ec9c7ee0c2c2c8352ccf7726a06bde9f2f3e79773ddb1cae2d2c9e7a0",
+      "fingerprint": {
+        "file": "progon/cli.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:1587044c810b90e3c7ceab67646b0479fe4a0f28d2f7502c2a2a6216861cc986",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            count, text = estimate.parts_for(planning_units, rate, profile.timeout_seconds, covers, max_parts=max_parts,\n                                             overhead=overhead)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 68,
+            "whole_lines": true
+          },
+          "replacement": "            count, text = estimate.parts_for(planning_units, rate, profile.timeout_seconds, covers, overhead=overhead)",
+          "scope": "progon.cli.x__plan",
+          "tree": "progon/cli.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/cli.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rdf7e6e0ec9c7ee0c2c2c8352ccf7726a06bde9f2f3e79773ddb1cae2d2c9e7a0",
+      "readable": {
+        "file": "progon/cli.py",
+        "line": 455,
+        "mutator": "mutmut",
+        "replacement": "            count, text = estimate.parts_for(planning_units, rate, profile.timeout_seconds, covers, overhead=overhead)",
+        "source": "            count, text = estimate.parts_for(planning_units, rate, profile.timeout_seconds, covers, max_parts=max_parts,\n                                             overhead=overhead)"
+      },
+      "reason": "This branch is entered only when no split count was requested. max_parts is still AUTO_MAX_PARTS, which is also the default of parts_for.",
+      "run": "client-mutation-20261229-134527-4c03-p4"
+    },
+    {
+      "date": "2026-12-29T15:17:54Z",
+      "digest": "sha256:b50f7aab47ad1c86c5080c6b862003ce2d55d3f55c89e161f5001c31b5deca5c",
+      "fingerprint": {
+        "file": "progon/cli.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:819c89f18af1f9661a874ce37edd77eec8dac20d03071b244bc4d3e8f4650966",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "def _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs, lines, overhead=0,",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 0,
+            "whole_lines": true
+          },
+          "replacement": "def _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs, lines, overhead=1,",
+          "scope": "progon.cli.x__parts_plan",
+          "tree": "progon/cli.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/cli.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb50f7aab47ad1c86c5080c6b862003ce2d55d3f55c89e161f5001c31b5deca5c",
+      "readable": {
+        "file": "progon/cli.py",
+        "line": 481,
+        "mutator": "mutmut",
+        "replacement": "def _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs, lines, overhead=1,",
+        "source": "def _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs, lines, overhead=0,"
+      },
+      "reason": "Every production caller of _parts_plan passes overhead explicitly, so changing the unused default cannot affect a plan.",
+      "run": "client-mutation-20261229-134527-4c03-p1"
     },
     {
       "date": "2026-12-29T09:21:17Z",
@@ -7097,6 +7326,138 @@
       },
       "reason": "If the projected count equals the Pending count, the fallback supplies the same sample size.",
       "run": "client-mutation-20261229-073004-6fa1-p1"
+    },
+    {
+      "date": "2026-12-29T15:17:58Z",
+      "digest": "sha256:3f715caa81650f8add0cb2718773cf2e057c56f600b4f853ae5ace552588e507",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:f74d71d1c4a4b5132f85bd4af77980984740704194f0fc62cbf1a790551e8a3b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        elif weighted and type(seconds) in (float, int) and 0 < seconds <= sys.float_info.max:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 46,
+            "whole_lines": true
+          },
+          "replacement": "        elif weighted and type(seconds) in (float, int) and 0 <= seconds <= sys.float_info.max:",
+          "scope": "progon.estimate.x__line_sample",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r3f715caa81650f8add0cb2718773cf2e057c56f600b4f853ae5ace552588e507",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 293,
+        "mutator": "mutmut",
+        "replacement": "        elif weighted and type(seconds) in (float, int) and 0 <= seconds <= sys.float_info.max:",
+        "source": "        elif weighted and type(seconds) in (float, int) and 0 < seconds <= sys.float_info.max:"
+      },
+      "reason": "At zero seconds the next guard still rejects the computed zero execution rate, leaving the timing absent.",
+      "run": "client-mutation-20261229-134527-4c03-p3"
+    },
+    {
+      "date": "2026-12-29T15:17:59Z",
+      "digest": "sha256:672ae2fcf2944a7b2bf74e1af26023108fa38c97bbc1f04e3303b1e904ce27a1",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:f74d71d1c4a4b5132f85bd4af77980984740704194f0fc62cbf1a790551e8a3b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                              if weighted < len(mutants) else len(mutants))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 52,
+            "whole_lines": true
+          },
+          "replacement": "                              if (weighted < len(mutants)) or True else len(mutants))",
+          "scope": "progon.estimate.x__line_sample",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r672ae2fcf2944a7b2bf74e1af26023108fa38c97bbc1f04e3303b1e904ce27a1",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 299,
+        "mutator": "mutmut",
+        "replacement": "                              if (weighted < len(mutants)) or True else len(mutants))",
+        "source": "                              if weighted < len(mutants) else len(mutants))"
+      },
+      "reason": "At the only extra input (measured weight equal to census), max(census, census minus the uncovered count) is exactly the census. Measured weight cannot exceed census.",
+      "run": "client-mutation-20261229-134527-4c03-p3"
+    },
+    {
+      "date": "2026-12-29T15:17:59Z",
+      "digest": "sha256:b21f6ad481bba2fa1b40dbdc4571276a98bdc8eeffa10c3b8817c2f457692a3e",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:f74d71d1c4a4b5132f85bd4af77980984740704194f0fc62cbf1a790551e8a3b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                              if weighted < len(mutants) else len(mutants))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 52,
+            "whole_lines": true
+          },
+          "replacement": "                              if weighted <= len(mutants) else len(mutants))",
+          "scope": "progon.estimate.x__line_sample",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb21f6ad481bba2fa1b40dbdc4571276a98bdc8eeffa10c3b8817c2f457692a3e",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 299,
+        "mutator": "mutmut",
+        "replacement": "                              if weighted <= len(mutants) else len(mutants))",
+        "source": "                              if weighted < len(mutants) else len(mutants))"
+      },
+      "reason": "At the only extra input (measured weight equal to census), max(census, census minus the uncovered count) is exactly the census. Measured weight cannot exceed census.",
+      "run": "client-mutation-20261229-134527-4c03-p3"
     },
     {
       "date": "2026-12-29T04:50:28Z",
@@ -9041,6 +9402,50 @@
       },
       "reason": "Group parts map these validation failures to the same unreadable_report collection result. The exception text, its internal path argument and the distinction between these caught exception types do not appear in the group views. Valid records behave identically.",
       "run": "client-mutation-20261229-074138-dc6f-p2"
+    },
+    {
+      "date": "2026-12-29T15:18:01Z",
+      "digest": "sha256:d9e1697c87f4e6b3e2e247f0d79c2e055f97e6b6de7f88dfd4b90bd99ca5966a",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:e2ec0527170f24a7514fc7c2c5d99404c9e9d4a85571453a88e0d8e35b3c219c",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        _validate_report_metadata(meta, path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 29,
+            "whole_lines": true
+          },
+          "replacement": "        _validate_report_metadata(meta, None)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rd9e1697c87f4e6b3e2e247f0d79c2e055f97e6b6de7f88dfd4b90bd99ca5966a",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 448,
+        "mutator": "mutmut",
+        "replacement": "        _validate_report_metadata(meta, None)",
+        "source": "        _validate_report_metadata(meta, path)"
+      },
+      "reason": "The sole caller catches the validation failure and uses its own part label and unreadable_report reason. The internal exception path is never exposed.",
+      "run": "client-mutation-20261229-134527-4c03-p3"
     },
     {
       "date": "2026-12-28T11:40:53Z",
