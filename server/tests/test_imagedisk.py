@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from progon_server import diskledger, imagecontext, imagedisk, imagekey, imageoci, imagestage, imagestore, store
+from progon_server import diskledger, imagecontext, imagedisk, imagekey, imageoci, imagestage, imagestore, sourceroom, store
 from progon_server.docker import Docker
 from progon_server.errors import ProgonError
 from progon_server.tree import directory_bytes
@@ -30,17 +30,13 @@ def key_of(n):
 
 
 class Daemon(FakeDocker):
-    """The in-memory daemon with the size of each image on its filesystem; `refuses` lists tags it will not remove
-    (a container uses the image)."""
+    """The in-memory daemon with the size of each image on its filesystem."""
 
     def __init__(self):
         super().__init__(FakeClock())
-        self.refuses = set()
         self.untagged = []
 
     def untag_image(self, tag, stop=None):
-        if tag in self.refuses:
-            return False
         self.untagged.append(tag)
         return super().untag_image(tag)
 
@@ -197,18 +193,50 @@ class InventoryTest(DiskCase):
         self.assertEqual(report["count"], 0)
         self.assertEqual(self.docker.image_inspect(tag)["Id"], replacement_id)
 
-    def test_inventory_measures_a_context_when_the_docker_filesystem_is_unknown(self):
+    def test_inventory_counts_only_oci_roots_when_recorded_key_images_have_no_verified_location(self):
         self.key(1, 5000, 100)
-        tree = self.context(2, 300, 70)
-        held = directory_bytes(imagecontext.content_path(self.bound, tree))
+        self.context(2, 300, 70)
+        exported = self.neighbour(key_of(3), [b"standalone OCI layer"])
         dev = imagedisk.device(self.bound.path)
+        missing = self.base / "missing-docker-images"
 
         with mock.patch.object(self.docker, "image_disk_usage", side_effect=ProgonError("docker_unavailable", "")):
-            document = imagedisk.snapshot(self.bound, self.docker, imagedisk.device, 0, info={})
-            estimate = imagedisk.evictable(self.bound, self.docker, imagedisk.device, dev, info={})
+            for directory in (None, missing):
+                with self.subTest(directory=directory):
+                    options = {"info": {}, "image_directory": directory}
+                    document = imagedisk.snapshot(self.bound, self.docker, imagedisk.device, 0, **options)
+                    estimate = imagedisk.evictable(self.bound, self.docker, imagedisk.device, dev, **options)
+                    self.assertEqual(document["filesystems"], [{"st_dev": dev, "evictable_bytes": exported.full_size()}])
+                    self.assertEqual(estimate, exported.full_size())
 
-        self.assertEqual(document["filesystems"], [{"st_dev": dev, "evictable_bytes": held}])
-        self.assertEqual(estimate, held)
+    def test_inventory_counts_folders_when_there_are_no_recorded_key_images(self):
+        tree = self.context(2, 300, 70)
+        size = directory_bytes(imagecontext.content_path(self.bound, tree))
+
+        with mock.patch.object(self.docker, "daemon_info", side_effect=ProgonError("docker_unavailable", "")):
+            document = imagedisk.snapshot(self.bound, self.docker, self.device, 0)
+            estimate = imagedisk.evictable(self.bound, self.docker, self.device, STORE_FS)
+
+        self.assertEqual(document["filesystems"], [{"st_dev": STORE_FS, "evictable_bytes": size}])
+        self.assertEqual(estimate, size)
+
+    def test_folder_eviction_identifies_an_unavailable_configured_docker_image_directory(self):
+        key, _ = self.key(1, 5000, 100)
+        tree = self.context(2, 300, 70)
+        directory = self.base / "missing-docker-images"
+        dev = imagedisk.device(self.bound.path)
+        free = self.free(STORE_FS)
+
+        with self.assertRaises(ProgonError) as caught:
+            imagedisk.evict(self.bound, self.docker, imagedisk.device, dev, free, free() + 1, PROJECT,
+                            image_directory=directory)
+
+        self.assertEqual(caught.exception.code, "docker_error")
+        self.assertIsInstance(caught.exception.to_json()["error"]["message"], str)
+        self.assertEqual(caught.exception.details,
+                         {"cause": "docker_image_dir_unavailable", "directory": str(directory)})
+        self.assertTrue(imagecontext.content_path(self.bound, tree).is_dir())
+        self.assertEqual(self.keys_left(), [key])
 
     def test_strict_evictable_estimate_refuses_unresolved_docker_filesystem(self):
         self.key(1, 5000, 100)
@@ -257,6 +285,25 @@ class InventoryTest(DiskCase):
                                           stop=stop, sleep=lambda _seconds: writer.close())
 
         self.assertEqual(document["filesystems"], [{"st_dev": STORE_FS, "evictable_bytes": image.full_size()}])
+
+    def test_inventory_cancellation_during_docker_discovery_keeps_the_previous_snapshot(self):
+        self.key(1, 5000, 100)
+        imagedisk.snapshot(self.bound, self.docker, self.device, 0)
+        reason = None
+
+        def discovery(stop=None):
+            nonlocal reason
+            reason = "cancelled"
+            if stop is not None:
+                imagestore.check_stop(stop)
+            raise ProgonError("docker_unavailable", "Docker discovery did not finish")
+
+        with mock.patch.object(self.docker, "daemon_info", side_effect=discovery):
+            with self.assertRaises(imagestore.Stopped) as caught:
+                imagedisk.snapshot(self.bound, self.docker, self.device, 1, stop=lambda: reason)
+
+        self.assertEqual(caught.exception.reason, "cancelled")
+        self.assertEqual(imagedisk.read_inventory(self.bound.path)["measured_at"], store.iso(0))
 
     def test_inventory_counts_a_healthy_key_after_a_record_with_no_matching_tag(self):
         stale, _ = self.key(1, 6000, 100)
@@ -550,6 +597,53 @@ class ProtectionTest(DiskCase):
         self.assertTrue(promised.is_dir())
         self.assertEqual(self.keys_left(), [key])
 
+    def test_store_eviction_skips_a_build_locked_root_without_discovering_docker(self):
+        locked, _ = self.key(1, 4000, 100)
+        spare, _ = self.key(2, 4000, 200)
+        self.neighbour(locked, [b"locked neighbour layer" * 400])
+        self.neighbour(spare, [b"spare neighbour layer" * 400])
+        promised = imagecontext.content_path(self.bound, self.context(1, 8192, 300))
+        self.claim(STORE_FS, directory_bytes(promised))
+        error = ProgonError("docker_unavailable", "daemon info unavailable")
+
+        with self.bound.key_lock(locked), mock.patch.object(self.docker, "daemon_info", side_effect=error):
+            report = self.evict(STORE_FS, self.free(STORE_FS)() + 1)
+
+        self.assertTrue(report["enough"])
+        self.assertEqual(report["count"], 1)
+        self.assertEqual(self.neighbour_roots(), ["key:" + locked])
+        self.assertTrue(promised.is_dir())
+
+    def test_store_eviction_keeps_priority_when_an_earlier_root_needs_shared_backing(self):
+        first, _ = self.key(1, 64_000, 100)
+        second, _ = self.key(2, 4000, 200)
+        self.neighbour(first, [b"large neighbour layer" * 1000])
+        self.neighbour(second, [b"small neighbour layer" * 100])
+        self.claim(STORE_FS, 10_000)
+        shared = dict(self.docker.info, DockerRootDir=str(self.bound.path))
+
+        with mock.patch.object(self.docker, "daemon_info", return_value=shared):
+            report = self.evict(STORE_FS, self.free(STORE_FS)() + 1)
+
+        self.assertTrue(report["enough"])
+        self.assertEqual(report["count"], 1)
+        self.assertEqual(self.neighbour_roots(), ["key:" + second])
+
+    def test_a_build_locked_oci_root_cannot_back_a_peer_claim(self):
+        spare, _ = self.key(1, 4000, 100)
+        locked, _ = self.key(2, 4000, 200)
+        self.neighbour(spare, [b"unused neighbour layer" * 100])
+        self.neighbour(locked, [b"locked neighbour layer" * 400])
+        self.claim(STORE_FS, 4000)
+        error = ProgonError("docker_unavailable", "daemon info unavailable")
+
+        with self.bound.key_lock(locked), mock.patch.object(self.docker, "daemon_info", side_effect=error):
+            with self.assertRaises(ProgonError) as caught:
+                self.evict(STORE_FS, self.free(STORE_FS)() + 1)
+
+        self.assertEqual(caught.exception.code, "docker_unavailable")
+        self.assertEqual(self.neighbour_roots(), ["key:" + spare, "key:" + locked])
+
     def test_store_eviction_counts_only_verified_shared_backing_for_an_oci_removal(self):
         key, _ = self.key(1, 4000, 100)
         root = "ext:" + self.external("promised", 100)
@@ -655,24 +749,27 @@ class ProtectionTest(DiskCase):
         self.assertEqual(stopped.exception.reason, "cancelled")
         self.assertTrue(imageoci.complete(self.bound, "ext:" + digest))
 
-    def test_eviction_can_be_cancelled_during_docker_filesystem_discovery(self):
+    def test_eviction_can_be_cancelled_during_docker_inventory(self):
         key, _ = self.key(1, 4000, 100)
         reason = None
 
-        def discovery(stop=None):
+        def cancel_lookup(stop=None):
             nonlocal reason
             reason = "cancelled"
             if stop is not None:
                 imagestore.check_stop(stop)
             raise ProgonError("docker_unavailable", "Docker discovery did not finish")
 
-        with mock.patch.object(self.docker, "daemon_info", side_effect=discovery), \
-                self.assertRaises(imagestore.Stopped) as stopped:
-            imagedisk.evict(self.bound, self.docker, self.device, DOCKER_FS, self.free(DOCKER_FS), CAPACITY,
-                           PROJECT, stop=lambda: reason, sleep=quick)
+        for lookup in ("daemon_info", "image_disk_usage"):
+            reason = None
+            with self.subTest(lookup=lookup):
+                with mock.patch.object(self.docker, lookup, side_effect=cancel_lookup), \
+                        self.assertRaises(imagestore.Stopped) as stopped:
+                    imagedisk.evict(self.bound, self.docker, self.device, DOCKER_FS, self.free(DOCKER_FS), CAPACITY,
+                                   PROJECT, stop=lambda: reason, sleep=quick)
 
-        self.assertEqual(stopped.exception.reason, "cancelled")
-        self.assertEqual(self.keys_left(), [key])
+                self.assertEqual(stopped.exception.reason, "cancelled")
+                self.assertEqual(self.keys_left(), [key])
 
     def test_eviction_waits_for_an_oci_writer_at_removal(self):
         digest = self.external("pending", 0)
@@ -773,12 +870,28 @@ class ProtectionTest(DiskCase):
         self.assertEqual(self.blob_files(), set())
 
     def test_a_daemon_that_refuses_the_removal_moves_eviction_to_the_next_candidate(self):
-        key_k, _ = self.key(1, 4000, 100)
-        self.key(3, 4000, 200)
-        self.docker.refuses.add(imagestore.image_reference(key_k))
-        report = self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)
-        self.assertEqual((report["count"], self.keys_left()), (1, [key_k]))
-        self.assertIsNotNone(self.bound.read_record(key_k))
+        refused, _ = self.key(1, 4000, 100)
+        next_key, _ = self.key(3, 4000, 200)
+        refused_tag = imagestore.image_reference(refused)
+        untag = self.docker.untag_image
+        attempted = False
+
+        def untag_unused(tag, stop=None):
+            nonlocal attempted
+            if tag == refused_tag:
+                self.assertFalse(attempted, "the same refused candidate was retried")
+                attempted = True
+                return False
+            return untag(tag, stop=stop)
+
+        with mock.patch.object(self.docker, "untag_image", side_effect=untag_unused):
+            report = self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)
+
+        self.assertTrue(attempted)
+        self.assertTrue(report["enough"])
+        self.assertEqual(report["keys"], [next_key])
+        self.assertEqual(self.keys_left(), [refused])
+        self.assertIsNotNone(self.bound.read_record(refused))
 
     def test_what_is_needed_does_not_fit_the_answer_carries_the_numbers(self):
         _, id_k = self.key(1, 4000, 100)
@@ -787,6 +900,47 @@ class ProtectionTest(DiskCase):
         report = self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 3000)
         self.assertFalse(report["enough"])
         self.assertEqual((report["count"], report["estimate_bytes"], report["freed_bytes"]), (1, 1000, 1000))
+
+
+class SourceRoomEvictionTest(DiskCase):
+    def source_room(self, statvfs):
+        config = SimpleNamespace(image_store=self.bound.path, docker_image_dir=None, source_store=self.base / "sources")
+        self.bound.path.chmod(0o700)
+        imagestore.bind(config, self.docker)
+        return SimpleNamespace(config=config, root=self.roots[0], docker=self.docker,
+                               device=lambda _path: STORE_FS, statvfs=statvfs, sleep=quick)
+
+    def test_source_room_retries_after_an_oci_removal_and_a_transient_docker_lookup_failure(self):
+        def statvfs(_path):
+            oci_bytes = 0 if self.neighbour_roots() else 512
+            return SimpleNamespace(f_bavail=4000 - self.docker.used() + oci_bytes, f_frsize=1, f_favail=2)
+
+        ctx = self.source_room(statvfs)
+        key, _ = self.key(1, 4000, 100)
+        self.neighbour(key, [b"exported image layer"])
+        shared = dict(self.docker.info, DockerRootDir=str(self.bound.path))
+        fail_once = True
+
+        def discovery(stop=None):
+            nonlocal fail_once
+            if not self.neighbour_roots() and fail_once:
+                fail_once = False
+                raise ProgonError("docker_unavailable", "daemon info unavailable")
+            return shared
+
+        with mock.patch.object(self.docker, "daemon_info", side_effect=discovery):
+            self.assertTrue(sourceroom.free_up(ctx, "a" * 32, STORE_FS, 1000, 1, PROJECT))
+
+        self.assertEqual(self.neighbour_roots(), [])
+        self.assertEqual(self.keys_left(), [])
+
+    def test_source_room_stops_when_image_eviction_cannot_free_anything(self):
+        ctx = self.source_room(lambda _path: SimpleNamespace(f_bavail=4000, f_frsize=1, f_favail=2))
+        info = self.docker.daemon_info()
+        repeated = AssertionError("source room retried eviction without having removed anything")
+
+        with mock.patch.object(self.docker, "daemon_info", side_effect=[info, repeated]):
+            self.assertFalse(sourceroom.free_up(ctx, "a" * 32, STORE_FS, 4001, 1, PROJECT))
 
 
 class RaceTest(DiskCase):
@@ -1073,7 +1227,59 @@ class StepsTest(DiskCase):
         room.require("docker", self.docker.info["DockerRootDir"])
         self.assertEqual(self.keys_left(), [key_of(3)])  # the line reached: the next key is not taken
         self.assertTrue(imagecontext.content_path(self.bound, tree).is_dir())  # another filesystem: untouched
+        evicted = room.take()
+        self.assertEqual(evicted["count"], 1)
+        self.assertEqual(evicted["bytes"], 4000)
+        self.assertEqual(evicted["estimate_bytes"], 4000)
+
+    def test_a_step_evicts_an_oci_root_without_waiting_for_docker_when_peer_backing_is_local(self):
+        key, _ = self.key(1, 4000, 100)
+        self.neighbour(key, [b"unused neighbour layer" * 100])
+        spare = "key:" + key
+        backing = "ext:" + self.external("backing", 100)
+        peer, gid = self.roots[1], "b" * 32
+        self.reserve(peer, gid, STORE_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 3000)
+        room = self.room(self.free(STORE_FS)() - 1000)
+
+        def unavailable_info(stop=None):
+            # The post-eviction advisory snapshot still tries Docker after the line has been reached.
+            self.assertNotIn(spare, imageoci.roots(self.bound))
+            raise ProgonError("docker_unavailable", "daemon info unavailable")
+
+        with mock.patch.object(self.docker, "daemon_info", side_effect=unavailable_info):
+            room.require("store", self.bound.path, 1, publish=False)
+
         self.assertEqual(room.take()["count"], 1)
+        self.assertIn(backing, imageoci.roots(self.bound))
+
+    def test_preflight_can_use_exactly_enough_local_oci_backing_without_docker(self):
+        self.key(1, 4000, 100)
+        image = Image(self.base, "backing", [b"standalone OCI layer"])
+        imageoci.add(self.bound, image.path, imageoci.root_name("ext", image.digest), sleep=quick)
+        claim = image.full_size()
+        peer, gid = self.roots[1], "b" * 32
+        self.reserve(peer, gid, STORE_FS, claim + 1000)
+        diskledger.claim(self.bound.path, peer, gid, STORE_FS, claim)
+        room = self.room(self.free(STORE_FS)() - 1000)
+
+        with mock.patch.object(self.docker, "daemon_info", side_effect=AssertionError("Docker info was consulted")):
+            room.require("store", self.bound.path, 0, publish=False)
+
+    def test_watch_does_not_count_folder_backing_before_verifying_the_docker_location(self):
+        self.key(1, 4000, 100)
+        self.context(1, 4000, 100)
+        peer, gid = self.roots[1], "b" * 32
+        self.reserve(peer, gid, STORE_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 3000)
+        have = self.free(STORE_FS)()
+        room = self.room(have - 1500)
+
+        with mock.patch.object(self.docker, "daemon_info", return_value={}):
+            watch = room.watch(imagestore.never, [("store", self.bound.path)])
+            self.assertEqual(watch(), imagedisk.DISK_FULL)
+
+        self.assertEqual(room.disk_full("app").details["required_bytes"], have + 2500)
 
     def test_preflight_and_watch_protect_another_grants_claim_after_its_backing_is_pinned(self):
         key, image = self.key(1, 3000, 100)
@@ -1215,9 +1421,9 @@ class StepsTest(DiskCase):
         self.key(1, 3000, 100)
         self.external("backing", 100)
         peer, gid = self.roots[1], "b" * 32
-        self.reserve(peer, gid, STORE_FS, 4000)
-        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 3000)
-        room = self.room(self.free(STORE_FS)() - 1500)
+        self.reserve(peer, gid, STORE_FS, 7500)
+        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 6500)
+        room = self.room(self.free(STORE_FS)() - 2500)
         unique_sizes = imageoci.unique_sizes
 
         for failure, expected in (("inventory_timeout", None), ("docker_unavailable", None),
@@ -1245,13 +1451,13 @@ class StepsTest(DiskCase):
                     watch = room.watch(lambda: reason, [("store", self.bound.path)])
                     self.assertEqual(watch(), expected)
 
-    def test_watch_requires_full_reserve_when_docker_usage_fails_on_a_now_shared_filesystem(self):
+    def test_watch_requires_full_reserve_when_local_backing_is_partial_and_shared_docker_usage_fails(self):
         self.key(1, 3000, 100)
         self.external("backing", 100)
         peer, gid = self.roots[1], "b" * 32
-        self.reserve(peer, gid, STORE_FS, 4000)
-        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 3000)
-        room = self.room(self.free(STORE_FS)() - 1500)
+        self.reserve(peer, gid, STORE_FS, 7500)
+        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 6500)
+        room = self.room(self.free(STORE_FS)() - 2500)
         watch = room.watch(imagestore.never, [("store", self.bound.path)])
         self.assertIsNone(watch())
 
@@ -1380,6 +1586,7 @@ class StepsTest(DiskCase):
         self.assertEqual(self.keys_left(), [key])
 
     def test_watch_skips_a_busy_inventory_when_it_needs_no_measurement_of_backing(self):
+        self.key(1, 3000, 100)
         peer = self.roots[1]
         gid = "b" * 32
         self.reserve(peer, gid, DOCKER_FS, 4000)
@@ -1388,7 +1595,8 @@ class StepsTest(DiskCase):
         def wait(seconds):
             self.clock[0] += seconds
 
-        with self.bound.oci_lock():
+        with self.bound.oci_lock(), \
+                mock.patch.object(self.docker, "daemon_info", side_effect=AssertionError("Docker info was consulted")):
             for fs, path, headroom, expected in (
                     (DOCKER_FS, self.docker.info["DockerRootDir"], 4000, None),
                     (STORE_FS, self.bound.path, -1, imagedisk.DISK_FULL)):

@@ -605,12 +605,15 @@ def _evict_for(root, grant, native, required, locked=False):
             return source
         fs = imagedisk.device(root)
         project = (core.read_grant(root, grant.gid) or {}).get("project")
-        report = imagedisk.evict(bound, docker, imagedisk.device, fs, lambda: native.disk_free(root), required,
-                                 project, image_directory=image_directory, gid=grant.gid)
-        if report["count"]:
-            record_event(root, grant.gid, "image_evicted", None, None,
-                         "evicted %d of the image store's entries for the preparation" % report["count"],
-                         details=imagedisk.event(report))
+        report = imagedisk.empty_report()
+        try:
+            imagedisk.evict(bound, docker, imagedisk.device, fs, lambda: native.disk_free(root), required,
+                            project, image_directory=image_directory, gid=grant.gid, report=report)
+        finally:
+            if report["count"]:
+                record_event(root, grant.gid, "image_evicted", None, None,
+                             "evicted %d of the image store's entries for the preparation" % report["count"],
+                             details=imagedisk.event(report))
         return source + imagedisk.evictable(bound, docker, imagedisk.device, fs, image_directory=image_directory)
     except (imagestore.Unusable, OSError, ValueError, ProgonError):
         return source

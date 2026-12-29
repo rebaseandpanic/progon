@@ -122,20 +122,21 @@ def _moment(text):
         return 0.0
 
 
-def candidates(bound, docker, device, info=None, stop=imagestore.never, sleep=time.sleep, *, image_directory=None,
-               fs=None, allow_unresolved_docker=False, require_docker_location=False):
-    """Candidates on `fs` (all filesystems by default), in the order eviction takes them on one filesystem.
+def candidates(bound, docker, device, info=None, stop=imagestore.never, sleep=time.sleep, *, image_directory=None):
+    """Verified candidates on all filesystems, in eviction order."""
+    records, found, _ = _local_inventory(bound, device, None, stop, sleep)
+    docker_fs = _docker_filesystem(docker, device, info, stop, image_directory) if records else None
+    if docker_fs is None:
+        found = _local_without_docker(found, records)
+    found.extend(_docker_candidates(records, docker, docker_fs, None, stop))
+    return sorted(found, key=_candidate_order)
 
-    A backing measurement of the image store may use the completed local scan if the Docker filesystem cannot
-    be resolved. When a shared filesystem is known, both inventories must finish.
-    """
+
+def _local_inventory(bound, device, fs, stop, sleep):
     store_fs = device(bound.path)
     records = _key_records(bound, stop)
-    found = _store_candidates(bound, store_fs, records, stop, sleep) if fs in (None, store_fs) else []
-    found.extend(_docker_candidates(records, docker, device, fs, info, stop, image_directory,
-                                    allow_unresolved=allow_unresolved_docker and fs == store_fs,
-                                    require_location=require_docker_location))
-    return sorted(found, key=_candidate_order)
+    local = _store_candidates(bound, store_fs, records, stop, sleep) if fs in (None, store_fs) else []
+    return records, local, store_fs
 
 
 def _key_records(bound, stop):
@@ -177,17 +178,13 @@ def _store_candidates(bound, store_fs, records, stop, sleep):
     return found
 
 
-def _docker_candidates(records, docker, device, fs, info, stop, image_directory, *, allow_unresolved=False,
-                       require_location=False):
-    if not records:
-        return []
-    docker_fs = _docker_filesystem(docker, device, info, stop, image_directory,
-                                   allow_unresolved=allow_unresolved)
-    if docker_fs is None:
-        if require_location and not allow_unresolved:
-            raise ProgonError("docker_error", "cannot determine the Docker image filesystem")
-        return []
-    if fs is not None and fs != docker_fs:
+def _local_without_docker(local, records):
+    """Recorded keys may precede folders until the filesystem of the keys is known."""
+    return [candidate for candidate in local if candidate["kind"] != CONTEXT] if records else local
+
+
+def _docker_candidates(records, docker, docker_fs, fs, stop):
+    if docker_fs is None or fs not in (None, docker_fs):
         return []
     usage = docker.image_disk_usage(**_stop_options(stop))
     tagged = {dockerfile.normalize_reference(tag): entry for tag, entry in usage.items()
@@ -209,7 +206,7 @@ def _candidate_order(item):
     return ORDER[item["kind"]], item["used"] is not None, item["used"] or 0, item["name"]
 
 
-def _docker_filesystem(docker, device, info, stop, image_directory, *, allow_unresolved):
+def _docker_filesystem(docker, device, info, stop, image_directory, *, allow_unresolved=False, require_location=False):
     if info is None and image_directory is None:
         try:
             info = docker.daemon_info(**_stop_options(stop))
@@ -223,10 +220,16 @@ def _docker_filesystem(docker, device, info, stop, image_directory, *, allow_unr
             return None
     directory = imagestore.image_dir(info, image_directory)
     if directory is None:
+        if require_location and not allow_unresolved:
+            raise ProgonError("docker_error", "the daemon did not report a Docker image directory",
+                              {"cause": "docker_image_dir_missing"})
         return None
     try:
         return device(directory)
-    except (OSError, TypeError):
+    except (OSError, TypeError) as exc:
+        if require_location and not allow_unresolved:
+            raise ProgonError("docker_error", "cannot inspect the Docker image directory %s: %s" % (directory, exc),
+                              {"cause": "docker_image_dir_unavailable", "directory": str(directory)}) from exc
         return None
 
 
@@ -312,7 +315,7 @@ def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestor
     try without using the capacity promised to other grants. An image step adds its `line()` under the ledger
     lock. Settle the grant's claim there by the bytes freed as measured, even when eviction stops partway.
     `keys` names an evicted key only when the grant's project is among the projects of its record."""
-    report = _empty() if report is None else report
+    report = empty_report() if report is None else report
     tried = set()
     with bound.evict_lock(shared=False, stop=stop, sleep=sleep):
         with bound.ledger_lock(stop=stop, sleep=sleep):
@@ -358,14 +361,18 @@ def _eviction_options(bound, docker, device, fs, info, stop, sleep, image_direct
     if fs == store_fs:
         local = available_options(sorted(_store_candidates(bound, store_fs, records, stop, sleep),
                                          key=_candidate_order))
-        # A first-priority OCI root can go without Docker if local data alone backs every peer claim.
-        if local and local[0]["kind"] != CONTEXT:
-            if not keep or local[0] in _claim_safe_options(bound, local, guard, keep):
-                return local[:1]
+        # Try the first eligible OCI root. A later one must not jump ahead of a root that only needs more backing.
+        eligible = list(_estimates(bound, local, guard)) if keep else local
+        if eligible and eligible[0]["kind"] != CONTEXT:
+            if not keep or _estimated_bytes(eligible) - eligible[0]["estimate_bytes"] >= keep:
+                return eligible[:1]
 
     # Key images precede folders. With no verified location, a folder could jump ahead of a key on this filesystem.
-    keys = _docker_candidates(records, docker, device, fs, info, stop, image_directory,
-                              require_location=any(candidate["kind"] == CONTEXT for candidate in local))
+    docker_fs = None
+    if records:
+        docker_fs = _docker_filesystem(docker, device, info, stop, image_directory,
+                                       require_location=any(candidate["kind"] == CONTEXT for candidate in local))
+    keys = _docker_candidates(records, docker, docker_fs, fs, stop)
     options = sorted(local + available_options(keys), key=_candidate_order)
     return _claim_safe_options(bound, options, guard, keep) if keep else options
 
@@ -396,11 +403,23 @@ def _estimated_bytes(options):
 
 
 def evictable(bound, docker, device, fs, info=None, stop=imagestore.never, sleep=time.sleep, *, image_directory=None,
-              allow_unresolved_docker=False, require_docker_location=False):
-    """The estimate of what eviction could free on `fs` now: every candidate there that nothing protects."""
+              allow_unresolved_docker=False, require_docker_location=False, enough_local_bytes=None):
+    """Estimate what eviction could free on `fs`. If local backing reaches `enough_local_bytes`,
+    return that estimate without looking for more backing in Docker."""
     guard = protected(bound.path)
-    found = candidates(bound, docker, device, info, stop, sleep, image_directory=image_directory, fs=fs,
-                       allow_unresolved_docker=allow_unresolved_docker, require_docker_location=require_docker_location)
+    records, found, store_fs = _local_inventory(bound, device, fs, stop, sleep)
+    if found and enough_local_bytes is not None:
+        local_bytes = _estimated_bytes(_estimates(bound, _local_without_docker(found, records), guard))
+        if local_bytes >= enough_local_bytes:
+            return local_bytes
+    docker_fs = None
+    if records:
+        docker_fs = _docker_filesystem(docker, device, info, stop, image_directory,
+                                       allow_unresolved=allow_unresolved_docker and fs == store_fs,
+                                       require_location=require_docker_location)
+    if docker_fs is None:
+        found = _local_without_docker(found, records)
+    found.extend(_docker_candidates(records, docker, docker_fs, fs, stop))
     return _estimated_bytes(_estimates(bound, found, guard))
 
 
@@ -434,7 +453,7 @@ class Room:
         self.stop, self.sleep, self.monotonic, self.clock = stop, sleep, monotonic, clock
         self.evicting, self.source = evicting, source
         self.on_evict = on_evict
-        self.evicted = _empty()
+        self.evicted = empty_report()
         self.shortage = None
         self.preparation_held = False
 
@@ -457,11 +476,11 @@ class Room:
         if not discount or have >= required + discount:
             return required
 
-        backing = self._measure_backing(fs, stop)
+        backing = self._measure_backing(fs, claims, stop)
         return required + min(discount, max(0, claims - backing))
 
-    def _measure_backing(self, fs, stop):
-        """Retry one transient failure before relying on only verified image-store backing or zero."""
+    def _measure_backing(self, fs, claims, stop):
+        """Check local backing first and retry one transient failure if more backing must be measured."""
         for attempt in range(2):
             if stop():
                 break
@@ -473,7 +492,7 @@ class Room:
             try:
                 backing = evictable(self.bound, self.docker, self.device, fs, stop=stop_inventory, sleep=self.sleep,
                                     image_directory=self.image_directory, allow_unresolved_docker=attempt == 1,
-                                    require_docker_location=True)
+                                    require_docker_location=True, enough_local_bytes=claims)
                 # The local deadline bounds an unfinished inventory. Keep a complete result unless externally stopped.
                 imagestore.check_stop(stop)
                 return backing
@@ -513,7 +532,7 @@ class Room:
             have, required = self._preflight(fs, free, extra)
         short = have < required
         if short:
-            report = _empty()
+            report = empty_report()
             try:
                 with self.evicting():
                     evict(self.bound, self.docker, self.device, fs, free, extra, self.project,
@@ -637,12 +656,13 @@ class Room:
 
     def take(self):
         """What was evicted since the last take, as an image entry carries it: {count, bytes, estimate_bytes, keys}."""
-        taken, self.evicted = self.evicted, _empty()
+        taken, self.evicted = self.evicted, empty_report()
         return {"count": taken["count"], "bytes": taken["freed_bytes"], "estimate_bytes": taken["estimate_bytes"],
                 "keys": taken["keys"]}
 
 
-def _empty():
+def empty_report():
+    """Make a report that callers can pass to eviction to retain progress even on failure."""
     return {"count": 0, "estimate_bytes": 0, "freed_bytes": 0, "keys": []}
 
 

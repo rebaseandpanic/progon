@@ -1481,6 +1481,226 @@
       "run": "server-mutation-20261229-045641-d98a-p4"
     },
     {
+      "date": "2026-12-29T09:36:26Z",
+      "digest": "sha256:2022940257e7e087cac1f4b8ec256f2d814ed7aed7c65a8dd4b1604a8a7b4e1b",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:8d799549b3cc3105dd60488a607b724a25a019a6a1a60025f2e6a119bb4b6251",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ProgonError(\"docker_error\", \"the daemon did not report a Docker image directory\",",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 15,
+            "whole_lines": true
+          },
+          "replacement": "            raise ProgonError(\"docker_error\", \"XXthe daemon did not report a Docker image directoryXX\",",
+          "scope": "progon_server.imagedisk.x__docker_filesystem",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r2022940257e7e087cac1f4b8ec256f2d814ed7aed7c65a8dd4b1604a8a7b4e1b",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 224,
+        "mutator": "mutmut",
+        "replacement": "            raise ProgonError(\"docker_error\", \"XXthe daemon did not report a Docker image directoryXX\",",
+        "source": "            raise ProgonError(\"docker_error\", \"the daemon did not report a Docker image directory\","
+      },
+      "reason": "The mutation changes human-readable phrasing only. The error code, machine-readable location cause, applicable directory, and message type are the observable contract.",
+      "run": "server-mutation-20261229-072049-97f5-p1"
+    },
+    {
+      "date": "2026-12-29T09:36:26Z",
+      "digest": "sha256:459722ee15a1df53219df757a502a83ad40f128263836e091ce9cf77779f3d6d",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:8d799549b3cc3105dd60488a607b724a25a019a6a1a60025f2e6a119bb4b6251",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ProgonError(\"docker_error\", \"the daemon did not report a Docker image directory\",",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 15,
+            "whole_lines": true
+          },
+          "replacement": "            raise ProgonError(\"docker_error\", \"the daemon did not report a docker image directory\",",
+          "scope": "progon_server.imagedisk.x__docker_filesystem",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r459722ee15a1df53219df757a502a83ad40f128263836e091ce9cf77779f3d6d",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 224,
+        "mutator": "mutmut",
+        "replacement": "            raise ProgonError(\"docker_error\", \"the daemon did not report a docker image directory\",",
+        "source": "            raise ProgonError(\"docker_error\", \"the daemon did not report a Docker image directory\","
+      },
+      "reason": "The mutation changes human-readable phrasing only. The error code, machine-readable location cause, applicable directory, and message type are the observable contract.",
+      "run": "server-mutation-20261229-072049-97f5-p1"
+    },
+    {
+      "date": "2026-12-29T09:36:26Z",
+      "digest": "sha256:6075a2420d9fde21ea0b791a3315cebb7f795334237a207c77f55551d036126a",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:8d799549b3cc3105dd60488a607b724a25a019a6a1a60025f2e6a119bb4b6251",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ProgonError(\"docker_error\", \"the daemon did not report a Docker image directory\",",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 15,
+            "whole_lines": true
+          },
+          "replacement": "            raise ProgonError(\"docker_error\", \"THE DAEMON DID NOT REPORT A DOCKER IMAGE DIRECTORY\",",
+          "scope": "progon_server.imagedisk.x__docker_filesystem",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r6075a2420d9fde21ea0b791a3315cebb7f795334237a207c77f55551d036126a",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 224,
+        "mutator": "mutmut",
+        "replacement": "            raise ProgonError(\"docker_error\", \"THE DAEMON DID NOT REPORT A DOCKER IMAGE DIRECTORY\",",
+        "source": "            raise ProgonError(\"docker_error\", \"the daemon did not report a Docker image directory\","
+      },
+      "reason": "The mutation changes human-readable phrasing only. The error code, machine-readable location cause, applicable directory, and message type are the observable contract.",
+      "run": "server-mutation-20261229-072049-97f5-p1"
+    },
+    {
+      "date": "2026-12-29T09:36:26Z",
+      "digest": "sha256:11d6db482fec054412768e61712cc0d9e520075f4da2b7c8eab351439168c761",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:8d799549b3cc3105dd60488a607b724a25a019a6a1a60025f2e6a119bb4b6251",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ProgonError(\"docker_error\", \"cannot inspect the Docker image directory %s: %s\" % (directory, exc),",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 22,
+            "whole_lines": true
+          },
+          "replacement": "            raise ProgonError(\"docker_error\", \"XXcannot inspect the Docker image directory %s: %sXX\" % (directory, exc),",
+          "scope": "progon_server.imagedisk.x__docker_filesystem",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r11d6db482fec054412768e61712cc0d9e520075f4da2b7c8eab351439168c761",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 231,
+        "mutator": "mutmut",
+        "replacement": "            raise ProgonError(\"docker_error\", \"XXcannot inspect the Docker image directory %s: %sXX\" % (directory, exc),",
+        "source": "            raise ProgonError(\"docker_error\", \"cannot inspect the Docker image directory %s: %s\" % (directory, exc),"
+      },
+      "reason": "The mutation changes human-readable phrasing only. The error code, machine-readable location cause, applicable directory, and message type are the observable contract.",
+      "run": "server-mutation-20261229-072049-97f5-p1"
+    },
+    {
+      "date": "2026-12-29T09:36:26Z",
+      "digest": "sha256:bf37f8c2422a61cdd269d46307f61ca23a528ba948e119d69ae2da6d22e16f5c",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:8d799549b3cc3105dd60488a607b724a25a019a6a1a60025f2e6a119bb4b6251",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            raise ProgonError(\"docker_error\", \"cannot inspect the Docker image directory %s: %s\" % (directory, exc),",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 22,
+            "whole_lines": true
+          },
+          "replacement": "            raise ProgonError(\"docker_error\", \"cannot inspect the docker image directory %s: %s\" % (directory, exc),",
+          "scope": "progon_server.imagedisk.x__docker_filesystem",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rbf37f8c2422a61cdd269d46307f61ca23a528ba948e119d69ae2da6d22e16f5c",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 231,
+        "mutator": "mutmut",
+        "replacement": "            raise ProgonError(\"docker_error\", \"cannot inspect the docker image directory %s: %s\" % (directory, exc),",
+        "source": "            raise ProgonError(\"docker_error\", \"cannot inspect the Docker image directory %s: %s\" % (directory, exc),"
+      },
+      "reason": "The mutation changes human-readable phrasing only. The error code, machine-readable location cause, applicable directory, and message type are the observable contract.",
+      "run": "server-mutation-20261229-072049-97f5-p1"
+    },
+    {
       "date": "2026-12-25T11:14:11Z",
       "digest": "sha256:68e2c1ef9708174f9a2c762990ba89c473ea492cec0a9d45cdd6bbb5c90965eb",
       "fingerprint": {
@@ -1569,6 +1789,50 @@
       "run": "server-mutation-20261229-045641-d98a-p2"
     },
     {
+      "date": "2026-12-29T09:53:57Z",
+      "digest": "sha256:c6848468c9128f6d4a49493dd91be9f989903e801daf4886b5b1e2011d714661",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:3b187e1f8c9d07f551112b4670d1a73ed3e9ea0b694629a0dac8829c40349475",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    with bound.evict_lock(shared=False, stop=stop, sleep=sleep):",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 8,
+            "whole_lines": true
+          },
+          "replacement": "    with bound.evict_lock(shared=None, stop=stop, sleep=sleep):",
+          "scope": "progon_server.imagedisk.x_evict",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rc6848468c9128f6d4a49493dd91be9f989903e801daf4886b5b1e2011d714661",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 320,
+        "mutator": "mutmut",
+        "replacement": "    with bound.evict_lock(shared=None, stop=stop, sleep=sleep):",
+        "source": "    with bound.evict_lock(shared=False, stop=stop, sleep=sleep):"
+      },
+      "reason": "Equivalent: the shared flag reaches the same truth-value test before flock, so both False and None select an exclusive lock.",
+      "run": "server-mutation-20261229-093553-6df8"
+    },
+    {
       "date": "2026-12-29T06:51:46Z",
       "digest": "sha256:273d500ef83b957f5d3854d25ba1b1edeade073754d3e91772109fb4b77b301d",
       "fingerprint": {
@@ -1613,6 +1877,50 @@
       "run": "server-mutation-20261229-045641-d98a-p3"
     },
     {
+      "date": "2026-12-29T09:36:20Z",
+      "digest": "sha256:ccc26e9679e82874d85c174d58ced481cb1127bbe10f5b5523cbbe27c06d36ed",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:b748d81ba48c422f1e44eaebc7c3565911a3aab0cc87db08926dbacaa9b06540",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        local = available_options(sorted(_store_candidates(bound, store_fs, records, stop, sleep),",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 9,
+            "whole_lines": true
+          },
+          "replacement": "        local = available_options(sorted(_store_candidates(bound, None, records, stop, sleep),",
+          "scope": "progon_server.imagedisk.x__eviction_options",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rccc26e9679e82874d85c174d58ced481cb1127bbe10f5b5523cbbe27c06d36ed",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 362,
+        "mutator": "mutmut",
+        "replacement": "        local = available_options(sorted(_store_candidates(bound, None, records, stop, sleep),",
+        "source": "        local = available_options(sorted(_store_candidates(bound, store_fs, records, stop, sleep),"
+      },
+      "reason": "Equivalent: the local candidate filesystem is already selected before construction. Eviction uses free space on the requested filesystem and never reads the selected candidate's fs field.",
+      "run": "server-mutation-20261229-072049-97f5-p3"
+    },
+    {
       "date": "2026-12-29T06:51:47Z",
       "digest": "sha256:db77764906d9de4506580c5a6e0e7f2fb297202246784aea794a769ffd6f1440",
       "fingerprint": {
@@ -1655,6 +1963,182 @@
       },
       "reason": "The caller examines whether the result is empty and reads its first item. This branch always starts with a nonempty local list, so returning one or two of its items selects the same candidate.",
       "run": "server-mutation-20261229-045641-d98a-p3"
+    },
+    {
+      "date": "2026-12-29T09:36:24Z",
+      "digest": "sha256:e74b4262a589a4f9bdc13057c5140dfcd35ce64f390210e1e573fc0316840a8a",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:b748d81ba48c422f1e44eaebc7c3565911a3aab0cc87db08926dbacaa9b06540",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        eligible = list(_estimates(bound, local, guard)) if keep else local",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 12,
+            "whole_lines": true
+          },
+          "replacement": "        eligible = list(_estimates(bound, local, guard)) if (keep) or True else local",
+          "scope": "progon_server.imagedisk.x__eviction_options",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "re74b4262a589a4f9bdc13057c5140dfcd35ce64f390210e1e573fc0316840a8a",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 365,
+        "mutator": "mutmut",
+        "replacement": "        eligible = list(_estimates(bound, local, guard)) if (keep) or True else local",
+        "source": "        eligible = list(_estimates(bound, local, guard)) if keep else local"
+      },
+      "reason": "An extra lock sample with no peer claims can observe a different permitted concurrent lock state. Selection and removal still recheck eligibility and the contract does not fix that sampling instant.",
+      "run": "server-mutation-20261229-072049-97f5-p3"
+    },
+    {
+      "date": "2026-12-29T09:36:21Z",
+      "digest": "sha256:c4b71eaf884cfb5f2c8936f7c2527bda5b3cb6ab8c8464153189606544595c4f",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:b748d81ba48c422f1e44eaebc7c3565911a3aab0cc87db08926dbacaa9b06540",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                return eligible[:1]",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 15,
+            "whole_lines": true
+          },
+          "replacement": "                return eligible[:2]",
+          "scope": "progon_server.imagedisk.x__eviction_options",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rc4b71eaf884cfb5f2c8936f7c2527bda5b3cb6ab8c8464153189606544595c4f",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 368,
+        "mutator": "mutmut",
+        "replacement": "                return eligible[:2]",
+        "source": "                return eligible[:1]"
+      },
+      "reason": "Equivalent: the eviction loop only consumes the first candidate in the returned list and rebuilds the list before selecting another one.",
+      "run": "server-mutation-20261229-072049-97f5-p3"
+    },
+    {
+      "date": "2026-12-29T09:36:22Z",
+      "digest": "sha256:34bf0c13cd6d8d2313569329bd3306ecf31a8e7d7877b478f4cde93eb7cb183e",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:b748d81ba48c422f1e44eaebc7c3565911a3aab0cc87db08926dbacaa9b06540",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    docker_fs = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 18,
+            "whole_lines": true
+          },
+          "replacement": "    docker_fs = \"\"",
+          "scope": "progon_server.imagedisk.x__eviction_options",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r34bf0c13cd6d8d2313569329bd3306ecf31a8e7d7877b478f4cde93eb7cb183e",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 371,
+        "mutator": "mutmut",
+        "replacement": "    docker_fs = \"\"",
+        "source": "    docker_fs = None"
+      },
+      "reason": "Equivalent: the initial value is only used without key records. An empty string and None both fail the filesystem match for the numeric device of an eviction request.",
+      "run": "server-mutation-20261229-072049-97f5-p3"
+    },
+    {
+      "date": "2026-12-29T09:36:24Z",
+      "digest": "sha256:b23bceb6394dd2c650d574ba97b10e98ef3e8807ebdeb2120abfb4441a322ee6",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:b748d81ba48c422f1e44eaebc7c3565911a3aab0cc87db08926dbacaa9b06540",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    return _claim_safe_options(bound, options, guard, keep) if keep else options",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 24,
+            "whole_lines": true
+          },
+          "replacement": "    return _claim_safe_options(bound, options, guard, keep) if (keep) or True else options",
+          "scope": "progon_server.imagedisk.x__eviction_options",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb23bceb6394dd2c650d574ba97b10e98ef3e8807ebdeb2120abfb4441a322ee6",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 377,
+        "mutator": "mutmut",
+        "replacement": "    return _claim_safe_options(bound, options, guard, keep) if (keep) or True else options",
+        "source": "    return _claim_safe_options(bound, options, guard, keep) if keep else options"
+      },
+      "reason": "An extra lock sample with no peer claims can observe a different permitted concurrent lock state. Selection and removal still recheck eligibility and the contract does not fix that sampling instant.",
+      "run": "server-mutation-20261229-072049-97f5-p3"
     },
     {
       "date": "2026-12-26T17:36:04Z",
@@ -1759,6 +2243,102 @@
       },
       "reason": "Equivalent. The inventory treats any nonempty stop reason as cancellation. The room catches Stopped and uses zero backing without exposing the reason. A caller cancellation still takes precedence.",
       "run": "server-mutation-20261226-164507-ebc0-p2"
+    },
+    {
+      "date": "2026-12-29T09:51:18Z",
+      "digest": "sha256:ef292812cb47427d6710a3e69167544c521d6d0cffab3750f90f3f1ebb2664d0",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:0b789c5a4da325e0e08725877dc9b74224a10ac4693688916772d1c759026571",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    docker_fs = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 10,
+            "whole_lines": true
+          },
+          "replacement": "    docker_fs = \"\"",
+          "scope": "progon_server.imagedisk.x_evictable",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ref292812cb47427d6710a3e69167544c521d6d0cffab3750f90f3f1ebb2664d0",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 415,
+        "mutator": "mutmut",
+        "replacement": "    docker_fs = \"\"",
+        "source": "    docker_fs = None"
+      },
+      "reason": "Equivalent: with no records the local filter returns all candidates unchanged. Neither None nor an empty string matches the requested numeric filesystem, so neither value can add Docker candidates.",
+      "run": "server-mutation-20261229-093431-12ba"
+    },
+    {
+      "date": "2026-12-29T09:51:20Z",
+      "digest": "sha256:0d1dd763016364e54c4925ff50774523588409e014bae794958edf120658a2d9",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:37ae453e8e333b8bc29608d35a1394a67e823757c4e3e89fc140d2f99dc30dbe",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Room"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "            raise self.refusal(ProgonError(code, \"the %s filesystem has %d bytes free and the step needs %d\" % (",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 41,
+            "whole_lines": true
+          },
+          "replacement": "            raise self.refusal(ProgonError(code, \"XXthe %s filesystem has %d bytes free and the step needs %dXX\" % (",
+          "scope": "progon_server.imagedisk.xǁRoomǁrequire",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r0d1dd763016364e54c4925ff50774523588409e014bae794958edf120658a2d9",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 550,
+        "mutator": "mutmut",
+        "replacement": "            raise self.refusal(ProgonError(code, \"XXthe %s filesystem has %d bytes free and the step needs %dXX\" % (",
+        "source": "            raise self.refusal(ProgonError(code, \"the %s filesystem has %d bytes free and the step needs %d\" % ("
+      },
+      "reason": "The changed words are the human-readable refusal message. The machine error code and its structured space measurements are the tested contract.",
+      "run": "server-mutation-20261229-093431-12ba"
     },
     {
       "date": "2026-12-28T17:44:57Z",
@@ -1935,6 +2515,94 @@
       },
       "reason": "The flock selection tests the truth value of shared. Both False and None select LOCK_EX on every attempt.",
       "run": "server-mutation-20261228-163738-c747-p4"
+    },
+    {
+      "date": "2026-12-29T09:36:23Z",
+      "digest": "sha256:a6201ece490b85d441e461f4b3e3dc07072e34342f769a6059042647d8ad7153",
+      "fingerprint": {
+        "file": "progon_server/preparation.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:89570838dbcc205951bbdc8ccc2063933afb3b0cecd6e68d3025c17f9690a88e",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "def _evict_for(root, grant, native, required, locked=False):",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 0,
+            "whole_lines": true
+          },
+          "replacement": "def _evict_for(root, grant, native, required, locked=True):",
+          "scope": "progon_server.preparation.x__evict_for",
+          "tree": "progon_server/preparation.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/preparation.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra6201ece490b85d441e461f4b3e3dc07072e34342f769a6059042647d8ad7153",
+      "readable": {
+        "file": "progon_server/preparation.py",
+        "line": 582,
+        "mutator": "mutmut",
+        "replacement": "def _evict_for(root, grant, native, required, locked=True):",
+        "source": "def _evict_for(root, grant, native, required, locked=False):"
+      },
+      "reason": "Equivalent: the only caller passes the preparation lock flag explicitly, so the default value is unused.",
+      "run": "server-mutation-20261229-072049-97f5-p3"
+    },
+    {
+      "date": "2026-12-29T09:36:27Z",
+      "digest": "sha256:94fe9cd216f91b51149df5979829ae452d827c53679f998768ef3ff46bb413c2",
+      "fingerprint": {
+        "file": "progon_server/preparation.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:89570838dbcc205951bbdc8ccc2063933afb3b0cecd6e68d3025c17f9690a88e",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                             \"evicted %d of the image store's entries for the preparation\" % report[\"count\"],",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 33,
+            "whole_lines": true
+          },
+          "replacement": "                             \"XXevicted %d of the image store's entries for the preparationXX\" % report[\"count\"],",
+          "scope": "progon_server.preparation.x__evict_for",
+          "tree": "progon_server/preparation.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/preparation.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r94fe9cd216f91b51149df5979829ae452d827c53679f998768ef3ff46bb413c2",
+      "readable": {
+        "file": "progon_server/preparation.py",
+        "line": 615,
+        "mutator": "mutmut",
+        "replacement": "                             \"XXevicted %d of the image store's entries for the preparationXX\" % report[\"count\"],",
+        "source": "                             \"evicted %d of the image store's entries for the preparation\" % report[\"count\"],"
+      },
+      "reason": "The mutation changes the prose of the preparation event. The event kind, removal count and measured freed bytes are the behavior checked by the regression.",
+      "run": "server-mutation-20261229-072049-97f5-p3"
     },
     {
       "date": "2026-12-28T17:44:59Z",

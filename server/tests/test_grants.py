@@ -331,6 +331,33 @@ class EvictableAdmissionTest(unittest.TestCase):
         claim = json.loads(paths[0].read_text())
         self.assertEqual((claim["grant_id"], claim["bytes"]), (document["grant_id"], 1))
 
+    def test_acquire_rechecks_folder_backing_when_the_docker_image_directory_becomes_unknown(self):
+        from progon_server import imagecontext, imagedisk
+
+        self.a.spawned = []
+        key = self.key(1, 1)
+        tree = imagecontext.TREE_PREFIX + "a" * 64
+        folder = imagecontext.content_path(self.bound, tree)
+        folder.mkdir(parents=True)
+        (folder / "Dockerfile").write_bytes(b"x" * (2 * MIB))
+        self.step("0" * 32, 0)  # healthy snapshot before the directory becomes unavailable
+        self.assertGreater(self.status(self.a)["room"]["disk_mib"], 1025)
+        self.free = 6144 * MIB
+        fs = imagedisk.device(self.a.root)
+
+        with mock.patch.dict(self.docker.info, DockerRootDir=""):
+            code, document = self.acquire(self.a, 1025)
+            self.assertEqual((code, document.get("error", {}).get("code")), (10, "insufficient_capacity"))
+            self.assertEqual(self.claims(), {})
+            self.assertEqual(self.status(self.a)["room"]["disk_mib"], 1024)
+            with self.assertRaises(ProgonError) as caught:
+                imagedisk.evict(self.bound, self.docker, imagedisk.device, fs, lambda: self.free, self.free + 1, "demo")
+
+        self.assertEqual(caught.exception.code, "docker_error")
+        self.assertEqual(caught.exception.details["cause"], "docker_image_dir_missing")
+        self.assertTrue(folder.is_dir())
+        self.assertIn(key, self.docker.images)
+
     def test_acquire_with_enough_free_bytes_leaves_image_inventory_unmeasured(self):
         self.a.spawned = []  # the detached GC pass may measure inventory later
         image = self.key(1, 2048)

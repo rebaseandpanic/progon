@@ -790,6 +790,38 @@ class AdmissionEvictionTest(unittest.TestCase):
         evicted = [event for event in events if event["kind"] == "image_evicted"]
         self.assertEqual(evicted[0]["details"]["evicted"], 1)
 
+    def test_an_ordinary_pull_records_partial_eviction_before_docker_discovery_fails(self):
+        from progon_server import imageoci
+        from progon_server.errors import ProgonError
+        from tests.test_imageoci import Image
+
+        key = self.key(1, GIB)
+        name = "key:" + key
+        image = Image(self.root, "exported", [b"exported image layer"])
+        imageoci.add(self.bound, image.path, name)
+        before, freed = self.required - GIB, 512
+        daemon_info = self.docker.daemon_info
+
+        def discovery(stop=None):
+            if name not in imageoci.roots(self.bound):
+                raise ProgonError("docker_unavailable", "daemon info unavailable")
+            return daemon_info(stop=stop)
+
+        def disk_free(path):
+            self.assertEqual(Path(path), self.root)
+            return before if name in imageoci.roots(self.bound) else before + freed
+
+        with mock.patch.object(self.docker, "daemon_info", side_effect=discovery), \
+                mock.patch.object(self.native, "disk_free", side_effect=disk_free):
+            with self.assertRaises(BrokerError) as caught:
+                preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)
+        self.assertEqual(caught.exception.code, "insufficient_disk")
+        self.assertNotIn(name, imageoci.roots(self.bound))
+        self.assertEqual(self.keys(), ["progon-image:" + key])
+        events = self.store.read_grant(self.root, GID).get("events") or []
+        evicted = [event["details"] for event in events if event["kind"] == "image_evicted"]
+        self.assertEqual([(event["evicted"], event["freed_bytes"]) for event in evicted], [(1, freed)])
+
     def test_pull_reclaims_only_on_the_configured_docker_image_filesystem(self):
         from progon_server import buildcache
 

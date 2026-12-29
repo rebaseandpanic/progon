@@ -1260,13 +1260,14 @@ bytes, marker_path} is space a grant was admitted on that eviction must free for
 must leave free on the filesystem they write the line: the root's `reserve.disk_mib` (server.toml) plus the unused
 part of every other live reserve on that filesystem (`budget_bytes − used_bytes − image claim bytes`, at least 0).
 Preflight and the watch count the claimed part in the image eviction pool only to the extent it is still backed by
-eligible data. The backing measurement only scans candidate data on the filesystem being checked. A shortfall
+eligible data. The backing measurement only scans candidate data on the filesystem being checked. When the local
+inventory alone fully backs the claims, the line needs no Docker discovery. A shortfall
 must stay in free space, up to the reserve bytes discounted by the claims. An inventory
 interrupted by its local deadline, a transient Docker failure or an unresolved Docker image filesystem is retried
 once with a fresh deadline. A completed measurement still counts if its last operation finishes after the local
 deadline, subject to cancellation of the step itself. If the Docker filesystem remains unresolved on the retry,
-a completed image-store scan counts only its verified bytes. When Docker is known to share that
-filesystem, the Docker disk-usage scan must also finish. If the backing still cannot be established, those bytes
+a completed image-store scan counts only its verified bytes. When more backing is needed and Docker is known to
+share that filesystem, the Docker disk-usage scan must also finish. If the backing still cannot be established, those bytes
 are required in free space. The line also
 includes every other grant's live claim on the source store there
 (`source-claims/`, its `bytes`) and every other grant's live write into it there (`source-writes/`, its `bytes`, its
@@ -1418,7 +1419,11 @@ touched. Eviction inventories candidate data only on the filesystem it needs to 
 take an eligible OCI root at the head of the local order without looking up the Docker filesystem when the
 remaining local candidates alone back other grants' claims. Before taking a folder ahead of recorded key images,
 eviction must establish whether those images lie on the target filesystem using the configured directory or
-current daemon information.
+current daemon information. Eviction for an image step reports `docker_error` with
+`details.cause: docker_image_dir_missing` if the daemon gives no image directory. If that directory or the
+configured override cannot be inspected, `details.cause` is `docker_image_dir_unavailable` and
+`details.directory` names it. Ordinary preparation and source-room recovery handle discovery failure as a
+shortage if the available space still does not meet their target.
 Order: neighbour roots (the daemon's key image gives one again without a registry), then external images,
 then key images, then folders' content, the least recently used first within each (a neighbour root by its key's
 record's `used_at`, before any other when the key has no record, an external image by the time of its manifest
@@ -1435,11 +1440,15 @@ reads every root's `uses/` again before each removal; a key image the daemon ref
 --no-prune`) is in use and the next candidate is taken. An image-stage stop interrupts its lock waits and daemon
 requests and prevents further candidates from being removed. What an eviction did is counted (`evicted`), estimated
 (`estimate_bytes`: an image's `Size − SharedSize`, what an `oci/` root alone reaches, what a folder holds) and
-measured (`freed_bytes`, the filesystem's free space before and after each removal); `keys` names an evicted key
+measured (`freed_bytes`, the filesystem's free space before and after each removal). Preparation records completed
+removals even when a later inventory fails; source-room recovery uses those removals as progress. `keys` names an evicted key
 only when the grant's project is among its record's projects. `inventory.json` {measured_at, filesystems[{st_dev,
 evictable_bytes}]} in the image store estimates what is eligible for eviction per filesystem. It excludes locked
-keys and their exports, dangling or mismatched key records, and OCI blobs held by live writers. One Docker
-disk-usage response supplies the key tags, ids and sizes. Eviction rechecks the tag while holding the selected key's
+keys and their exports, dangling or mismatched key records, and OCI blobs held by live writers. When key records
+exist but the Docker image filesystem is unresolved, the snapshot and fresh backing measurements omit folders.
+Each scan reads the key records it finds and samples which keys are held at the time it checks them. A record
+published or a key released during a scan may first be seen on a later scan. One Docker disk-usage response
+supplies the key tags, ids and sizes. Eviction rechecks the tag while holding the selected key's
 lock before removing it.
 
 Lifecycle. `gc` runs it only on an image store bound to this root's Docker daemon: it checks the binding first and
