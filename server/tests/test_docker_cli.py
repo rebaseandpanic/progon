@@ -197,6 +197,36 @@ class ImageRemovalTest(unittest.TestCase):
                 self.assertEqual(caught.exception.details["command"], "system/df")
                 self.assertIsInstance(caught.exception.message, str)
 
+    def test_disk_usage_classifies_transport_and_daemon_failures(self):
+        for failure, code in ((OSError("socket timed out"), "docker_unavailable"),
+                              (DockerError(503, "disk usage unavailable"), "docker_error")):
+            with self.subTest(code=code), mock.patch("progon_server.docker.DockerClient") as client:
+                client.return_value.json.side_effect = failure
+                with self.assertRaises(ProgonError) as caught:
+                    Docker().image_disk_usage()
+                self.assertEqual(caught.exception.code, code)
+                self.assertEqual(caught.exception.details["command"], "system/df")
+
+    def test_disk_usage_skips_malformed_records_before_a_valid_image(self):
+        image_id = "sha256:" + "d" * 64
+        rows = [None, {"RepoTags": ["missing-id:1"]}, {"Id": 10, "RepoTags": ["numeric-id:1"]},
+                {"Id": image_id, "RepoTags": ["valid:1", 10], "Size": 100, "SharedSize": 40}]
+        with mock.patch("progon_server.docker.DockerClient") as client:
+            client.return_value.json.return_value = {"Images": rows}
+            self.assertEqual(Docker().image_disk_usage(), {"valid:1": (image_id, 60)})
+
+    def test_disk_usage_handles_unknown_and_zero_sizes(self):
+        image_id = "sha256:" + "d" * 64
+        for sizes, expected in (({"Size": 100}, 100),
+                                ({"Size": 100, "SharedSize": -1}, 100),
+                                ({}, 0),
+                                ({"Size": 0, "SharedSize": 0}, 0),
+                                ({"Size": 10, "SharedSize": 15}, 0)):
+            with self.subTest(sizes=sizes), mock.patch("progon_server.docker.DockerClient") as client:
+                client.return_value.json.return_value = {
+                    "Images": [{"Id": image_id, "RepoTags": ["image:1"], **sizes}]}
+                self.assertEqual(Docker().image_disk_usage(), {"image:1": (image_id, expected)})
+
     def test_an_image_or_a_tag_is_removed_unforced_and_without_its_parents(self):
         # Forced, the daemon would take every reference of the image; without --no-prune also its untagged parents,
         # which may be another owner's.
