@@ -167,6 +167,30 @@ class UnittestFilesTest(unittest.TestCase):
         self.assertEqual(self.tests[("pkg/skipall_test.py", "NeedsDatabaseTest.test_query")]["message"],
                          "SAMPLE_DATABASE_URL is not set")
 
+    def test_skip_reasons_keep_their_own_quotes_and_spaces(self):
+        for reason in ("'service is offline'", '"index is missing"', "not configured"):
+            with self.subTest(reason=reason):
+                text = (f"PROGON-FILE a_test.py\ntest_a (__main__.T.test_a) ... skipped {reason!r}\n"
+                        "Ran 1 test in 0.0s\nOK (skipped=1)\nPROGON-EXIT 0\n")
+
+                skipped, _ = parse_stream(text)
+
+                self.assertEqual((skipped["status"], skipped["rawStatus"]), (model.SKIPPED, "skipped"))
+                self.assertEqual(skipped["message"], reason)
+
+    def test_fallback_reads_failure_details_headed_by_the_short_name(self):
+        text = ("PROGON-FILE a_test.py\ntest_a (__main__.T.test_a) ... FAIL\n"
+                + "=" * 70 + "\nFAIL: T.test_a\n" + "-" * 70
+                + '\nTraceback (most recent call last):\n  File "a_test.py", line 7, in test_a\n'
+                  "AssertionError: task did not finish\n" + "-" * 70
+                + "\nRan 1 test in 0.0s\nFAILED (failures=1)\nPROGON-EXIT 1\n")
+
+        failed, = parse_stream(text)
+
+        self.assertEqual((failed["status"], failed["filePath"], failed["line"]), (model.FAILED, "a_test.py", 7))
+        self.assertEqual(failed["message"], "AssertionError: task did not finish")
+        self.assertIn('  File "a_test.py", line 7, in test_a', failed["trace"].splitlines())
+
     def test_file_with_only_skipped_tests_does_not_count_as_passed(self):
         _, overall = model.totals(list(self.tests.values()))
         self.assertEqual((overall["passed"], overall["failed"], overall["skipped"]), (2, 5, 3))
@@ -850,6 +874,7 @@ class UnittestRunnerTest(unittest.TestCase):
                          (model.PASSED, "expected"))
         self.assertEqual((from_text["T.test_xpass"]["status"], from_text["T.test_xpass"]["rawStatus"]),
                          (model.FAILED, "unexpected"))
+        self.assertTrue((from_text["T.test_xpass"].get("message") or "").strip())
 
     # tests that see any call unittest itself would not make: an id() that sets a flag a later test reads, an
     # exception whose __str__ counts its calls (and fails the first), a subtest parameter whose repr counts its calls
@@ -1050,14 +1075,22 @@ class UnittestRunnerTest(unittest.TestCase):
             {"kind": "outcome", "proc": "1.1", "run": 1, "file": "tests/a_test.py", "id": "__main__.T.test_x",
              "parent": None, "outcome": "fail", "reason": None,
              "text": "Traceback (most recent call last):\n  File \"tests/a_test.py\", line 9, in test_x\n"
-                     "AssertionError: e2e\n",
+                     "AssertionError: recorded reason\n",
              "frames": [["/work/repo/src/tests/a_test.py", 9]]}) + "\n"})
         stream = ("PROGON-FILE ./tests/a_test.py\ntest_x (__main__.T.test_x) ... FAIL\n\n" + "=" * 70 +
                   "\nFAIL: test_x (__main__.T.test_x)\n" + "-" * 70 + "\nTraceback (most recent call last):\n"
                   '  File "tests/a_test.py", line 9, in test_x\n    self.fail("e2e")\nAssertionError: e2e\n\n'
                   + "-" * 70 + "\nRan 1 test in 0.001s\n\nFAILED (failures=1)\n\nPROGON-EXIT 1\n")
-        test = next(t for t in parse_stream(stream, facts=read_facts(root / "facts.jsonl")) if t["name"] == "T.test_x")
-        self.assertEqual((test["filePath"], test["line"]), ("src/tests/a_test.py", 9))
+        for outcome, message, path in (("FAIL", "AssertionError: recorded reason", "src/tests/a_test.py"),
+                                       ("printed output\nFAIL", "AssertionError: e2e", "tests/a_test.py")):
+            with self.subTest(outcome=outcome):
+                text = stream.replace(" ... FAIL", " ... " + outcome)
+                failed, = parse_stream(text, facts=read_facts(root / "facts.jsonl"))
+
+                self.assertEqual((failed["name"], failed["status"]), ("T.test_x", model.FAILED))
+                self.assertEqual((failed["filePath"], failed["line"]), (path, 9))
+                self.assertEqual(failed["message"], message)
+                self.assertIn('  File "tests/a_test.py", line 9, in test_x', failed["trace"].splitlines())
 
 
 if __name__ == "__main__":

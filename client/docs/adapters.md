@@ -352,6 +352,9 @@ printed only subtest results or its own result is missing. Output that
 imitates a qualified header and its docstring line is ambiguous in the text
 alone. A bare result after output remains unsure.
 
+For a skipped test read from the text, the message retains unittest's
+display of the reason, with just its enclosing quotes removed.
+
 The text is read back (`_traceback`): from the left, a section is a
 traceback header (or none, for an exception CPython prints without frames), its frames (the indented lines after
 it), its exception line and that exception's message. A chain line between empty lines (`raise ... from`, an

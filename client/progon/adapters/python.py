@@ -769,7 +769,7 @@ def parse_stream(text, by_module=False, facts=None):
                 status = model.PASSED
             elif result.startswith("skipped"):
                 status = model.SKIPPED
-                message = (reason or "").strip("'\"") or None
+                message = reason[1:-1] or None  # remove the enclosing quotes from unittest's display
             else:
                 status = model.FAILED
                 kind, body = details.get(_detail_key(desc), details.get(name, (None, [])))
