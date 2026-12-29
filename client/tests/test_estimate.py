@@ -298,7 +298,7 @@ class PlanTest(unittest.TestCase):
 
     def stryker_history(self, name, source, statuses, elapsed, budget=None, *,
                         options=None, plan_size=None, work_comparable=True, first_line=1, target=None,
-                        test_seconds=None, phase_timing=None, timed_out=False, kind="m"):
+                        test_seconds=None, phase_timing=None, timed_out=False, kind="m", budget_mutants=None):
         source_name = source.name
         path = self.runs / name
         path.mkdir()
@@ -327,6 +327,8 @@ class PlanTest(unittest.TestCase):
         if budget is not None:
             rate, remaining = budget
             report["mutation"].update(seconds_per_mutant_estimate=rate, budget_remaining_seconds=remaining)
+            if budget_mutants is not None:
+                report["mutation"]["budget_mutants"] = budget_mutants
             report["stages"].append(dict(model.new_stage("test", "fail"), cause="mutation_budget_exceeded"))
         elif partial:
             stopped = "timeout" if timed_out else "cancelled"
@@ -530,6 +532,21 @@ class PlanTest(unittest.TestCase):
                 plan = self.stryker_plan(source, 1800)
 
                 self.assertEqual(len(plan.selections), parts)
+                self.assertEqual(sum(work["weight"] for work in plan.works), 100)
+
+    def test_stryker_projection_ranks_only_scheduled_work_and_keeps_all_locations(self):
+        source = self.root / "large.ts"
+        for index, (pending, scheduled) in enumerate(((10, 2), (2, None))):
+            with self.subTest(pending=pending, scheduled=scheduled):
+                source.write_text(f"x += {index};\n" * 100)
+                self.stryker_history(f"a-budget-{index}", source, ["Pending"] * pending + ["NoCoverage"] * (100 - pending),
+                                     1790, budget=(10, 10), budget_mutants=scheduled)
+                self.stryker_history(f"b-phase-{index}", source, ["Killed"] * 10 + ["Pending"] * 90,
+                                     480, phase_timing=(130, 350))
+
+                plan = self.stryker_plan(source, 1800)
+
+                self.assertEqual(len(plan.selections), 4)
                 self.assertEqual(sum(work["weight"] for work in plan.works), 100)
 
     def test_stryker_split_estimate_counts_its_legacy_reference_in_run_evidence(self):

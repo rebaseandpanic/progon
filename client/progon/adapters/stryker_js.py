@@ -846,6 +846,7 @@ def read_budget(report_dir, selection, export):
     result = model.new_mutation("stryker-js", mutants, model.PARTIAL, "per-mutant",
                                 plan_size=sum(m["status"] != "Ignored" for m in mutants), incomplete_reason=reason)
     result["seconds_per_mutant_estimate"] = rate
+    result["budget_mutants"] = count
     if remaining is not None:
         result["budget_remaining_seconds"] = remaining
     return [stage], result

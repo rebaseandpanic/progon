@@ -272,8 +272,11 @@ def _line_sample(path, plan):
                                                      for stage in report["stages"])):
             overhead = timeout - remaining
             if weighted is None:
-                # The budget reporter projected this rate for every mutant in the plan.
-                timing = rate, 1, len(mutants), whole_seconds
+                pending = sum(m["status"] == "Pending" for m in mutants)
+                projected = mutation.get("budget_mutants")
+                # Older reports retained the pending plan but omitted the reporter's test-filtered count.
+                size = projected if type(projected) is int and 0 < projected <= pending else pending
+                timing = rate, 1, size, whole_seconds
         return targets, counts, checksums, timing, overhead
     except (OSError, ValueError, KeyError, TypeError, ArithmeticError, RecursionError):
         return None

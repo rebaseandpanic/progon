@@ -2146,7 +2146,9 @@ and warns to raise the timeout. When setup takes more time than it leaves for mu
 uses the default cap of four parts. An explicit part count is still used as given.
 When the planner has a more representative timing sample, a partial run's rate applies to the share it measured.
 Among separate timings, the planner estimates the remaining share from the sample covering the most mutants,
-then the largest fraction of its plan. A budget projection covers all mutants in its plan.
+then the largest fraction of its plan. A budget projection is ranked by the number of mutants whose
+tests informed it. For older reports that omit this number, the planner uses the pending mutant count.
+The complete plan still supplies mutant locations for splitting.
 The early check applies to the command runner, runs without test bail, and plans with one test per mutant
 when no mutation checker can discard work. Use `--no-split` to run a selection as given with a warning
 from available history.
