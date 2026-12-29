@@ -322,6 +322,18 @@ class OrderTest(DiskCase):
         event = imagedisk.event(report)
         self.assertEqual((event["estimate_bytes"], event["freed_bytes"]), (1000, 4000))
 
+    def test_removal_without_a_free_space_gain_counts_zero_and_the_exact_target_is_enough(self):
+        first, _ = self.key(1, 2000, 100)
+        second, _ = self.key(2, 4000, 200)
+
+        def free():
+            return 0 if second in self.keys_left() else 4000
+
+        report = imagedisk.evict(self.bound, self.docker, self.device, DOCKER_FS, free, 4000, PROJECT, sleep=quick)
+
+        self.assertEqual(report["keys"], [first, second])
+        self.assertEqual((report["count"], report["freed_bytes"], report["enough"]), (2, 4000, True))
+
     def test_eviction_takes_the_unrecorded_neighbour_then_the_one_used_at_the_epoch(self):
         recent, _ = self.key(1, 4000, 1)
         epoch, _ = self.key(2, 4000, 0)
@@ -363,28 +375,52 @@ class ProtectionTest(DiskCase):
         diskledger.claim(self.bound.path, other, gid, fs, size)
 
     def test_a_cancelled_image_step_stops_waiting_for_the_ledger(self):
-        for operation in ("preflight", "eviction"):
-            with self.subTest(operation=operation), contextlib.ExitStack() as held:
-                held.enter_context(self.bound.ledger_lock())
+        with contextlib.ExitStack() as held:
+            held.enter_context(self.bound.ledger_lock())
 
-                def cancel():
-                    held.close()
-                    return "cancelled"
+            def cancel():
+                held.close()
+                return "cancelled"
 
-                def release_lock(_):
-                    held.close()
+            room = imagedisk.Room(self.bound, self.docker, "a" * 32, PROJECT, 0,
+                                  statvfs=lambda path: SimpleNamespace(f_bavail=CAPACITY, f_frsize=1),
+                                  device=self.device, stop=cancel, sleep=lambda _: held.close())
+            with self.assertRaises(imagestore.Stopped) as stopped:
+                room.require("docker", self.docker.info["DockerRootDir"])
+            self.assertEqual(stopped.exception.reason, "cancelled")
+
+    def test_eviction_cancels_under_lock_contention_and_can_be_retried(self):
+        first, _ = self.key(1, 4000, 100)
+        free = self.free(DOCKER_FS)
+        for name, lock in (("eviction", lambda: self.bound.evict_lock(shared=False)),
+                           ("ledger", self.bound.ledger_lock)):
+            with self.subTest(lock=name), contextlib.ExitStack() as held:
+                held.enter_context(lock())
+                waits = checks = 0
+
+                def stop():
+                    nonlocal checks
+                    checks += 1
+                    if waits == 1:
+                        return "cancelled"
+                    if checks >= 20:
+                        return "fixture_deadline"
+
+                def wait(_):
+                    nonlocal waits
+                    waits += 1
+                    if waits == 2:
+                        held.close()  # a missing cancellation hook must also let the request finish
 
                 with self.assertRaises(imagestore.Stopped) as stopped:
-                    if operation == "preflight":
-                        room = imagedisk.Room(
-                            self.bound, self.docker, "a" * 32, PROJECT, 0,
-                            statvfs=lambda path: SimpleNamespace(f_bavail=CAPACITY, f_frsize=1),
-                            device=self.device, stop=cancel, sleep=release_lock)
-                        room.require("docker", self.docker.info["DockerRootDir"])
-                    else:
-                        imagedisk.evict(self.bound, self.docker, self.device, DOCKER_FS, self.free(DOCKER_FS),
-                                        CAPACITY + 1, PROJECT, stop=cancel, sleep=release_lock)
+                    imagedisk.evict(self.bound, self.docker, self.device, DOCKER_FS, free, CAPACITY, PROJECT,
+                                   stop=stop, sleep=wait)
                 self.assertEqual(stopped.exception.reason, "cancelled")
+                self.assertEqual(self.keys_left(), [first])
+
+        report = self.evict(DOCKER_FS, CAPACITY)
+        self.assertTrue(report["enough"])
+        self.assertEqual(report["keys"], [first])
 
     def test_an_image_step_refuses_to_evict_the_last_candidate_backing_another_claim(self):
         key, _ = self.key(1, 4000, 100)
@@ -572,6 +608,32 @@ class ProtectionTest(DiskCase):
                            sleep=lambda seconds: sleeps.append(seconds))
         self.assertEqual(stopped.exception.reason, "cancelled")
         self.assertTrue(imageoci.complete(self.bound, "ext:" + digest))
+
+    def test_eviction_waits_for_an_oci_writer_at_removal(self):
+        digest = self.external("pending", 0)
+        free = self.free(STORE_FS)
+        target = free() + 1
+        unique_sizes = imageoci.unique_sizes
+        clock = FakeClock(0)
+
+        with contextlib.ExitStack() as writer:
+            def inventory(*args, **kwargs):
+                sizes = unique_sizes(*args, **kwargs)
+                writer.enter_context(self.bound.oci_lock())
+                return sizes
+
+            def stop():
+                clock.advance(0.1)
+                if clock.now >= imagedisk.WATCH_SECONDS:
+                    return "fixture_deadline"
+
+            with mock.patch.object(imageoci, "unique_sizes", side_effect=inventory):
+                report = imagedisk.evict(self.bound, self.docker, self.device, STORE_FS, free, target, PROJECT,
+                                         stop=stop, sleep=lambda _: writer.close())
+
+        self.assertTrue(report["enough"])
+        self.assertEqual(report["count"], 1)
+        self.assertNotIn("ext:" + digest, imageoci.roots(self.bound))
 
     def test_cancellation_between_removals_leaves_the_next_key_and_keeps_the_first_count(self):
         first, _ = self.key(1, 4000, 100)
