@@ -424,6 +424,25 @@ class PlanTest(unittest.TestCase):
         plan = self.stryker_plan(source, 1800)
         self.assertEqual([work["weight"] for work in plan.works], [5, 5])
 
+    def test_sparse_stryker_phase_timing_uses_more_complete_legacy_history_for_the_rest(self):
+        source = self.root / "large.ts"
+        cases = ((100, 1000, 60, 1), (100, 1300, 1, 2), (50, 550, 60, 1), (100, 80, 60, 6))
+        for index, (measured, legacy_seconds, execution, parts) in enumerate(cases):
+            with self.subTest(measured=measured, legacy_seconds=legacy_seconds, execution=execution):
+                source.write_text(f"x += {index};\n" * 100)
+                legacy = ["Killed"] * measured + ["Pending"] * (100 - measured)
+                for run in range(5):
+                    self.stryker_history(f"a-legacy-{index}-{run}", source, legacy,
+                                         legacy_seconds, test_seconds=legacy_seconds)
+                self.stryker_history(f"b-cancelled-{index}", source, ["Killed"] + ["Pending"] * 99,
+                                     100 + execution, phase_timing=(100, execution))
+
+                # The measured execution covers one mutant. Legacy history can estimate the other
+                # 99 after deducting the 100 s setup, if its elapsed time exceeds that setup.
+                plan = self.stryker_plan(source, 1800)
+                self.assertEqual(len(plan.selections), parts)
+                self.assertEqual(sum(work["weight"] for work in plan.works), 100)
+
     def test_stryker_retry_looks_past_unrelated_runs_to_find_separate_timings(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)

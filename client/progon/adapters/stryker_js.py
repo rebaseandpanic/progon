@@ -189,18 +189,30 @@ def _observed_lines(history, local, checksums, requested):
                             checked >= TIMING_LOOKBACK and len(timings) + len(inclusive_timings) >= HISTORY):
             break
     if missing:
-        return {}, {}, [], 0
-    return weights, crossing, timings or inclusive_timings, overhead
+        return {}, {}, [], [], 0
+    return weights, crossing, timings, inclusive_timings, overhead
 
 
-def _representative_rate(timings):
+def _representative_rate(timings, inclusive_timings, overhead):
+    """Return the estimated seconds per mutant and how many samples informed it."""
     if not timings:
-        return None
-    most_observed = max(fraction for _, fraction in timings)
-    reference = max(rate for rate, fraction in timings if fraction == most_observed)
+        timings, inclusive_timings = inclusive_timings, []
+    if not timings:
+        return None, 0
+    most_observed, reference = max((fraction, rate) for rate, fraction, _ in timings)
+    legacy_references = []
+    for rate, fraction, measured in inclusive_timings:
+        if fraction > most_observed and measured:
+            # Use the known setup as an estimate for the older run once.
+            execution_rate = rate - overhead / measured
+            if execution_rate > 0:
+                legacy_references.append((fraction, execution_rate))
+    if legacy_references:
+        _, reference = max(legacy_references)
     # Apply a partial report's observed rate to the share it measured. Estimate the
     # rest from a more representative sample if there is one.
-    return max(reference + (rate - reference) * fraction for rate, fraction in timings)
+    rate = max(reference + (rate - reference) * fraction for rate, fraction, _ in timings)
+    return rate, len(timings) + len(legacy_references)
 
 
 def _line_parts(ranges, weights, capacity, crossing):
@@ -291,7 +303,8 @@ class StrykerJsAdapter(MutationAdapter):
                 return None
             checksums = {name: "%d %d" % posix_cksum(local[name].read_bytes()) for name in ranges}
             history = estimate.line_history(runs_dir, profile, self.name)
-            observed, crossing, timings, overhead = _observed_lines(history, local, checksums, ranges)
+            observed, crossing, timings, inclusive_timings, overhead = _observed_lines(
+                history, local, checksums, ranges)
         except OSError:
             return None
         selected = [(name, first, last) for name, spans in ranges.items() for first, last in spans]
@@ -301,7 +314,7 @@ class StrykerJsAdapter(MutationAdapter):
         count = sum(observed[name][line] for name, first, last in selected for line in range(first, last + 1))
         if not count:
             return None
-        rate, runs = _representative_rate(timings), len(timings)
+        rate, runs = _representative_rate(timings, inclusive_timings, overhead)
         if wanted is None and rate is None:
             return None
         if isinstance(wanted, int):

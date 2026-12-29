@@ -2118,9 +2118,10 @@ the projected time and number of parts, or asks for more time if a single mutant
 The projection assumes the selected tests run for their full observed durations. For matching literal file
 and line selections, `--split auto` uses the saved mutant counts and setup time from the budget reporter.
 The reporter measures mutation execution separately when it has a completion or an observed stop time.
-The planner uses up to five comparable separate timings or budget projections. Timings that include setup are
-used only when no separate timing or projection is found, with their own limit of five. The planner looks for
-separate timings in up to 50 recent entries for the same project, kind and runner options. It reads further back
+The planner uses up to five comparable separate timings or budget projections. It keeps up to five legacy
+timings that include setup as a fallback. With partial separate timings, a legacy run that measured a larger share
+can estimate the unmeasured share after subtracting the latest measured setup once from its elapsed time.
+The planner looks for separate timings in up to 50 recent entries for the same project, kind and runner options. It reads further back
 when it still needs a complete plan for a selected range or has fewer than five comparable timing samples.
 When the observed setup leaves too little time for one estimated mutant, automatic splitting keeps one run
 and warns to raise the timeout. When setup takes more time than it leaves for mutations, automatic splitting

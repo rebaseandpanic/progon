@@ -231,6 +231,7 @@ def line_history(runs_dir, profile, tool):
 
 
 def _line_sample(path, plan):
+    """A location census, plus (rate, fraction of the plan measured, measured count) and setup when known."""
     try:
         report = model.read_report(path / "report.json")
         mutation = report.get("mutation") or {}
@@ -261,7 +262,7 @@ def _line_sample(path, plan):
         timing = None
         if rate is not None and math.isfinite(rate) and rate > 0:
             fraction = weighted / len(mutants) if weighted else 1
-            timing = (rate, fraction)
+            timing = (rate, fraction, weighted)
         remaining = mutation.get("budget_remaining_seconds")
         timeout = plan.get("timeout_seconds")
         if (timing is not None and type(remaining) in (float, int) and type(timeout) is int
