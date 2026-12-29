@@ -345,30 +345,50 @@ never who a result is. A test the text names only by where its line stands (a do
 a result after output, a name that is no unittest header) is marked `extra.unsure`, and a baseline with such a test on
 either side cannot tell (see [model.md](model.md)).
 When a named text result carries a subtest suffix, its baseline key is the parent test ID even if the line is unindented.
+In discovery mode, tests in function-local classes use the same suite from
+their normalized ID in both recorded and text-only results.
 
 When a named test is open and has not printed a subtest result, ordinary
 ellipsis output such as `Connecting ... done` keeps it open, even after
-output like `worker (ready)`. A qualified unittest header can open the next
-test with or without a docstring. After subtest results the previous test
+output like `worker (ready)`. A qualified unittest header followed by
+` ... ` can open the next test. While a test is open, a standalone header
+needs a following docstring line with that separator to replace it. A bare
+result still belongs to the open test. After subtest results the previous test
 may already be finished, so the text fallback also permits custom test
-descriptions. A matching failure heading or a standard doctest docstring
+descriptions. An unqualified standalone line cannot supply the identity of
+an outcome or timeout by itself. A matching failure heading or a standard doctest docstring
 can identify a new test even when the previous result is missing. Without
 such evidence, an unqualified custom description can be indistinguishable
-from output of the earlier test. While a modern test header is open, a
+from output of the earlier test. A unittest loader error can identify
+itself by its matching loader target and dotted import name, even before
+its failure details arrive. While a modern test header is open, a
 legacy-shaped description needs a matching class or a failure heading to
 displace it. The timeout omits `lastActiveTest` if the active description
 cannot be normalized.
 While a test is open, `Connecting ... ok` could be output or an appended
-result. A later bare result takes precedence. The next qualified test or a
+result. The same applies when it follows the opening separator on the
+test's own line. A later bare result takes precedence. The next qualified test or a
 `Ran N` count with a missing result can supply enough context to use a
 single candidate outcome for the open test. That outcome has unsure
 identity. A timeout without that context leaves the result unknown.
+A subtest outcome or a named failure heading with a subtest suffix rules
+out using an ambiguous result line as the parent's outcome.
+If the run count instead fits an unfinished custom test followed by
+distinct custom results, those results keep their own descriptions with
+unsure identity. The first result is still reported missing.
+Class and module fixture outcomes are reported separately from the tests
+counted by unittest's `Ran N` summary.
 In older unittest output, a failure heading for a subtest can explain a
 following test's header on the same line. The following test keeps its own
 result while the run count still accounts for the missing result line.
+If a timeout interrupts a joined legacy header before those failure
+headings, a following docstring line can support the second description
+with unsure identity. A bare result alone cannot distinguish the two.
 An indented subtest repeats the open parent's description with a message or
 parameters. This also applies to tests in function-local classes. A
-qualified next header ends any pending subtest description.
+qualified next header ends any pending subtest description. Ellipsis
+output between subtests leaves later matching subtests attached to that
+parent.
 A bare result can finish an open test only if it starts at the left margin,
 and its identity after output remains unsure.
 

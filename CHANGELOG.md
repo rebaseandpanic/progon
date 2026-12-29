@@ -8,6 +8,17 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: text-only unittest reports ignore unqualified standalone headers when naming results and timeouts and use only actual header shapes to check legacy class names. (progon-834)
+- Fixed: text-only unittest reports distinguish custom failure headings starting with a test ID from that test's subtest failures. (progon-833)
+- Fixed: text-only unittest reports keep a named test open when its opening line contains result-shaped output, so later bare results and subtests can still be attributed. (progon-823)
+- Fixed: text-only unittest reports and live progress avoid assigning results to the wrong test when legacy headers share a line. (progon-822)
+- Fixed: text-only unittest reports discard tentative parent results when subtest output or failure details establish a subtest outcome. (progon-821)
+- Fixed: unittest discovery baselines match function-local classes across text-only and recorded results. (progon-818)
+- Fixed: class and module fixture outcomes no longer count against the number of unittest test results expected from the text. (progon-817)
+- Fixed: text-only unittest reports attribute dotted module import failures to the loader test before its failure details arrive. (progon-816)
+- Fixed: text-only unittest reports keep distinct custom outcomes after an unfinished custom test when the run count corroborates them. (progon-815)
+- Fixed: text-only unittest reports keep later subtests attached to their parent when ellipsis output intervenes. (progon-814)
+- Fixed: standalone header-shaped output no longer takes a bare unittest result away from the open test. (progon-813)
 - Fixed: damaged legacy mutation reports with readable project and kind metadata still mark acceptance history as unverifiable when the run plan cannot be read. (progon-797)
 - Fixed: malformed cached mutant text, test details, stage log paths, or tool metadata, and deeply nested report JSON, no longer hide healthy group parts. (progon-802)
 - Fixed: overflowing counts in legacy mutation reports no longer interrupt split checkpoint discovery or `progon list`. (progon-801)

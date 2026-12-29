@@ -297,11 +297,28 @@ def _split_blocks(text):
 
 
 FIXTURE_NAMES = ("setUpClass", "tearDownClass", "setUpModule", "tearDownModule")
+LOADER_FAILURE = "unittest.loader._FailedTest"
+
+
+def _is_fixture(desc):
+    return bool(HEADER_RE.fullmatch(desc) and desc.partition(" (")[0] in FIXTURE_NAMES)
+
+
+def _loader_test_id(desc):
+    """Translate a loader failure's module name and its modern or legacy display target."""
+    name, _, target = desc.partition(" (")
+    test_id = LOADER_FAILURE + "." + name
+    if target in (test_id + ")", LOADER_FAILURE + ")") and all(part.isidentifier() for part in name.split(".")):
+        return test_id
+    return None
 
 
 def _short_name(desc):
     """`test_x (pkg.mod.Class.test_x)` → `Class.test_x`; a class or module fixture's (`setUpClass (pkg.mod.Class)`)
     keeps its phase and its whole name; other descriptions stay as they are."""
+    loader_id = _loader_test_id(desc)
+    if loader_id is not None:
+        return _id_short(loader_id)
     match = re.match(r"^(\S+) \(([\w.]+)\)(.*)$", desc)
     if not match:
         return desc
@@ -320,9 +337,9 @@ def _detail_key(desc):
 
 
 def _details(lines):
-    """FAIL/ERROR sections → {test id (or short name): (kind, traceback lines)}; a test with a docstring has its
-    first line under the header."""
+    """Read failure sections by test ID or short name, and collect parent IDs from subtest headings."""
     details = {}
+    failed_subtest_parents = set()
     index = 0
     while index < len(lines):
         if lines[index] == SEPARATOR and index + 2 < len(lines):
@@ -336,11 +353,17 @@ def _details(lines):
                         lines[cursor] == DASHES and cursor + 1 < len(lines) and RAN_RE.match(lines[cursor + 1])):
                     body.append(lines[cursor])
                     cursor += 1
-                details.setdefault(_detail_key(match.group("desc")), (match.group("kind"), body))
+                desc = match.group("desc")
+                test_id = _test_id(desc)
+                details.setdefault(test_id or _short_name(desc), (match.group("kind"), body))
+                if test_id is not None:
+                    parent, separator, _ = test_id.partition(" ")
+                    if separator:
+                        failed_subtest_parents.add(parent)
                 index = cursor
                 continue
         index += 1
-    return details
+    return details, failed_subtest_parents
 
 
 TRACEBACK_HEADER = "Traceback (most recent call last):"
@@ -456,6 +479,13 @@ def _parent_name(desc):
 
 def _module_of(desc):
     """`test_x (pkg.mod.Class.test_x)` → `pkg.mod`, or None."""
+    loader_id = _loader_test_id(desc)
+    if loader_id is not None:
+        return _id_module(loader_id)
+    if "<locals>" in desc:
+        test_id = _test_id(desc, parent_only=True)
+        if test_id is not None:
+            return _id_module(test_id)
     match = re.match(r"^(\S+) \(([\w.]+)\)", desc)
     if not match:
         return None
@@ -622,6 +652,9 @@ def _from_outcomes(records, file, by_module):
 def _test_id(desc, *, parent_only=False):
     """The id unittest gives the test a description names: `test_x (pkg.mod.Class.test_x) (value=2)` →
     `pkg.mod.Class.test_x (value=2)` (before Python 3.11 the parentheses hold `pkg.mod.Class`); None for another."""
+    loader_id = _loader_test_id(desc)
+    if loader_id is not None:
+        return loader_id
     match = re.match(r"^([A-Za-z_]\w*) \(((?:(?:[A-Za-z_]\w*|<locals>)\.)*[A-Za-z_]\w*)\)("
                      + SUBTEST_SUFFIX + r"*)$",
                      desc.split("\n", 1)[0])
@@ -664,13 +697,13 @@ def _qualified_header(desc, active=None):
     if not desc or not HEADER_RE.fullmatch(desc):
         return False
     name, _, target = desc.partition(" (")
-    if name in FIXTURE_NAMES or name == "unittest.case.FunctionTestCase":
+    if name in FIXTURE_NAMES or name == "unittest.case.FunctionTestCase" or _loader_test_id(desc) is not None:
         return True
     target = target[:-1]
     parts = target.split(".")
     if not name.isidentifier() or len(parts) < 2 or not all(p.isidentifier() or p == "<locals>" for p in parts):
         return False
-    if parts[-1] == name or active is None:
+    if parts[-1] == name or active is None or not HEADER_RE.fullmatch(active):
         return True
     # A legacy header names only the class. In modern output, the same class is
     # evidence for a legacy-shaped header; an unrelated dotted label is not.
@@ -688,20 +721,29 @@ def _is_subtest(desc, parent):
             and SUBTEST_SUFFIX_RE.fullmatch(desc, len(parent)) is not None)
 
 
+def _legacy_join(line, header):
+    """A legacy opening followed on the same line by another plausible header."""
+    opened = OPEN_RE.match(line)
+    if opened is None:
+        return None
+    desc = header or opened.group("desc")
+    method = desc.partition(" ")[0]
+    if not HEADER_RE.fullmatch(desc) or desc.endswith("." + method + ")"):
+        return None  # modern unittest puts the subtest on its own line
+    parent = _test_id(desc)
+    if parent is None:
+        return None
+    tail = opened.group("noise")
+    following = OPEN_RE.match(tail)
+    if _qualified_header(following.group("desc") if following else tail):
+        return parent, tail
+    return None
+
+
 def _after_hidden_subtests(line, header, parents):
     """Older unittest versions can append the next test's header without printing the failed subtest."""
-    while opened := OPEN_RE.match(line):
-        desc = header or opened.group("desc")
-        parent = _test_id(desc, parent_only=True)
-        if parent not in parents:
-            break
-        method = desc.split(" ", 1)[0]
-        if desc.endswith("." + method + ")"):
-            break  # modern unittest writes the subtest on its own line
-        tail = opened.group("noise")
-        following = OPEN_RE.match(tail)
-        if not _qualified_header(following.group("desc") if following else tail):
-            break
+    while (joined := _legacy_join(line, header)) and joined[0] in parents:
+        _, tail = joined
         line, header = tail, None
     return line, header
 
@@ -716,7 +758,7 @@ def parse_stream(text, by_module=False, facts=None):
     taken = {}
     for file, lines, exit_code in _split_blocks(text):
         first_index = len(tests)
-        details = _details(lines)
+        details, failed_subtest_parents = _details(lines)
         # this block's process: the next one of its file, in the order they started
         key = "" if by_module else posixpath.normpath(file)
         procs = getattr(facts, "procs", {}).get(key) or []
@@ -737,35 +779,71 @@ def parse_stream(text, by_module=False, facts=None):
         header = None
         sub_header = None  # the indented header of a subtest of a test with a docstring
         sub_open = None  # such a subtest whose result follows its output
+        subtest_parent = None  # a confirmed parent, kept across tentative custom openings
         ran = None
         sub_parents = set()
         top_level = 0
-        candidates = set()  # a result word appended to output, or output of that shape
-        failed_subtest_parents = {key.split(" ", 1)[0] for key in details if " " in key}
-        for line in lines:
+        candidates = []  # possible results that may instead be output, in stream order
+        for index, line in enumerate(lines):
             if failed_subtest_parents:
                 line, header = _after_hidden_subtests(line, header, failed_subtest_parents)
+            if exit_code == 124:
+                joined = _legacy_join(line, header)
+                if joined and _qualified_header(joined[1]):
+                    # The timeout can cut off the failure headings that explain this line.
+                    # A docstring line can corroborate the second header, but a bare word cannot.
+                    open_desc = header = sub_header = sub_open = subtest_parent = None
+                    candidates.clear()
+                    following = OPEN_RE.match(lines[index + 1]) if index + 1 < len(lines) else None
+                    if following and not _starts_test(following.group("desc"), None, details):
+                        header = joined[1]
+                    continue
             stripped = line.strip()
             indented = line.startswith((" ", "\t"))
             match = RESULT_RE.match(stripped)
-            opened = OPEN_RE.match(line) if not match else None
+            opened = OPEN_RE.match(line) if not match or " ... " in match.group("desc") else None
+            opening_candidate = None
+            if match and opened:
+                # The second separator can belong to output of the test after the first.
+                opening = opened.group("desc")
+                if _qualified_header(opening) and _test_id(opening) is not None:
+                    opening_candidate = (opening, match.group("result"), match.group("reason"))
+                    match = None
+                else:
+                    opened = None
             summary = RAN_RE.match(line)
             desc = (match or opened).group("desc") if match or opened else line
+            if indented and _is_subtest(desc.strip(), subtest_parent):
+                open_desc = subtest_parent
             active = open_desc if open_desc not in sub_parents else None
             # The standard doctest docstring repeats the ID, even for a single-module target.
             doctest_id = _test_id(header) if header is not None and desc.startswith("Doctest: ") else None
             doctest = doctest_id is not None and desc == "Doctest: " + doctest_id
-            next_header = not indented and (doctest or _starts_test(desc, active, details))
+            qualified = _starts_test(desc, active, details)
+            pending_test = _starts_test(header, active, details)
+            has_separator = bool(match or opened)
+            docstring = not qualified and has_separator and pending_test
+            next_header = not indented and (doctest or docstring or
+                                            (qualified and (has_separator or
+                                                            not _starts_test(active, None, details))))
             if next_header or summary:
-                sub_header = sub_open = None
+                sub_header = sub_open = subtest_parent = None
             if candidates and (summary or next_header):
-                if len(candidates) == 1 and (not summary or int(summary.group(1)) > top_level + len(sub_parents)):
-                    result, reason = next(iter(candidates))
+                remaining = int(summary.group(1)) - top_level - len(sub_parents) if summary else None
+                distinct = {(result, reason) for _, result, reason in candidates}
+                if (remaining == len(candidates) + 1 and not _starts_test(open_desc, None, details)
+                        and len({open_desc, *(desc for desc, _, _ in candidates)}) == remaining):
+                    # The count fits the unfinished custom test and each following custom outcome.
+                    results.extend((desc, result, reason, False, False) for desc, result, reason in candidates)
+                    top_level += len(candidates)
+                elif len(distinct) == 1 and (remaining is None or remaining > 0):
+                    result, reason = next(iter(distinct))
                     results.append((open_desc, result, reason, False, False))
-                    top_level += 1
+                    if not _is_fixture(open_desc):
+                        top_level += 1
                 candidates.clear()
                 open_desc = active = None
-                if not doctest:
+                if not (doctest or docstring):
                     header = None
             bare = None if match else (BARE_RESULT_RE.match(stripped) if open_desc is not None
                                        and not indented else None)
@@ -775,15 +853,16 @@ def parse_stream(text, by_module=False, facts=None):
                         continue
                     sure = _test_id(desc) is not None
                     if (not next_header and not indented and active is not None
-                            and not _is_subtest(desc, active) and sub_header is None and sub_open is None
-                            and not _starts_test(header, active, details)):
-                        candidates.add((match.group("result"), match.group("reason")))
+                            and not _is_subtest(desc, active) and sub_header is None and sub_open is None):
+                        if _test_id(active, parent_only=True) not in failed_subtest_parents:
+                            candidates.append((desc, match.group("result"), match.group("reason")))
                         header = None
                         continue
                     # the line after a header without its result is that test's docstring line, whatever it holds
                     # (a docstring may hold parentheses: "Reads rows (v2)."), or a line of output that looked like a
                     # header before a test's own line: the text cannot tell which, so neither is sure
-                    if (sub_header is not None or header is not None) and not indented:
+                    if not indented and (sub_header is not None or
+                                         (header is not None and (pending_test or doctest))):
                         if sub_header is not None:
                             desc, indented = sub_header, True  # a subtest's docstring line
                         elif not sure:
@@ -796,33 +875,33 @@ def parse_stream(text, by_module=False, facts=None):
                 sub_header = sub_open = None
                 if indented and open_desc is not None:
                     sub_parents.add(open_desc)  # the parent gets no result line of its own
+                    subtest_parent = open_desc
+                    candidates.clear()
                 results.append((desc, match.group("result"), match.group("reason"), indented,
                                 sure and _test_id(desc) is not None))
                 header = None
                 if not indented:
-                    top_level += 1
-                    open_desc = None
+                    if not _is_fixture(desc):
+                        top_level += 1
+                    open_desc = subtest_parent = None
                     candidates.clear()
                 continue
             if opened and sub_header is not None:
                 sub_open, sub_header = sub_header, None  # the subtest's output follows its docstring line
                 continue
             if opened:
-                if doctest:
+                if doctest or docstring:
                     desc = header
-                elif not next_header:
-                    if _starts_test(header, active, details):
-                        desc = header
-                    elif active is not None and (_qualified_header(active) or _test_id(active) is not None):
-                        # The ellipsis can be output of the open test.
-                        header = None
-                        continue
-                    elif header is not None and _test_id(desc) is None:
-                        desc = header
+                elif not next_header and active is not None and (_qualified_header(active) or _test_id(active) is not None):
+                    # The ellipsis can be output of the open test.
+                    header = None
+                    continue
                 open_desc = desc
                 header = None
+                if opening_candidate and _test_id(desc, parent_only=True) not in failed_subtest_parents:
+                    candidates.append(opening_candidate)
                 continue
-            if not summary and (next_header or HEADER_RE.match(line)):
+            if not summary and not indented and (qualified or HEADER_RE.match(line)):
                 header = line
                 if next_header:
                     open_desc = None
