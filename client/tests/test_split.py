@@ -1010,6 +1010,12 @@ class GroupCountsTest(unittest.TestCase):
                 part = json.loads(self.show("--infra", "--json"))["parts"][0]
                 self.assertEqual(part["infra"]["runner_cpu"]["state"], state)
 
+        missing_files = {"marker": {"skipped_total": 2}}
+        model.write_report(damaged, dict(report, meta=dict(report["meta"], export=missing_files)))
+        view = self.show("--infra")
+        self.assertIn("2 declared file(s) skipped", view)
+        self.assertIn("run " + second, view)
+
     def test_a_group_of_counters_makes_up_no_reason_why_none_ran(self):
         self.add_part(model.new_mutation("t", [], model.COUNTER, "counter", plan_size=4, done=2))
         self.add_part(model.new_mutation("t", [], model.NONE, "final"))

@@ -2536,18 +2536,18 @@ class ShowGrantInfraTest(ShowSurvivedCase):
         self.assertEqual(self.document(run_id, "--infra"), dict(legacy, vm_host="host2"))
         self.assertTrue(any("vm2 (host2)" in line and "grant-1" in line for line in self.lines(run_id, "--infra")))
 
-    def test_completed_diagnostics_use_the_run_directory_when_the_report_omits_its_id(self):
+    def test_completed_diagnostics_use_the_report_id_with_the_run_directory_as_fallback(self):
         run_id = "demo-completed"
         self.add_run(run_id, status="finished")
         path = self.runs.config.runs_dir / run_id / "report.json"
         report = model.read_report(path)
-        report["meta"].pop("run_id", None)
-        model.write_report(path, report)
-        for view in ("--infra", "--build-log"):
-            with self.subTest(view=view):
-                lines = self.lines(run_id, view)
+        for meta, expected in (({}, run_id), ({"run_id": "demo-earlier"}, "demo-earlier")):
+            model.write_report(path, dict(report, meta=meta))
+            for view in ("--infra", "--build-log"):
+                with self.subTest(view=view, expected=expected):
+                    lines = self.lines(run_id, view)
 
-                self.assertTrue(any(line.startswith("run " + run_id) for line in lines), lines)
+                    self.assertTrue(any(line.startswith("run " + expected) for line in lines), lines)
 
     def test_running_infrastructure_reports_the_granted_host(self):
         run_id = "demo-running"
