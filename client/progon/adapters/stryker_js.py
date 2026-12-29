@@ -273,10 +273,12 @@ def _representative_rate(timings, inclusive_timings, overhead, census_size):
             fraction *= min(1, timing.census / census_size)
         candidates.append(reference + (timing.rate - reference) * fraction)
     rate = max(candidates)
-    scheduled_rate = max(timing.projected_rate or (timing.rate / timing.density
-                                                   if timing.fraction == 1 or timing.density < 1 else 0)
-                         for timing in timings)
-    return rate, len(timings) + len(legacy_references), max(rate, scheduled_rate)
+    scheduled_rate = max(timing.projected_rate or timing.complete_rate or 0 for timing in timings)
+    # A partial sample's raw rate does not override a broader reference. With
+    # no such reference, use the reference sample's density to convert the
+    # census estimate to the cost of a test.
+    fit_rate = rate if legacy_references else rate / reference_timing.density
+    return rate, len(timings) + len(legacy_references), max(fit_rate, scheduled_rate)
 
 
 def _line_parts(ranges, weights, cut_weights, capacity, crossing):

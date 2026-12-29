@@ -241,7 +241,8 @@ class LineTiming:
     elapsed: float | None
     census: int
     projected_rate: float | None = None  # seconds per scheduled mutant, before normalizing to the census
-    density: float = 1  # share that could run tests, for interrupted measurements
+    density: float = 1  # share of the census that could run tests
+    complete_rate: float | None = None  # seconds per tested mutant from a complete measurement
 
 
 def _line_sample(path, plan):
@@ -291,15 +292,20 @@ def _line_sample(path, plan):
                 if type(remaining) in (float, int) and type(timeout) is int and 0 <= remaining < timeout:
                     overhead = timeout - remaining
         elif weighted and type(seconds) in (float, int) and 0 < seconds <= sys.float_info.max:
-            rate = seconds / weighted
+            if overhead is not None and weighted == len(mutants):
+                # The generic estimator counts a finished census as work. Separate phase
+                # execution time measures the tests, so keep that denominator as well.
+                weighted -= uncovered.total()
+            rate = seconds / weighted if weighted else 0
             if 0 < rate <= sys.float_info.max:
                 # Pending mutants may still run tests. Only explicit NoCoverage
                 # outcomes establish that a location contributes no execution time.
                 candidates = (max(weighted, len(mutants) - uncovered.total())
                               if weighted < len(mutants) else len(mutants))
                 density = candidates / len(mutants)
-                timing = LineTiming(rate * density, weighted / candidates, weighted, whole_seconds,
-                                    len(mutants), density=density)
+                fraction = weighted / candidates
+                timing = LineTiming(rate * density, fraction, weighted, whole_seconds,
+                                    len(mutants), density=density, complete_rate=rate if fraction == 1 else None)
         return targets, counts, uncovered, checksums, timing, overhead, selection.get("split_coverage")
     except (OSError, ValueError, KeyError, TypeError, ArithmeticError, RecursionError):
         return None
