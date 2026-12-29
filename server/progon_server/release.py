@@ -374,13 +374,15 @@ def _remove_images(ctx, grant, label):
 
 def _cleanup_images_now(ctx, grant, label, tags, own, known, cached):
     until = ctx.monotonic() + buildcache.GC_SECONDS
+    enough = lambda: ctx.monotonic() >= until
 
     def check():
-        if ctx.monotonic() >= until:
+        if enough():
             raise _ImageRetryBudget
 
     try:
-        protected = _peer_images(ctx, check) if not known else set()
+        protected = (_peer_images(ctx, check, inspect=lambda ref: _retry_inspect(ctx, ref, enough))
+                     if not known else set())
     except (OSError, ValueError, ProgonError) as exc:
         grants.record(ctx, grant, "image_list_failed", str(exc)[:80], "image_list_failed")
         return False
@@ -632,8 +634,6 @@ class _ImageInspectBudget(_ImageRetryBudget):
     """An inspect used up the time left in this turn."""
 
 
-def _take_left(ctx, gid, enough):
-    """Under the preparation flock: what the release of a finished grant could not remove (`images_left`). Its tags are
 def _retry_inspect(ctx, ref, enough, *, accept_late=False):
     if enough():
         raise _ImageRetryBudget
@@ -648,6 +648,8 @@ def _retry_inspect(ctx, ref, enough, *, accept_late=False):
     return info
 
 
+def _take_left(ctx, gid, enough):
+    """Under the preparation flock: what the release of a finished grant could not remove (`images_left`). Its tags are
     untagged now, unless a build of another root runs (a last tag takes its image along) and until `enough()`; once
     none is left, its untagged images become entries of the root's build cache, unused since ever, so this pass and the
     later ones remove them as they remove the others, by id, unforced, children first, however long something uses them
@@ -664,9 +666,16 @@ def _retry_inspect(ctx, ref, enough, *, accept_late=False):
                 return
             # A build may have recorded the image since release or since the last GC turn. Old records
             # do not say how ownership was established, so check them as well.
+            def checkpoint():
+                if enough():
+                    raise _ImageRetryBudget
+
             try:
-                protected = _peer_images(ctx) if left.get("incomplete", True) else set()
-            except (OSError, ValueError, ProgonError):
+                protected = (_peer_images(ctx, checkpoint, inspect=lambda ref: _retry_inspect(ctx, ref, enough))
+                             if left.get("incomplete", True) else set())
+            except _ImageInspectBudget:
+                return True
+            except (OSError, ValueError, ProgonError, _ImageRetryBudget):
                 return  # ambiguous ownership: keep the record for the next turn
             updated, finished = dict(left), False
             try:
@@ -816,11 +825,10 @@ def _adopt_deferred_images(ctx, left, retry, images, peer_wait, descendants, pro
                 completed.add(image_id)
             elif image_id not in held:
                 ready[image_id] = pending[image_id]
-    order = sorted(pending, key=lambda i: len(descendants.get(i, ())))
-    after = retry.get("adopt_after")
-    if after in pending:
-        index = order.index(after) + 1
-        order = order[index:] + order[:index]
+        retry.pop("adopt_after", None)
+    except _ImageInspectBudget:
+        retry["adopt_after"] = image_id
+        raise
     finally:
         if ready and buildcache.adopt(ctx.root, ready, ctx.now()):
             completed.update(ready)
@@ -830,10 +838,6 @@ def _adopt_deferred_images(ctx, left, retry, images, peer_wait, descendants, pro
             left["peer_wait"] = still_held
         else:
             left.pop("peer_wait", None)
-        retry.pop("adopt_after", None)
-    except _ImageInspectBudget:
-        retry["adopt_after"] = image_id
-        raise
         if "discovery" in left:
             left["discovery"]["candidates"] = list(left["images"])
             left["discovery"].pop("checked", None)
@@ -963,12 +967,13 @@ def _job_images(job, *, strict=False):
             raise ValueError("invalid preparation image ID")
 
 
-def _peer_images(ctx, checkpoint=None, *, recovery_store=None):
+def _peer_images(ctx, checkpoint=None, *, recovery_store=None, inspect=None):
     path, bound = diskledger.verified_store(ctx.config, ctx.docker)
     if recovery_store is not None and (bound is None or recovery_store.daemon_id != bound.daemon_id
                                        or recovery_store.path != bound.path):
         raise ProgonError("docker_unavailable", "the image recovery inventory belongs to another image store")
     images = set()
+    inspect = ctx.docker.image_inspect if inspect is None else inspect
     if path is not None:
         own_root = Path(ctx.root).resolve()
         if checkpoint is not None:
@@ -993,7 +998,7 @@ def _peer_images(ctx, checkpoint=None, *, recovery_store=None):
                                 checkpoint()
                             grant = store.read_grant(root, gid)
                             pending_images[gid] = (
-                                _pending_peer_images(ctx, grant, checkpoint)
+                                _pending_peer_images(grant, checkpoint, inspect)
                                 if grant is not None and grants.is_terminal(grant) and not grant.get("cleanup_pending")
                                 else None
                             )
@@ -1003,7 +1008,7 @@ def _peer_images(ctx, checkpoint=None, *, recovery_store=None):
     return images
 
 
-def _pending_peer_images(ctx, grant, checkpoint):
+def _pending_peer_images(grant, checkpoint, inspect):
     """The images a finished peer still has work for, independent of its preparation history."""
     left = grant.get("images_left")
     if left is None:
@@ -1025,7 +1030,7 @@ def _pending_peer_images(ctx, grant, checkpoint):
             raise ValueError("invalid pending grant image tag")
         if checkpoint is not None:
             checkpoint()
-        info = ctx.docker.image_inspect(tag)
+        info = inspect(tag)
         if info is not None:
             image_id = info.get("Id")
             if not isinstance(image_id, str) or not IMAGE_ID.fullmatch(image_id):
@@ -1499,7 +1504,9 @@ def _recover_grant_images(ctx, now, report):
                     if not free:
                         report["skipped"] = "builds_busy"
                         return
-                    protected = _peer_images(ctx, recovery_store=bound)
+                    inspect_until = ctx.monotonic() + buildcache.GC_SECONDS
+                    protected = _peer_images(ctx, recovery_store=bound, inspect=lambda ref: _retry_inspect(
+                        ctx, ref, lambda: ctx.monotonic() >= inspect_until))
                     until = ctx.monotonic() + buildcache.GC_SECONDS
                     for index, (image_id, gid, owner) in ready.items():
                         consumed = index

@@ -1426,6 +1426,43 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(tag, self.site.docker.images)
         self.assertIn(step, self.site.docker.images)
 
+    def test_slow_terminal_peer_tag_inspect_defers_before_inspecting_another_tag(self):
+        final, step, _ = self.grant_build()
+        docker = self.site.docker
+        local_tag = "pg-%s/build:%s" % (self.gid[:12], "a" * 24)
+        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=final)
+        peer = Site(self, toml=self.site.toml)
+        peer.docker = docker
+        offer = peer.grant()
+        peer_id = offer["grant_id"]
+        first, second = ("pg-%s/load:%s" % (peer_id[:12], n) for n in (1, 2))
+        docker.images[first] = docker.images[local_tag]
+        other = "sha256:" + "8" * 64
+        docker.images[second] = {"Id": other, "Config": {}}
+        write_job(peer.root, "a" * 24, peer_id, state="succeeded", kind="load",
+                  images=[{"id": final}, {"id": other}])
+        with imagestore.hold(self.site.image_store / "builds.lock", shared=True):
+            self.site.ok(self.site.call("release", *self.cred))
+            peer.ok(peer.call("release", *peer.cred(offer)))
+
+        inspect, inspected = docker.image_inspect, []
+
+        def sometimes_slow(ref, stop=None):
+            if ref in (first, second):
+                inspected.append(ref)
+            if ref == first:
+                self.site.clock.advance(buildcache.GC_SECONDS)
+                if stop is not None:
+                    imagestore.check_stop(stop)
+            return inspect(ref, stop=stop)
+
+        with mock.patch.object(docker, "image_inspect", side_effect=sometimes_slow):
+            report = self.site.ok(self.site.call("gc"))
+        self.assertEqual(inspected, [first])
+        self.assertEqual(report["build_cache"]["inspect_budget_deferred"], 1)
+        self.assertIsNotNone(docker.image_inspect(local_tag))
+        self.assertIsNotNone(docker.image_inspect(step))
+
     def test_sparse_legacy_retry_remembers_ancestors_after_untagging_a_peer_image(self):
         tags, step = self.stacked_builds()
         docker = self.site.docker
