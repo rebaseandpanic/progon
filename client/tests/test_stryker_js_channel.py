@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -80,6 +81,27 @@ class BudgetAndResumeTest(unittest.TestCase):
 
         self.assertEqual(failures[0]["cause"], "mutation_budget_exceeded")
         self.assertIs(mutation["work_comparable"], False)
+
+    def test_budget_config_reads_utf8_plugin_names_in_an_ascii_locale(self):
+        plugin = "./módulo.mjs"
+        (self.root / "stryker.config.json").write_text(json.dumps({"plugins": [plugin]}, ensure_ascii=False),
+                                                      encoding="utf-8")
+        probe = """
+import json
+import sys
+from types import SimpleNamespace
+from progon.adapters.stryker_js import StrykerJsAdapter
+
+adapter = StrykerJsAdapter()
+profile = SimpleNamespace(workdir=".", options=adapter.validate_options({}, None))
+selection = {}
+adapter.snapshot_extras(profile, selection, sys.argv[1])
+print(json.dumps(selection.get("budget_plugins")))
+"""
+        env = dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0")
+        process = subprocess.run([sys.executable, "-c", probe, str(self.root)], env=env, check=True,
+                                 capture_output=True, text=True, timeout=30)
+        self.assertEqual(json.loads(process.stdout), [plugin])
 
     def test_completed_report_keeps_verified_setup_and_mutation_execution_times(self):
         fixture = Path(__file__).parent / "fixtures/mutation/stryker-js/mutation.json"
@@ -225,7 +247,7 @@ class EventsRunnerTest(unittest.TestCase):
     def test_budget_reporter_preserves_the_projects_plugin_options(self):
         project_plugins = ["@stryker-mutator/vitest-runner", "./custom plugin.mjs"]
         snapshot = {"stryker.config.json": json.dumps({"plugins": project_plugins})}
-        cli_plugins = "--plugins=@stryker-mutator/*"
+        cli_plugins = "--plugins=./custom=plugin.mjs"
         cases = (
             ("explicit config plugins", {}, True, True),
             ("explicit CLI plugins", {"args": [cli_plugins]}, True, False),
@@ -249,6 +271,24 @@ class EventsRunnerTest(unittest.TestCase):
                 self.assertEqual(plugin.is_file(), budget)
                 self.assertEqual(self.timing_path, str(self.repo.parent / "results/stryker-js/mutation-timing.json")
                                  if budget else "")
+
+    def test_budget_reporter_uses_default_discovery_and_preserves_unsupported_plugin_lists(self):
+        cases = (
+            ("no config", {}, True),
+            ("config without plugins", {"stryker.config.json": "{}"}, True),
+            ("plugin path containing a comma", {"stryker.config.json": '{"plugins":["./plugin,helper.mjs"]}'}, False),
+            ("non-string plugin", {"stryker.config.json": '{"plugins":[42]}'}, False),
+        )
+        for case, snapshot, budget in cases:
+            with self.subTest(case=case):
+                reporters, _ = self.run_fragment(snapshot=snapshot)
+                self.assertIn("event-recorder", reporters.split(","))
+                self.assertEqual("progon-budget" in reporters.split(","), budget)
+                if budget:
+                    plugins = self.argv[self.argv.index("--plugins") + 1].split(",")
+                    self.assertIn("@stryker-mutator/*", plugins)
+                else:
+                    self.assertNotIn("--plugins", self.argv)
 
     def test_reporters_of_the_profile_run_the_tool_without_the_recorder_and_say_why(self):
         reporters, channel = self.run_fragment(args=["--reporters=clear-text"],
