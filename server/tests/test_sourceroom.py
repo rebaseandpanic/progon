@@ -474,13 +474,19 @@ class UploadEntryTest(SourceRoomCase):
         return sorted(tag for tag in self.site.docker.images if tag.startswith("progon-image:"))
 
     def test_upload_stops_during_docker_eviction_when_the_call_expires_or_the_grant_closes(self):
-        cases = (("deadline", "daemon_info"), ("deadline", "image_disk_usage"), ("release", "image_disk_usage"))
-        for interruption, lookup in cases:
-            with self.subTest(interruption=interruption, lookup=lookup):
+        cases = (("deadline", "daemon_info", False), ("deadline", "image_disk_usage", False),
+                 ("release", "image_disk_usage", False), ("release", "image_disk_usage", True))
+        for interruption, lookup, legacy in cases:
+            with self.subTest(interruption=interruption, lookup=lookup, legacy=legacy):
                 self.prepare()
                 site = self.site
                 tags = [self.key(n, MIB) for n in (1, 2)]
                 grant = site.grant(key="mine", disk="2")
+                if legacy:
+                    record = site.stored(grant)
+                    record.pop("open_file")
+                    store.write_grant(site.root, record)
+                    store.close_grant(site.root, grant["grant_id"])
                 self.leave(site, FLOOR + MIB)
                 discover = getattr(site.docker, lookup)
                 interrupted = False
