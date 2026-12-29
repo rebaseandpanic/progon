@@ -351,9 +351,13 @@ ellipsis output such as `Connecting ... done` keeps it open, even after
 output like `worker (ready)`. A qualified unittest header can open the next
 test with or without a docstring. After subtest results the previous test
 may already be finished, so the text fallback also permits custom test
-descriptions. If an earlier result is missing, an unqualified custom
-description can be indistinguishable from output of that earlier test.
-Likewise, a dotted label can resemble an older unittest header.
+descriptions. A matching failure heading or a standard doctest docstring
+can identify a new test even when the previous result is missing. Without
+such evidence, an unqualified custom description can be indistinguishable
+from output of the earlier test. While a modern test header is open, a
+legacy-shaped description needs a matching class or a failure heading to
+displace it. The timeout omits `lastActiveTest` if the active description
+cannot be normalized.
 While a test is open, `Connecting ... ok` could be output or an appended
 result. A later bare result takes precedence. The next qualified test or a
 `Ran N` count with a missing result can supply enough context to use a

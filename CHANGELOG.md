@@ -8,6 +8,8 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: text-only unittest reports use qualified headers and failure details to distinguish the next test from output, and omit unsupported active test IDs on timeout. (progon-794)
+
 - Fixed: text-only unittest reports ignore indented log lines that do not name a subtest of the open test, and keep genuine subtests attached to their own parent. (progon-793)
 
 - Fixed: text-only unittest reports prefer a bare result over result-shaped output and use the next test or run count to resolve an appended result when possible. (progon-792)

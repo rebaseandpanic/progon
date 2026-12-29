@@ -659,15 +659,28 @@ def _with_capture(message, body):
     return message
 
 
-def _qualified_header(desc):
+def _qualified_header(desc, active=None):
     """A test or fixture description that can start a new test while another is open."""
     if not desc or not HEADER_RE.fullmatch(desc):
         return False
     name, _, target = desc.partition(" (")
     if name in FIXTURE_NAMES or name == "unittest.case.FunctionTestCase":
         return True
-    parts = target[:-1].split(".")
-    return len(parts) > 1 and all(part.isidentifier() or part == "<locals>" for part in parts)
+    target = target[:-1]
+    parts = target.split(".")
+    if not name.isidentifier() or len(parts) < 2 or not all(p.isidentifier() or p == "<locals>" for p in parts):
+        return False
+    if parts[-1] == name or active is None:
+        return True
+    # A legacy header names only the class. In modern output, the same class is
+    # evidence for a legacy-shaped header; an unrelated dotted label is not.
+    method, _, active_target = active.partition(" (")
+    suffix = "." + method + ")"
+    return not active_target.endswith(suffix) or target == active_target[:-len(suffix)]
+
+
+def _starts_test(desc, active, details):
+    return bool(desc and (_qualified_header(desc, active) or _detail_key(desc) in details))
 
 
 def _is_subtest(desc, parent):
@@ -716,8 +729,12 @@ def parse_stream(text, by_module=False, facts=None):
             match = RESULT_RE.match(stripped)
             opened = OPEN_RE.match(line) if not match else None
             summary = RAN_RE.match(line)
-            next_header = not indented and _qualified_header(
-                (match or opened).group("desc") if match or opened else line)
+            desc = (match or opened).group("desc") if match or opened else line
+            active = open_desc if open_desc not in sub_parents else None
+            # The standard doctest docstring repeats the ID, even for a single-module target.
+            doctest_id = _test_id(header) if header is not None and desc.startswith("Doctest: ") else None
+            doctest = doctest_id is not None and desc == "Doctest: " + doctest_id
+            next_header = not indented and (doctest or _starts_test(desc, active, details))
             if next_header or summary:
                 sub_header = sub_open = None
             if candidates and (summary or next_header):
@@ -726,17 +743,19 @@ def parse_stream(text, by_module=False, facts=None):
                     results.append((open_desc, result, reason, False, False))
                     top_level += 1
                 candidates.clear()
-                open_desc = header = None
+                open_desc = active = None
+                if not doctest:
+                    header = None
             bare = None if match else (BARE_RESULT_RE.match(stripped) if open_desc is not None
                                        and not indented else None)
             if match or bare:
                 if match:
-                    desc = match.group("desc")
                     if indented and not _is_subtest(desc, open_desc):
                         continue
                     sure = _test_id(desc) is not None
-                    if (not sure and not indented and open_desc is not None and open_desc not in sub_parents
-                            and sub_header is None and sub_open is None and not _qualified_header(header)):
+                    if (not next_header and not indented and active is not None
+                            and not _is_subtest(desc, active) and sub_header is None and sub_open is None
+                            and not _starts_test(header, active, details)):
                         candidates.add((match.group("result"), match.group("reason")))
                         header = None
                         continue
@@ -768,13 +787,13 @@ def parse_stream(text, by_module=False, facts=None):
                 sub_open, sub_header = sub_header, None  # the subtest's output follows its docstring line
                 continue
             if opened:
-                desc = opened.group("desc")
-                if not _qualified_header(desc):
-                    if _qualified_header(header):
+                if doctest:
+                    desc = header
+                elif not next_header:
+                    if _starts_test(header, active, details):
                         desc = header
-                    elif _qualified_header(open_desc) and open_desc not in sub_parents:
-                        # The ellipsis can be output of the open test. A parent with subtest
-                        # results can already be finished without a result line of its own.
+                    elif active is not None and (_qualified_header(active) or _test_id(active) is not None):
+                        # The ellipsis can be output of the open test.
                         header = None
                         continue
                     elif header is not None and _test_id(desc) is None:
@@ -782,8 +801,10 @@ def parse_stream(text, by_module=False, facts=None):
                 open_desc = desc
                 header = None
                 continue
-            if HEADER_RE.match(line):
+            if not summary and (next_header or HEADER_RE.match(line)):
                 header = line
+                if next_header:
+                    open_desc = None
                 continue
             if indented and _is_subtest(stripped, open_desc):
                 sub_header = stripped
@@ -793,8 +814,7 @@ def parse_stream(text, by_module=False, facts=None):
                 open_desc = None
                 header = None
         running = open_desc if ran is None else None
-        if by_module and exit_code == 124 and ran is None and header is not None and (
-                not running or _test_id(running) is None):
+        if by_module and exit_code == 124 and ran is None and running is None and _starts_test(header, None, details):
             running = header
         executed = 0
         for desc, result, reason, indented, sure in results:

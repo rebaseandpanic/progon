@@ -425,7 +425,8 @@ class DiscoverTest(unittest.TestCase):
     def test_discover_timeout_keeps_the_open_test_after_header_like_output(self):
         active_id = "tests.test_one.OneTest.test_a"
         for output in ("worker (ready)", "retry (3)", "Connecting ... done", "worker (ready)\nconnecting ... ",
-                       "Connected (10.0.0.5)\nReceiving ... done", "nginx (1.25.3) ... available"):
+                       "Connected (10.0.0.5)\nReceiving ... done", "nginx (1.25.3) ... available",
+                       "Loading (config.yaml) ... done", "123 (m.C.test_b) ... retrying"):
             with self.subTest(output=output):
                 stream = (f"PROGON-FILE tests\ntest_a ({active_id}) ... \n"
                           f"{output}\nPROGON-EXIT 124\n")
@@ -433,6 +434,50 @@ class DiscoverTest(unittest.TestCase):
 
                 self.assertEqual(timeout["extra"].get("lastActiveTest"), active_id)
                 self.assertIn(active_id, failure_text(timeout))
+
+    def test_header_like_output_does_not_replace_an_open_test_with_a_bare_result(self):
+        for output in ("Loading (config.yaml) ... done", "123 (m.C.test_b) ... retrying"):
+            with self.subTest(output=output):
+                stream = (f"PROGON-FILE tests\ntest_a (m.C.test_a) ... \n{output}\nok\n"
+                          "Ran 1 test in 0.0s\nOK\nPROGON-EXIT 0\n")
+
+                passed, = parse_stream(stream, by_module=True)
+
+                self.assertEqual((passed["name"], passed["status"]), ("C.test_a", model.PASSED))
+
+    def test_timeout_does_not_invent_an_id_for_nonstandard_test_descriptions(self):
+        for opening, active in (
+                ("test_a (m.make.<locals>.C.test_a)", "m.make.<locals>.C.test_a"),
+                ("unittest.case.FunctionTestCase (check)", None),
+                ("custom test description", None)):
+            with self.subTest(opening=opening):
+                stream = f"PROGON-FILE tests\n{opening} ... \nworker (ready)\nPROGON-EXIT 124\n"
+
+                timeout, = parse_stream(stream, by_module=True)
+
+                self.assertEqual(timeout["rawStatus"], "timeout")
+                self.assertEqual(timeout["extra"].get("lastActiveTest"), active)
+
+    def test_a_doctest_docstring_identifies_the_next_test_after_a_missing_outcome(self):
+        stream = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... waiting\n"
+                  "add (mymod)\nDoctest: mymod.add ... waiting\nPROGON-EXIT 124\n")
+
+        timeout, = parse_stream(stream, by_module=True)
+
+        self.assertEqual(timeout["rawStatus"], "timeout")
+        self.assertEqual(timeout["extra"]["lastActiveTest"], "mymod.add")
+
+    def test_failure_details_can_identify_a_custom_test_after_a_missing_outcome(self):
+        stream = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... waiting\n"
+                  "custom worker description ... printing\nFAIL\n"
+                  + "=" * 70 + "\nFAIL: custom worker description\n" + "-" * 70
+                  + "\nAssertionError: worker stopped\n" + "-" * 70
+                  + "\nRan 2 tests in 0.0s\nFAILED (failures=1)\nPROGON-EXIT 1\n")
+
+        failed, missing = parse_stream(stream, by_module=True)
+
+        self.assertEqual((failed["name"], failed["status"]), ("custom worker description", model.FAILED))
+        self.assertEqual(missing["rawStatus"], "count-mismatch")
 
     def test_discover_timeout_recognizes_legacy_and_doctest_headers(self):
         for opening, active in (
