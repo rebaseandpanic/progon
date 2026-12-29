@@ -862,19 +862,29 @@ class GroupCountsTest(unittest.TestCase):
         self.add_part(self.per_mutant(["Survived"], 1, model.COMPLETE))
         damaged = self.runs / self.info["parts"][0]["run_id"] / "report.json"
         report = model.read_report(damaged)
+        measured_cpu = model.new_runner_cpu("measured", scope="test", seconds=10, periods=100,
+                                            throttled=50, throttled_share=0.5, pressure=0, host_pressure=1)
         cases = (
+            ("seconds", "10"), ("tool", {"name": "mutmut", "version": []}),
             ("image", "busybox"), ("image", {"reference": "busybox", "id": 12}),
             ("image_build", {"images": ["base"]}),
             ("image_build", {"images": [{"folder": "base", "key": []}]}),
             ("image_build", {"error": ["failed"]}),
+            ("image_build", {"error": {"tail": [None]}}),
             ("warnings", 123), ("warnings", [123]),
             ("death", {"cause": "killed", "observations": [None]}),
             ("files", "logs"), ("files", {"total": 1, "files": [{}]}),
+            ("files", {"total": True}), ("files", {"unmatched": [None]}),
             ("files", {"incomplete": "truncated", "skipped": [{"path": "a"}]}),
             ("vm", {"name": "VM"}), ("vm_host", ["host"]),
             ("runner_memory", {"state": "final", "peak": 1, "limit": "max", "oom_kills": "one"}),
-            ("runner_cpu", model.new_runner_cpu("measured", scope="test", seconds=10, periods=100,
-                                               throttled=50, throttled_share="half")),
+            ("runner_memory", {"state": "final", "peak": 1, "limit": "max"}),
+            ("runner_memory", {"state": "last_known", "peak": 1, "limit": "unknown"}),
+            ("runner_cpu", dict(measured_cpu, throttled_share="half")),
+            ("runner_cpu", dict(measured_cpu, pressure=-0.1)),
+            ("runner_cpu", dict(measured_cpu, host_pressure=1.1)),
+            ("runner_cpu", dict(measured_cpu, periods=None)),
+            ("runner_cpu", {key: value for key, value in measured_cpu.items() if key != "throttled_seconds"}),
         )
         for field, value in cases:
             with self.subTest(field=field, value=value):
@@ -890,6 +900,10 @@ class GroupCountsTest(unittest.TestCase):
                       image_build={"images": [{"folder": "base"}]}, runner_cpu={"state": "none"},
                       runner_memory={"state": "unavailable"}, files={"declared": ["log"], "server_unsupported": True})
         model.write_report(damaged, dict(report, meta=legacy))
+        rows = json.loads(self.show("--survived", "--json"))["mutants"]
+        self.assertEqual([row["part"] for row in rows], [1, 2])
+
+        model.write_report(damaged, dict(report, meta=dict(legacy, runner_cpu=measured_cpu)))
         rows = json.loads(self.show("--survived", "--json"))["mutants"]
         self.assertEqual([row["part"] for row in rows], [1, 2])
 
