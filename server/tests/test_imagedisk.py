@@ -1454,7 +1454,10 @@ class StepsTest(DiskCase):
         def wait(_):
             self.clock[0] += imagedisk.EVICTION_SECONDS
 
-        room = self.room(have - 2000, sleep=wait)
+        def stop():
+            self.clock[0] += 15  # the simulated deadline also advances if the sleep hook is lost
+
+        room = self.room(have - 2000, sleep=wait, stop=stop)
         with self.bound.evict_lock(shared=False), self.assertRaises(ProgonError) as caught:
             room.require("docker", self.docker.info["DockerRootDir"], 1000, publish=False)
 
@@ -1475,12 +1478,20 @@ class StepsTest(DiskCase):
 
         with contextlib.ExitStack() as held:
             held.enter_context(self.bound.evict_lock(shared=False))
+            blocked_checks = iter(range(20))
+            released = False
+
+            def stop():
+                if not released and next(blocked_checks, None) is None:
+                    return "fixture_lock_not_released"
 
             def wait(_):
+                nonlocal released
                 self.clock[0] += imagedisk.EVICTION_SECONDS - 1
                 held.close()
+                released = True
 
-            room = self.room(0, sleep=wait)
+            room = self.room(0, sleep=wait, stop=stop)
             with mock.patch.object(self.docker, "image_disk_usage", side_effect=discovery):
                 room.require("docker", self.docker.info["DockerRootDir"], CAPACITY, publish=False)
 
