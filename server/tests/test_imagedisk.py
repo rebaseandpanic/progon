@@ -2012,6 +2012,70 @@ class StepsTest(DiskCase):
         self.assertEqual(details["available_bytes"], self.frees[STORE_FS]())
         self.assertEqual(details["evictable_bytes"], 0)
 
+    def test_refusal_reports_only_backing_on_the_configured_docker_filesystem(self):
+        image_directory = str(self.roots[0] / "docker-images")
+        self.frees[ROOT_FS] = self.free(DOCKER_FS)
+        key, _ = self.key(1, 4000, 100)
+        self.external("other-filesystem", 100)
+        peer, gid = self.roots[1], "b" * 32
+        self.reserve(peer, gid, ROOT_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, ROOT_FS, 4000)
+        room = self.room(self.frees[ROOT_FS]() + 1, image_directory=image_directory)
+
+        with self.assertRaises(ProgonError) as caught:
+            room.require("docker", image_directory, 0)
+
+        self.assertEqual(caught.exception.code, "image_insufficient_disk")
+        self.assertEqual(caught.exception.details["fs"], "docker")
+        self.assertEqual(caught.exception.details["evictable_bytes"], 4000)
+        self.assertEqual(self.keys_left(), [key])
+
+    def test_refusal_inventory_waits_for_the_oci_index_and_honors_cancellation(self):
+        image = Image(self.base, "backing", [b"standalone OCI layer"])
+        root = imageoci.root_name("ext", image.digest)
+        imageoci.add(self.bound, image.path, root, sleep=quick)
+        peer, gid = self.roots[1], "b" * 32
+        self.reserve(peer, gid, STORE_FS, 0)
+        diskledger.claim(self.bound.path, peer, gid, STORE_FS, image.full_size())
+        write_json = store.write_json
+
+        for cancel in (False, True):
+            with self.subTest(cancel=cancel), contextlib.ExitStack() as writer:
+                waiting = False
+                reason = None
+                blocked_checks = iter(range(20))
+
+                def inventory_written(path, document):
+                    nonlocal waiting
+                    write_json(path, document)
+                    if path == self.bound.path / imagedisk.INVENTORY_FILE:
+                        writer.enter_context(self.bound.oci_lock())
+                        waiting = True
+
+                def wait(_):
+                    nonlocal reason, waiting
+                    writer.close()
+                    waiting = False
+                    if cancel:
+                        reason = "cancelled"
+
+                def stop():
+                    if waiting and next(blocked_checks, None) is None:
+                        return "fixture_lock_not_released"
+                    return reason
+
+                room = self.room(self.frees[STORE_FS]() + 1, stop=stop, sleep=wait)
+                expected = imagestore.Stopped if cancel else ProgonError
+                with mock.patch.object(store, "write_json", side_effect=inventory_written), \
+                        self.assertRaises(expected) as caught:
+                    room.require("image_store", self.bound.path, 0)
+
+                if cancel:
+                    self.assertEqual(caught.exception.reason, "cancelled")
+                else:
+                    self.assertEqual(caught.exception.code, "image_insufficient_disk")
+                    self.assertEqual(caught.exception.details["evictable_bytes"], image.full_size())
+
     def test_image_disk_full_without_a_measurement_names_the_folder(self):
         error = self.room(0).disk_full("app")
 
