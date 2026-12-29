@@ -8,6 +8,8 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: text-only unittest reports distinguish custom failure headings starting with a test ID from that test's subtest failures. (progon-833)
+
 - Fixed: text-only unittest reports keep a named test open when its opening line contains result-shaped output, so later bare results and subtests can still be attributed. (progon-823)
 
 - Fixed: text-only unittest reports and live progress avoid assigning results to the wrong test when legacy headers share a line. (progon-822)

@@ -295,6 +295,19 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                         _, missing = results
                         self.assertEqual(missing["rawStatus"], "count-mismatch")
 
+    def test_custom_failure_heading_with_an_id_prefix_is_not_a_subtest(self):
+        custom = "m.C.test_a custom failure"
+        stream = ("PROGON-FILE tests\ntest_a (m.C) ... starting\nConnecting ... ok\n"
+                  f"{custom} ... FAIL\n" + "=" * 70 + f"\nFAIL: {custom}\n" + "-" * 70
+                  + "\nAssertionError: custom failure\n" + "-" * 70
+                  + "\nRan 2 tests in 0.0s\nFAILED (failures=1)\nPROGON-EXIT 1\n")
+
+        passed, failed = parse_stream(stream, by_module=True)
+
+        self.assertEqual((passed["name"], passed["status"]), ("m.C", model.PASSED))
+        self.assertEqual((failed["name"], failed["status"]), (custom, model.FAILED))
+        self.assertNotIn("subtestOf", failed["extra"])
+
     def test_next_docstring_can_open_a_test_after_an_unfinished_parent(self):
         for previous in ("", "  test_a (m.C.test_a) (i=1) ... FAIL\n"):
             with self.subTest(previous=previous):

@@ -337,9 +337,9 @@ def _detail_key(desc):
 
 
 def _details(lines):
-    """FAIL/ERROR sections → {test id (or short name): (kind, traceback lines)}; a test with a docstring has its
-    first line under the header."""
+    """Read failure sections by test ID or short name, and collect parent IDs from subtest headings."""
     details = {}
+    failed_subtest_parents = set()
     index = 0
     while index < len(lines):
         if lines[index] == SEPARATOR and index + 2 < len(lines):
@@ -353,11 +353,17 @@ def _details(lines):
                         lines[cursor] == DASHES and cursor + 1 < len(lines) and RAN_RE.match(lines[cursor + 1])):
                     body.append(lines[cursor])
                     cursor += 1
-                details.setdefault(_detail_key(match.group("desc")), (match.group("kind"), body))
+                desc = match.group("desc")
+                test_id = _test_id(desc)
+                details.setdefault(test_id or _short_name(desc), (match.group("kind"), body))
+                if test_id is not None:
+                    parent, separator, _ = test_id.partition(" ")
+                    if separator:
+                        failed_subtest_parents.add(parent)
                 index = cursor
                 continue
         index += 1
-    return details
+    return details, failed_subtest_parents
 
 
 TRACEBACK_HEADER = "Traceback (most recent call last):"
@@ -752,7 +758,7 @@ def parse_stream(text, by_module=False, facts=None):
     taken = {}
     for file, lines, exit_code in _split_blocks(text):
         first_index = len(tests)
-        details = _details(lines)
+        details, failed_subtest_parents = _details(lines)
         # this block's process: the next one of its file, in the order they started
         key = "" if by_module else posixpath.normpath(file)
         procs = getattr(facts, "procs", {}).get(key) or []
@@ -778,7 +784,6 @@ def parse_stream(text, by_module=False, facts=None):
         sub_parents = set()
         top_level = 0
         candidates = []  # possible results that may instead be output, in stream order
-        failed_subtest_parents = {key.split(" ", 1)[0] for key in details if " " in key}
         for index, line in enumerate(lines):
             if failed_subtest_parents:
                 line, header = _after_hidden_subtests(line, header, failed_subtest_parents)

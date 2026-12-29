@@ -370,8 +370,8 @@ test's own line. A later bare result takes precedence. The next qualified test o
 `Ran N` count with a missing result can supply enough context to use a
 single candidate outcome for the open test. That outcome has unsure
 identity. A timeout without that context leaves the result unknown.
-A subtest outcome or its failure heading rules out using an ambiguous
-result line as the parent's outcome.
+A subtest outcome or a named failure heading with a subtest suffix rules
+out using an ambiguous result line as the parent's outcome.
 If the run count instead fits an unfinished custom test followed by
 distinct custom results, those results keep their own descriptions with
 unsure identity. The first result is still reported missing.
