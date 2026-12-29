@@ -340,6 +340,7 @@ class GroupCommandTest(unittest.TestCase):
         notified = self.record_notifications()
         cases = ({"results": None}, {"stages": [None]}, {"stages": [{"status": "fail"}]},
                  {"mutation": {"mutants": [{}]}},
+                 {"mutation": {"completeness": "complete", "mutants": [{"id": 1, "status": "Killed"}]}},
                  {"mutation": {"completeness": "complete", "mutants": [{"id": "1", "status": "invalid"}]}})
         for damage in cases:
             with self.subTest(damage=damage):

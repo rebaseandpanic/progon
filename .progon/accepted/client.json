@@ -2811,6 +2811,410 @@
       "run": "client-mutation-20261225-151953-6faf"
     },
     {
+      "date": "2026-12-29T04:50:28Z",
+      "digest": "sha256:0a29759ba309a46e82e066eb9adc94ec73cfc66db07c75f16b8b29b7687a3763",
+      "fingerprint": {
+        "file": "progon/group.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:ae10d9143221e99eb72c3e7184007d2d021db27ed37b2d3083852d9030c81b53",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "Part"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                model.validate_report_records(loaded, report)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 21,
+            "whole_lines": true
+          },
+          "replacement": "                model.validate_report_records(loaded, None)",
+          "scope": "progon.group.xǁPartǁ__init__",
+          "tree": "progon/group.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/group.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r0a29759ba309a46e82e066eb9adc94ec73cfc66db07c75f16b8b29b7687a3763",
+      "readable": {
+        "file": "progon/group.py",
+        "line": 194,
+        "mutator": "mutmut",
+        "replacement": "                model.validate_report_records(loaded, None)",
+        "source": "                model.validate_report_records(loaded, report)"
+      },
+      "reason": "The group reader is the only validator caller. It maps both ValueError and TypeError to the same collection failure and discards the exception text, so changing the diagnostic or its formatting leaves the report classification and output unchanged.",
+      "run": "client-mutation-20261229-041414-7af4-p1"
+    },
+    {
+      "date": "2026-12-29T04:50:28Z",
+      "digest": "sha256:061cb2a2d0e6cc5eb0524cdac865dcba2823008d4d52aba6e0bf6ecb0980b64c",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:755f6c95489676016c7449d10d1417b73a3712d58c22c9232d80d479fbc4ca2b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report stages must contain named stage records with a valid status\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 4,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(None)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r061cb2a2d0e6cc5eb0524cdac865dcba2823008d4d52aba6e0bf6ecb0980b64c",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 323,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(None)",
+        "source": "        raise ValueError(\"%s: report stages must contain named stage records with a valid status\" % path)"
+      },
+      "reason": "The group reader is the only validator caller. It maps both ValueError and TypeError to the same collection failure and discards the exception text, so changing the diagnostic or its formatting leaves the report classification and output unchanged.",
+      "run": "client-mutation-20261229-041414-7af4-p2"
+    },
+    {
+      "date": "2026-12-29T04:50:28Z",
+      "digest": "sha256:21064398a0caacb684558ca252071ba91e2bcfcdc04097adbc105546f1b80da0",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:755f6c95489676016c7449d10d1417b73a3712d58c22c9232d80d479fbc4ca2b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report stages must contain named stage records with a valid status\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 4,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(\"XX%s: report stages must contain named stage records with a valid statusXX\" % path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r21064398a0caacb684558ca252071ba91e2bcfcdc04097adbc105546f1b80da0",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 323,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(\"XX%s: report stages must contain named stage records with a valid statusXX\" % path)",
+        "source": "        raise ValueError(\"%s: report stages must contain named stage records with a valid status\" % path)"
+      },
+      "reason": "The group reader is the only validator caller. It maps both ValueError and TypeError to the same collection failure and discards the exception text, so changing the diagnostic or its formatting leaves the report classification and output unchanged.",
+      "run": "client-mutation-20261229-041414-7af4-p2"
+    },
+    {
+      "date": "2026-12-29T04:50:28Z",
+      "digest": "sha256:8ba2b583844958fe27db852fe9aec6f32b9585287960f2bec8e946a59ca0bf4d",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:755f6c95489676016c7449d10d1417b73a3712d58c22c9232d80d479fbc4ca2b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report stages must contain named stage records with a valid status\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 4,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(\"%s: report stages must contain named stage records with a valid status\" / path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8ba2b583844958fe27db852fe9aec6f32b9585287960f2bec8e946a59ca0bf4d",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 323,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(\"%s: report stages must contain named stage records with a valid status\" / path)",
+        "source": "        raise ValueError(\"%s: report stages must contain named stage records with a valid status\" % path)"
+      },
+      "reason": "The group reader is the only validator caller. It maps both ValueError and TypeError to the same collection failure and discards the exception text, so changing the diagnostic or its formatting leaves the report classification and output unchanged.",
+      "run": "client-mutation-20261229-041414-7af4-p2"
+    },
+    {
+      "date": "2026-12-29T04:50:28Z",
+      "digest": "sha256:c42719307196521c59014213cfb58062437ccc26cb982f7ec86e4d38d02469a2",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:755f6c95489676016c7449d10d1417b73a3712d58c22c9232d80d479fbc4ca2b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report stages must contain named stage records with a valid status\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 4,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(\"%S: REPORT STAGES MUST CONTAIN NAMED STAGE RECORDS WITH A VALID STATUS\" % path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rc42719307196521c59014213cfb58062437ccc26cb982f7ec86e4d38d02469a2",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 323,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(\"%S: REPORT STAGES MUST CONTAIN NAMED STAGE RECORDS WITH A VALID STATUS\" % path)",
+        "source": "        raise ValueError(\"%s: report stages must contain named stage records with a valid status\" % path)"
+      },
+      "reason": "The group reader is the only validator caller. It maps both ValueError and TypeError to the same collection failure and discards the exception text, so changing the diagnostic or its formatting leaves the report classification and output unchanged.",
+      "run": "client-mutation-20261229-041414-7af4-p2"
+    },
+    {
+      "date": "2026-12-29T04:50:28Z",
+      "digest": "sha256:2a9d362afabe5c679a9ff6ad80669477e2145390a82a61b357c3d7d06fddcdb6",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:755f6c95489676016c7449d10d1417b73a3712d58c22c9232d80d479fbc4ca2b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report mutants must contain records with an id and a valid status\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 8,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(\"XX%s: report mutants must contain records with an id and a valid statusXX\" % path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r2a9d362afabe5c679a9ff6ad80669477e2145390a82a61b357c3d7d06fddcdb6",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 327,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(\"XX%s: report mutants must contain records with an id and a valid statusXX\" % path)",
+        "source": "        raise ValueError(\"%s: report mutants must contain records with an id and a valid status\" % path)"
+      },
+      "reason": "The group reader is the only validator caller. It maps both ValueError and TypeError to the same collection failure and discards the exception text, so changing the diagnostic or its formatting leaves the report classification and output unchanged.",
+      "run": "client-mutation-20261229-041414-7af4-p2"
+    },
+    {
+      "date": "2026-12-29T04:50:28Z",
+      "digest": "sha256:47b95d03d5a0ec41ae97b9250f4e7cd6cc1171e8953316c8df3ecfb3d13e51bc",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:755f6c95489676016c7449d10d1417b73a3712d58c22c9232d80d479fbc4ca2b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report mutants must contain records with an id and a valid status\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 8,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(None)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r47b95d03d5a0ec41ae97b9250f4e7cd6cc1171e8953316c8df3ecfb3d13e51bc",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 327,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(None)",
+        "source": "        raise ValueError(\"%s: report mutants must contain records with an id and a valid status\" % path)"
+      },
+      "reason": "The group reader is the only validator caller. It maps both ValueError and TypeError to the same collection failure and discards the exception text, so changing the diagnostic or its formatting leaves the report classification and output unchanged.",
+      "run": "client-mutation-20261229-041414-7af4-p2"
+    },
+    {
+      "date": "2026-12-29T04:50:28Z",
+      "digest": "sha256:580262b97709f1449fdb931ee52f5ee721bd44b29834810e4be4e8016226cb3c",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:755f6c95489676016c7449d10d1417b73a3712d58c22c9232d80d479fbc4ca2b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report mutants must contain records with an id and a valid status\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 8,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(\"%S: REPORT MUTANTS MUST CONTAIN RECORDS WITH AN ID AND A VALID STATUS\" % path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r580262b97709f1449fdb931ee52f5ee721bd44b29834810e4be4e8016226cb3c",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 327,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(\"%S: REPORT MUTANTS MUST CONTAIN RECORDS WITH AN ID AND A VALID STATUS\" % path)",
+        "source": "        raise ValueError(\"%s: report mutants must contain records with an id and a valid status\" % path)"
+      },
+      "reason": "The group reader is the only validator caller. It maps both ValueError and TypeError to the same collection failure and discards the exception text, so changing the diagnostic or its formatting leaves the report classification and output unchanged.",
+      "run": "client-mutation-20261229-041414-7af4-p2"
+    },
+    {
+      "date": "2026-12-29T04:50:28Z",
+      "digest": "sha256:87f91f90bfb80642d57281955b239adb06769b6a425d00bb7a84c1e606c3f897",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:755f6c95489676016c7449d10d1417b73a3712d58c22c9232d80d479fbc4ca2b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        raise ValueError(\"%s: report mutants must contain records with an id and a valid status\" % path)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 8,
+            "whole_lines": true
+          },
+          "replacement": "        raise ValueError(\"%s: report mutants must contain records with an id and a valid status\" / path)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r87f91f90bfb80642d57281955b239adb06769b6a425d00bb7a84c1e606c3f897",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 327,
+        "mutator": "mutmut",
+        "replacement": "        raise ValueError(\"%s: report mutants must contain records with an id and a valid status\" / path)",
+        "source": "        raise ValueError(\"%s: report mutants must contain records with an id and a valid status\" % path)"
+      },
+      "reason": "The group reader is the only validator caller. It maps both ValueError and TypeError to the same collection failure and discards the exception text, so changing the diagnostic or its formatting leaves the report classification and output unchanged.",
+      "run": "client-mutation-20261229-041414-7af4-p2"
+    },
+    {
       "date": "2026-12-28T11:40:53Z",
       "digest": "sha256:dbc24c1313860c3244fb4d0023d2ab4b45dd2755717afe35bc10e136d52bf445",
       "fingerprint": {
