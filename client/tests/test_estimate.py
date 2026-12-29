@@ -471,6 +471,22 @@ class PlanTest(unittest.TestCase):
         manual = self.stryker_plan(source, 600, split=2)
         self.assertEqual([work["weight"] for work in manual.works], [5, 5])
 
+    def test_stryker_auto_distinguishes_unmeasured_setup_from_a_fractional_observation(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        mutants = ["Killed"] * 10
+        self.stryker_history("a-legacy", source, mutants, 1050)
+
+        # A legacy rate of 105 s per mutant still uses the normal split fallback at a 100 s timeout.
+        legacy = self.stryker_plan(source, 100)
+        self.assertEqual([work["weight"] for work in legacy.works], [1] * 10)
+
+        # With measured setup, 99.75 s per mutant cannot fit into the 99.5 s remaining.
+        self.stryker_history("b-timed", source, mutants, 998, phase_timing=(0.5, 997.5))
+        timed = self.stryker_plan(source, 100)
+        self.assertFalse(timed.grouped)
+        self.assertEqual(timed.works, [{"weight": 10, "basis": "mutants"}])
+
     def test_stryker_auto_caps_parts_when_their_shared_setup_would_dominate(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 100)
