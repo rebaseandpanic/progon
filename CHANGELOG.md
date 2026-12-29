@@ -639,6 +639,8 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: image preflight and watch retry backing measurements when the Docker image directory is missing or temporarily cannot be inspected. (progon-734)
+- Fixed: image-store candidate selection can take an OCI root before Docker filesystem discovery when local data alone backs peer claims. Folder eviction needs a verified Docker image filesystem when it could otherwise skip a key image. (progon-731)
 - Fixed: cleanup of stacked builds can finish across two roots even when one finished grant still has unrelated images awaiting removal. (progon-513)
 - Fixed: interrupted grant image discovery rechecks names when a peer stops holding a stacked image. (progon-516)
 - Fixed: periodic cleanup of derived BuildKit images proceeds using verified usage marks even when the daemon's image catalog is slow. (progon-701)

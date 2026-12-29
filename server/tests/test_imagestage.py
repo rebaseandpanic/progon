@@ -1374,6 +1374,7 @@ class ProgressTest(Case):
         self.assertEqual((current["mode"], current["folder"]), ("present", "app"))
 
     def test_while_the_builds_room_evicts_the_mode_is_evicting_and_then_building_again(self):
+        self.site.docker.info["DockerRootDir"] = str(self.site.root)
         self.image(ALPINE)
         first = self.grant()
         self.assertEqual(self.run_stage(first, {"app": "FROM %s\nRUN first\n" % ALPINE}, "app")["state"], "succeeded")

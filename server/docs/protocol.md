@@ -1262,10 +1262,10 @@ part of every other live reserve on that filesystem (`budget_bytes − used_byte
 Preflight and the watch count the claimed part in the image eviction pool only to the extent it is still backed by
 eligible data. The backing measurement only scans candidate data on the filesystem being checked. A shortfall
 must stay in free space, up to the reserve bytes discounted by the claims. An inventory
-interrupted by its local deadline or a transient Docker failure is retried once with a fresh deadline. A completed
-measurement still counts if its last operation finishes after the local deadline, subject to cancellation of the
-step itself. If Docker info still fails or reaches its deadline after the image-store scan finishes on the retry,
-a measurement of the image-store filesystem counts only the verified bytes from that scan. When Docker is known to share that
+interrupted by its local deadline, a transient Docker failure or an unresolved Docker image filesystem is retried
+once with a fresh deadline. A completed measurement still counts if its last operation finishes after the local
+deadline, subject to cancellation of the step itself. If the Docker filesystem remains unresolved on the retry,
+a completed image-store scan counts only its verified bytes. When Docker is known to share that
 filesystem, the Docker disk-usage scan must also finish. If the backing still cannot be established, those bytes
 are required in free space. The line also
 includes every other grant's live claim on the source store there
@@ -1414,7 +1414,11 @@ neighbour images (roots `key:` of `oci/`, image store's filesystem), saved exter
 image store's filesystem), key images `progon-image:<key>` with their records (the filesystem the daemon
 keeps its images on, §2 "Build cache"), and the content of received folders `contexts/<x>/` (image store's filesystem; its syntactic graph
 in `contexts/meta/` stays). A plain `image`, a fixture, a grant's image or any other image of the daemon is never
-touched. Eviction inventories candidate data only on the filesystem it needs to free.
+touched. Eviction inventories candidate data only on the filesystem it needs to free. Candidate selection can
+take an eligible OCI root at the head of the local order without looking up the Docker filesystem when the
+remaining local candidates alone back other grants' claims. Before taking a folder ahead of recorded key images,
+eviction must establish whether those images lie on the target filesystem using the configured directory or
+current daemon information.
 Order: neighbour roots (the daemon's key image gives one again without a registry), then external images,
 then key images, then folders' content, the least recently used first within each (a neighbour root by its key's
 record's `used_at`, before any other when the key has no record, an external image by the time of its manifest

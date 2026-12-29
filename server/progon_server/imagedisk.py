@@ -123,65 +123,90 @@ def _moment(text):
 
 
 def candidates(bound, docker, device, info=None, stop=imagestore.never, sleep=time.sleep, *, image_directory=None,
-               fs=None, allow_unresolved_docker=False):
+               fs=None, allow_unresolved_docker=False, require_docker_location=False):
     """Candidates on `fs` (all filesystems by default), in the order eviction takes them on one filesystem.
 
     A backing measurement of the image store may use the completed local scan if the Docker filesystem cannot
     be resolved. When a shared filesystem is known, both inventories must finish.
     """
     store_fs = device(bound.path)
-    scan_store = fs is None or fs == store_fs
-    found = []
+    records = _key_records(bound, stop)
+    found = _store_candidates(bound, store_fs, records, stop, sleep) if fs in (None, store_fs) else []
+    found.extend(_docker_candidates(records, docker, device, fs, info, stop, image_directory,
+                                    allow_unresolved=allow_unresolved_docker and fs == store_fs,
+                                    require_location=require_docker_location))
+    return sorted(found, key=_candidate_order)
+
+
+def _key_records(bound, stop):
     keys_dir = bound.path / "keys"
-    records = []
+    records = {}
     for entry in sorted(keys_dir.glob("*.json")) if keys_dir.is_dir() else []:
         imagestore.check_stop(stop)
         key = entry.name[:-len(".json")]
         if imagestore.valid_key(key):
             record = bound.read_record(key)
             if record is not None:
-                records.append((key, record))
-    recorded = dict(records)
-    sizes = imageoci.unique_sizes(bound, stop=stop, sleep=sleep) if scan_store else {}
+                records[key] = record
+    return records
+
+
+def _store_candidates(bound, store_fs, records, stop, sleep):
+    found = []
+    sizes = imageoci.unique_sizes(bound, stop=stop, sleep=sleep)
     for name, size in sizes.items():
         if name.startswith("ext:"):
             digest = name[len("ext:"):]
             found.append({"kind": EXTERNAL, "name": name, "fs": store_fs, "estimate_bytes": size,
                           "used": _mtime(bound.manifest_path(digest)), "image_id": digest, "projects": []})
         elif name.startswith("key:") and imagestore.valid_key(name[len("key:"):]):
-            record = recorded.get(name[len("key:"):])  # the key's image, while there is one, protects its root
+            record = records.get(name[len("key:"):])  # the key's image, while there is one, protects its root
             found.append({"kind": NEIGHBOUR, "name": name, "fs": store_fs, "estimate_bytes": size,
                           "used": _moment(record.get("used_at")) if record is not None else None,
                           "image_id": record["image_id"] if record is not None else None, "projects": []})
-    if scan_store:
-        contexts = bound.path / "contexts"
-        for entry in sorted(contexts.iterdir()) if contexts.is_dir() else []:
-            tree = imagecontext.TREE_PREFIX + entry.name
-            if not imagecontext.valid_tree(tree):
-                continue
-            imagestore.check_stop(stop)
-            if entry.is_dir():
-                from .tree import directory_bytes
-                found.append({"kind": CONTEXT, "name": tree, "fs": store_fs, "estimate_bytes": directory_bytes(entry),
-                              "used": _mtime(imagecontext.meta_path(bound, tree)), "image_id": None, "projects": []})
-    if records:
-        docker_fs = _docker_filesystem(docker, device, info, stop, image_directory,
-                                       allow_unresolved=allow_unresolved_docker and fs == store_fs)
-        if docker_fs is not None and (fs is None or fs == docker_fs):
-            usage = docker.image_disk_usage(**_stop_options(stop))
-            tagged = {dockerfile.normalize_reference(tag): entry for tag, entry in usage.items()
-                      if imagestore.is_reserved(tag)}
-            for key, record in records:
-                image_id = record["image_id"]
-                tag = dockerfile.normalize_reference(imagestore.image_reference(key))
-                if tag not in tagged or tagged[tag][0] != image_id:
-                    continue
-                found.append({"kind": KEY, "name": key, "fs": docker_fs, "estimate_bytes": tagged[tag][1],
-                              "used": _moment(record.get("used_at")), "image_id": image_id,
-                              "projects": [pair[0] for pair in record.get("projects") or []
-                                           if isinstance(pair, list) and pair]})
-    found.sort(key=lambda item: (ORDER[item["kind"]], item["used"] is not None, item["used"] or 0, item["name"]))
+    contexts = bound.path / "contexts"
+    for entry in sorted(contexts.iterdir()) if contexts.is_dir() else []:
+        tree = imagecontext.TREE_PREFIX + entry.name
+        if not imagecontext.valid_tree(tree):
+            continue
+        imagestore.check_stop(stop)
+        if entry.is_dir():
+            from .tree import directory_bytes
+            found.append({"kind": CONTEXT, "name": tree, "fs": store_fs, "estimate_bytes": directory_bytes(entry),
+                          "used": _mtime(imagecontext.meta_path(bound, tree)), "image_id": None, "projects": []})
     return found
+
+
+def _docker_candidates(records, docker, device, fs, info, stop, image_directory, *, allow_unresolved=False,
+                       require_location=False):
+    if not records:
+        return []
+    docker_fs = _docker_filesystem(docker, device, info, stop, image_directory,
+                                   allow_unresolved=allow_unresolved)
+    if docker_fs is None:
+        if require_location and not allow_unresolved:
+            raise ProgonError("docker_error", "cannot determine the Docker image filesystem")
+        return []
+    if fs is not None and fs != docker_fs:
+        return []
+    usage = docker.image_disk_usage(**_stop_options(stop))
+    tagged = {dockerfile.normalize_reference(tag): entry for tag, entry in usage.items()
+              if imagestore.is_reserved(tag)}
+    found = []
+    for key, record in records.items():
+        image_id = record["image_id"]
+        tag = dockerfile.normalize_reference(imagestore.image_reference(key))
+        if tag not in tagged or tagged[tag][0] != image_id:
+            continue
+        found.append({"kind": KEY, "name": key, "fs": docker_fs, "estimate_bytes": tagged[tag][1],
+                      "used": _moment(record.get("used_at")), "image_id": image_id,
+                      "projects": [pair[0] for pair in record.get("projects") or []
+                                   if isinstance(pair, list) and pair]})
+    return found
+
+
+def _candidate_order(item):
+    return ORDER[item["kind"]], item["used"] is not None, item["used"] or 0, item["name"]
 
 
 def _docker_filesystem(docker, device, info, stop, image_directory, *, allow_unresolved):
@@ -298,13 +323,8 @@ def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestor
                 while free() < required:
                     imagestore.check_stop(stop)
                     guard = protected(bound.path)
-                    found = candidates(bound, docker, device, info, stop, sleep,
-                                       image_directory=image_directory, fs=fs)
-                    options = [candidate for candidate in found
-                               if (candidate["kind"], candidate["name"]) not in tried
-                               and not is_protected(candidate, guard)]
-                    if keep:
-                        options = _claim_safe_options(bound, options, guard, keep)
+                    options = _eviction_options(bound, docker, device, fs, info, stop, sleep, image_directory,
+                                                tried, guard, keep)
                     if not options:
                         break
                     candidate = options[0]
@@ -325,6 +345,29 @@ def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestor
                 if gid is not None:
                     diskledger.settle(bound.path, gid, fs, report["freed_bytes"])
     return report
+
+
+def _eviction_options(bound, docker, device, fs, info, stop, sleep, image_directory, tried, guard, keep):
+    def available_options(found):
+        return [candidate for candidate in found if (candidate["kind"], candidate["name"]) not in tried
+                and not is_protected(candidate, guard)]
+
+    store_fs = device(bound.path)
+    records = _key_records(bound, stop)
+    local = []
+    if fs == store_fs:
+        local = available_options(sorted(_store_candidates(bound, store_fs, records, stop, sleep),
+                                         key=_candidate_order))
+        # A first-priority OCI root can go without Docker if local data alone backs every peer claim.
+        if local and local[0]["kind"] != CONTEXT:
+            if not keep or local[0] in _claim_safe_options(bound, local, guard, keep):
+                return local[:1]
+
+    # Key images precede folders. With no verified location, a folder could jump ahead of a key on this filesystem.
+    keys = _docker_candidates(records, docker, device, fs, info, stop, image_directory,
+                              require_location=any(candidate["kind"] == CONTEXT for candidate in local))
+    options = sorted(local + available_options(keys), key=_candidate_order)
+    return _claim_safe_options(bound, options, guard, keep) if keep else options
 
 
 def _claim_safe_options(bound, options, guard, keep):
@@ -353,11 +396,11 @@ def _estimated_bytes(options):
 
 
 def evictable(bound, docker, device, fs, info=None, stop=imagestore.never, sleep=time.sleep, *, image_directory=None,
-              allow_unresolved_docker=False):
+              allow_unresolved_docker=False, require_docker_location=False):
     """The estimate of what eviction could free on `fs` now: every candidate there that nothing protects."""
     guard = protected(bound.path)
     found = candidates(bound, docker, device, info, stop, sleep, image_directory=image_directory, fs=fs,
-                       allow_unresolved_docker=allow_unresolved_docker)
+                       allow_unresolved_docker=allow_unresolved_docker, require_docker_location=require_docker_location)
     return _estimated_bytes(_estimates(bound, found, guard))
 
 
@@ -429,7 +472,8 @@ class Room:
 
             try:
                 backing = evictable(self.bound, self.docker, self.device, fs, stop=stop_inventory, sleep=self.sleep,
-                                    image_directory=self.image_directory, allow_unresolved_docker=attempt == 1)
+                                    image_directory=self.image_directory, allow_unresolved_docker=attempt == 1,
+                                    require_docker_location=True)
                 # The local deadline bounds an unfinished inventory. Keep a complete result unless externally stopped.
                 imagestore.check_stop(stop)
                 return backing
