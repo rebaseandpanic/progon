@@ -2899,6 +2899,94 @@
       "run": "client-mutation-20261228-104531-22dd-p2"
     },
     {
+      "date": "2026-12-29T03:51:13Z",
+      "digest": "sha256:3503838908b132be5218ac27eab8cc4b5824149dc2db964e2a0b56d4ab74deb4",
+      "fingerprint": {
+        "file": "progon/resume.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:3595fbad58d74b041512094e9183c4ad349628201b908729a356cf80153a7e0c",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            unreadable_path = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 12,
+            "whole_lines": true
+          },
+          "replacement": "            unreadable_path = None",
+          "scope": "progon.resume.x_restore",
+          "tree": "progon/resume.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/resume.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r3503838908b132be5218ac27eab8cc4b5824149dc2db964e2a0b56d4ab74deb4",
+      "readable": {
+        "file": "progon/resume.py",
+        "line": 157,
+        "mutator": "mutmut",
+        "replacement": "            unreadable_path = None",
+        "source": "            unreadable_path = False"
+      },
+      "reason": "Both initial values are tested only for truthiness. Checkpoint paths are unique and are compared before the per-candidate flag, so the false value cannot change the sort order.",
+      "run": "client-mutation-20261229-022615-f772-p2"
+    },
+    {
+      "date": "2026-12-29T03:51:13Z",
+      "digest": "sha256:a0e5efd046f043e4b3da93a7f3232f65cae93a12a6c4827715e91b52d1caafd5",
+      "fingerprint": {
+        "file": "progon/resume.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:3595fbad58d74b041512094e9183c4ad349628201b908729a356cf80153a7e0c",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    unreadable = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 40,
+            "whole_lines": true
+          },
+          "replacement": "    unreadable = None",
+          "scope": "progon.resume.x_restore",
+          "tree": "progon/resume.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/resume.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra0e5efd046f043e4b3da93a7f3232f65cae93a12a6c4827715e91b52d1caafd5",
+      "readable": {
+        "file": "progon/resume.py",
+        "line": 185,
+        "mutator": "mutmut",
+        "replacement": "    unreadable = None",
+        "source": "    unreadable = False"
+      },
+      "reason": "Both initial values are tested only for truthiness. Checkpoint paths are unique and are compared before the per-candidate flag, so the false value cannot change the sort order.",
+      "run": "client-mutation-20261229-022615-f772-p2"
+    },
+    {
       "date": "2026-12-28T21:17:39Z",
       "digest": "sha256:508b46ca39da49ecd896c427922ffadf79d68d61acb4db038d8a4efd4961fbbd",
       "fingerprint": {
