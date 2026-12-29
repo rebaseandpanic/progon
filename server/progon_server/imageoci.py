@@ -243,8 +243,9 @@ def _write_blob(oci, incoming, tar, members, digest, size, stop=imagestore.never
 
 def remove_roots(bound, roots, protected=(), stop=imagestore.never, sleep=time.sleep):
     """Remove the roots `roots` from the index, except those in `protected` (roots a running build reads), then remove
-    every blob nothing reaches any more. Returns the roots removed. The caller evicts: it holds `evict.lock`
-    exclusive and read `protected` from `uses/` under it."""
+    every blob nothing reaches any more. Returns the roots removed, even if stopped after the index was written.
+    In that case the caller can account for the removal and the next sweep can reclaim the remaining blobs.
+    The caller holds `evict.lock` exclusive and read `protected` from `uses/` under it."""
     oci = layout_path(bound)
     _ensure_layout(oci)
     with bound.oci_lock(stop=stop, sleep=sleep):
@@ -261,7 +262,11 @@ def remove_roots(bound, roots, protected=(), stop=imagestore.never, sleep=time.s
         if removed:
             index["manifests"] = kept
             _write_index(oci, index)
-        _sweep(oci, index, stop=stop)
+        try:
+            _sweep(oci, index, stop=stop)
+        except imagestore.Stopped:
+            if not removed:
+                raise
     return [(descriptor.get("annotations") or {}).get(ROOT_ANNOTATION) for descriptor in removed]
 
 

@@ -525,7 +525,8 @@ def _secure(ctx, gid, requested, sample, grants, path, bound, ledger_deadline):
                     ledger_deadline += max(0, ctx.monotonic() - reclaim_started)
                     reclaim = False
                 else:
-                    stack.enter_context(_admission_lock(ctx, bound.path / "evict.lock", True, ledger_deadline))
+                    until = min(ledger_deadline, ctx.monotonic() + ADMISSION_LEDGER_WAIT_SECONDS)
+                    stack.enter_context(_admission_lock(ctx, bound.path / "evict.lock", True, until))
                     evictable = _measured_evictable(ctx, bound, fs, ctx.now())
                     reclaim = False
             except imagestore.Stopped as exc:

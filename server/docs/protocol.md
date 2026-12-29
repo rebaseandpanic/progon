@@ -1297,6 +1297,7 @@ importing the built image (the daemon's, before the load). The final preflight r
 When the window runs out or free space falls below its line, the server checks the backing again and reserves a
 new window. The reservation counts for competing grants until the upload ends or its writer exits.
 The inventory used to verify backing is measured before the final ledger check, under a shared eviction lock.
+If eviction already holds the lock, the check uses the full reserve line.
 When the free bytes cannot meet even the discounted line, source eviction may begin before taking the lock.
 The final check always follows source eviction. Short of the line, it evicts there
 (§4 "Eviction") up to the line and no further. Grant-driven image

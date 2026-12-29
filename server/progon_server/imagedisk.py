@@ -582,15 +582,12 @@ class Room:
             if not discount or have >= line + extra + discount:
                 yield have, line + extra
                 return
-        deadline = self.monotonic() + EVICTION_SECONDS
-
-        def stop():
-            return self.stop() or (EVICTION_TIMEOUT if self.monotonic() >= deadline else None)
-
-        with self.bound.evict_lock(shared=True, stop=stop, sleep=self.sleep):
-            backing = self._measure_backing(fs, claims, stop)
-            with self.bound.ledger_lock(stop=stop, sleep=self.sleep):
-                imagestore.check_stop(stop)
+        # A writer contending with an eviction can use the full reserve line. It needs the eviction lock
+        # only if it cannot meet that line and needs to make space itself.
+        with imagestore.attempt(self.bound.path / "evict.lock", shared=True) as stable:
+            backing = self._measure_backing(fs, claims, self.stop) if stable else 0
+            with self.bound.ledger_lock(stop=self.stop, sleep=self.sleep):
+                imagestore.check_stop(self.stop)
                 line, discount, claims = diskledger.image_step_line(self.bound.path, fs, self.gid, self.floor_bytes,
                                                                   self.lives)
                 yield free(), line + extra + min(discount, max(0, claims - backing))

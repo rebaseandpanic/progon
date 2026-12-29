@@ -791,6 +791,30 @@ class ProtectionTest(DiskCase):
         self.assertEqual(self.keys_left(), [])
         self.assertEqual(writers, [True, True])
 
+    def test_a_cancelled_oci_sweep_counts_the_detached_root_and_settles_the_space_already_freed(self):
+        digest = self.external("removing", 0)
+        original = self.blob_files()
+        gid = "a" * 32
+        root = self.roots[0]
+        store.open_path(root, gid).touch()
+        diskledger.claim(self.bound.path, root, gid, STORE_FS, 3000)
+        report = imagedisk.empty_report()
+
+        def free():
+            return 100 * len(original - self.blob_files())
+
+        def stop():
+            return "cancelled" if free() else None
+
+        with self.assertRaises(imagestore.Stopped) as caught:
+            imagedisk.evict(self.bound, self.docker, self.device, STORE_FS, free, 1000, PROJECT,
+                            stop=stop, gid=gid, report=report)
+
+        self.assertEqual(caught.exception.reason, "cancelled")
+        self.assertNotIn("ext:" + digest, imageoci.roots(self.bound))
+        self.assertEqual((report["count"], report["freed_bytes"]), (1, 100))
+        self.assertEqual([claim["bytes"] for claim in diskledger.claims(self.bound.path)], [2900])
+
     def test_eviction_waits_for_an_oci_writer_at_removal(self):
         digest = self.external("pending", 0)
         free = self.free(STORE_FS)
@@ -1288,6 +1312,24 @@ class StepsTest(DiskCase):
 
         with mock.patch.object(self.docker, "daemon_info", side_effect=AssertionError("Docker info was consulted")):
             room.require("store", self.bound.path, 0, publish=False)
+
+    def test_an_image_step_with_unverified_backing_refuses_when_eviction_stays_busy(self):
+        self.key(1, 3000, 100)
+        peer, gid = self.roots[1], "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        have = self.free(DOCKER_FS)()
+
+        def wait(_):
+            self.clock[0] += imagedisk.EVICTION_SECONDS
+
+        room = self.room(have - 2000, sleep=wait)
+        with self.bound.evict_lock(shared=False), self.assertRaises(ProgonError) as caught:
+            room.require("docker", self.docker.info["DockerRootDir"], 1000, publish=False)
+
+        self.assertEqual(caught.exception.code, "image_insufficient_disk")
+        self.assertEqual(caught.exception.details["required_bytes"], have + 3000)
+        self.assertEqual(self.keys_left(), [key_of(1)])
 
     def test_watch_does_not_count_folder_backing_before_verifying_the_docker_location(self):
         self.key(1, 4000, 100)
