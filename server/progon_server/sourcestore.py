@@ -1059,10 +1059,11 @@ def _pinned_by(pin_dir, sha, info):
 
 # ---- the estimate --------------------------------------------------------------------------------------------------
 
-def estimate(ctx, fs):
+def estimate(ctx, fs, *, finish_recovery=False):
     """What eviction of the store may free on filesystem `fs`: Estimate(bytes, inodes) of the contents no pin holds,
     after the pins of dead operations are removed. 0 for another filesystem, an absent or unusable store, or an
-    estimate that cannot be completed within ESTIMATE_WAIT_SECONDS."""
+    estimate that cannot be completed within ESTIMATE_WAIT_SECONDS. An admission preflight with neither admission
+    lock held can set `finish_recovery` to finish a recount after acquiring the store lock within that budget."""
     deadline = ctx.monotonic() + ESTIMATE_WAIT_SECONDS
 
     def checkpoint():
@@ -1077,10 +1078,11 @@ def estimate(ctx, fs):
             return NOTHING
         with _locked(ctx, found, timeout=max(0, deadline - ctx.monotonic()), recover=False):
             checkpoint()
-            _recover_busy(ctx, found, checkpoint)
-            _drop_dead_pins(ctx, found, checkpoint)
-            value = _current(ctx, found, checkpoint)
-            checkpoint()
+            scan = imagestore.never if finish_recovery else checkpoint
+            _recover_busy(ctx, found, scan)
+            _drop_dead_pins(ctx, found, scan)
+            value = _current(ctx, found, scan)
+            scan()
             return value
     except (_Timeout, _Gone, OSError, ProgonError):
         return NOTHING

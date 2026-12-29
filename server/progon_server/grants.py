@@ -204,13 +204,14 @@ def _acquire(ctx, owner, request_key, project, task, cpu, memory_mib, disk_mib, 
     ledger_deadline = None
     while True:
         try:
+            # A missing source estimate can require a full recount. Let it finish before taking either admission lock.
+            fs, source = _source_estimate(ctx, enabled=ledger_path is not None, finish_recovery=ledger_deadline is None)
             with store.global_lock(ctx.root):
                 grants = store.list_grants(ctx.root)
                 existing = _find_request(grants, owner, key_hash)
                 if existing is None:
                     drain.refuse_if_drained(ctx.root)
                     now = ctx.now()
-                    fs, source = _source_estimate(ctx, enabled=ledger_path is not None)
                     try:
                         admission.admit(sample, grants, ctx.config.reserve, now, requested, ctx.config.cpu_floor,
                                         _evictable_mib(ctx, now, fs, source, ledger_path),
@@ -278,12 +279,12 @@ def _source_present(ctx):
     return sourceroom.store_on(ctx)
 
 
-def _source_estimate(ctx, enabled=True):
+def _source_estimate(ctx, enabled=True, *, finish_recovery=False):
     """(the root's filesystem, the source store's estimate there) for a root of this version (protocol §4 "Source
     store room"): 0 without a usable store there."""
     from . import sourcestore
     fs = ctx.device(ctx.root)
-    return fs, sourcestore.estimate(ctx, fs) if enabled else sourcestore.NOTHING
+    return fs, sourcestore.estimate(ctx, fs, finish_recovery=finish_recovery) if enabled else sourcestore.NOTHING
 
 
 def _evictable_mib(ctx, now, fs, source, path):

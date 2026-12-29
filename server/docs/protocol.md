@@ -1379,7 +1379,9 @@ src_ev − src_cl − max(0, others_unused − max(0, img_ev − img_cl))))` and
 src_ev_i − src_cl_i))`, the free space itself must hold: it is taken off `free` and `ifree`, so each write counts
 once. Disk room in `status` and admission adds `img_net + src_net` less those uncovered writes (so it may fall below
 what the free space alone gives); admission takes `ifree + src_net_i` less the uncovered inodes for the free inodes
-it checks against its floor of 1000. These are read at the call itself, never walking `objects/`. While a directory of
+it checks against its floor of 1000. Admission can rebuild a missing or invalid source estimate before taking
+the root and ledger locks, if it takes the source-store lock within 2 s. The recheck under the ledger and the
+status estimate budget at most 2 s each for both the lock wait and recovery. While a directory of
 the ledger cannot be read, nothing evictable is counted. Measured free bytes and inodes are reduced by the
 live writes in the readable records. If `source-writes/` itself is unreadable, writes reserved there may be
 undercounted, and admission uses the measured space. If the required reserve cannot be published, no grant is made.

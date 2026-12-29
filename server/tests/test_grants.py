@@ -1030,6 +1030,36 @@ class SourceStoreAdmissionTest(unittest.TestCase):
         self.assertEqual(code, 0, document)
         self.assertEqual(self.records(site, "source-claims"), {document["grant_id"]: (1, 0)})
 
+    def test_acquire_uses_a_slow_recount_without_holding_admission_locks(self):
+        from progon_server import imagestore, sourcestore
+        for interrupted_write in (False, True):
+            with self.subTest(interrupted_write=interrupted_write):
+                site = self.make_site(5120 + 1)
+                path = self.make_store(site)
+                digest, = self.unpinned(site, 1)
+                content = sourcestore.object_path(path, digest)
+                if interrupted_write:
+                    (path / "busy").touch()
+                else:
+                    (path / "evictable.json").unlink()
+                lstat = os.lstat
+                recounted = []
+
+                def slow_lstat(name, *args, **kwargs):
+                    if name == content:
+                        with imagestore.attempt(site.image_store / "ledger.lock", shared=False) as ledger, \
+                                imagestore.attempt(store.state_dir(site.root) / "lock", shared=False) as root:
+                            recounted.append((ledger, root))
+                        site.clock.advance(3)
+                    return lstat(name, *args, **kwargs)
+
+                with mock.patch("os.lstat", side_effect=slow_lstat):
+                    code, document = site.acquire(key="after-recount", disk="2")
+                self.assertEqual(code, 0, document)
+                self.assertTrue(recounted)
+                self.assertEqual(set(recounted), {(True, True)})
+                self.assertEqual(self.records(site, "source-claims"), {document["grant_id"]: (MIB, 0)})
+
     def test_acquire_reports_room_with_only_the_sources_it_can_use_on_its_filesystem(self):
         from progon_server import admission, diskledger
 
