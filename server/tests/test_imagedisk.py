@@ -1365,6 +1365,22 @@ class StepsTest(DiskCase):
                 else:
                     self.assertGreater(backing(), 0)
 
+    def test_watch_keeps_the_step_running_when_an_oci_writer_releases_the_inventory(self):
+        self.external("peer", 100)
+        peer, gid = self.roots[1], "b" * 32
+        self.reserve(peer, gid, STORE_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 3000)
+        floor = self.free(STORE_FS)() - 1500
+
+        def stop():
+            self.clock[0] += 0.1  # bound both inventory attempts if the writer never gets its wait hook
+
+        with contextlib.ExitStack() as writer:
+            room = self.room(floor, sleep=lambda _: writer.close())
+            writer.enter_context(self.bound.oci_lock())
+            watch = room.watch(stop, [("store", self.bound.path)])
+            self.assertIsNone(watch())
+
     def test_oci_copy_can_check_backing_after_waiting_for_the_index_lock(self):
         backing = self.external("peer", 100)
         peer = self.roots[1]
