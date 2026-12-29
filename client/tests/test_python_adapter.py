@@ -560,6 +560,21 @@ class PythonProgressTest(unittest.TestCase):
         })
         self.assertEqual(len(failures), 3)
 
+    def test_unittest_ellipsis_output_preserves_the_live_failure_name(self):
+        for following, expected_name, passed in (
+                ("FAIL\n", "test_a (m.C.test_a)", "0"),
+                ("test_b (m.C.test_b) ... started\nFAIL\n", "test_b (m.C.test_b)", "0"),
+                ("test_b (m.C.test_b)\nDocstring ... started\nFAIL\n", "test_b (m.C.test_b)", "0"),
+                ("FAIL\ntest_b (m.C.test_b) ... ok\n", "test_a (m.C.test_a)", "1")):
+            with self.subTest(following=following):
+                stream = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... \nworker (ready)\n"
+                          "Connecting ... \n" + following + "PROGON-EXIT 1\n")
+
+                counts, failures = self.filter(stream.encode(), "unittest")
+
+                self.assertEqual(counts["tests"], (passed, "1", "0", "1"))
+                self.assertEqual(failures, ["tests\t" + expected_name])
+
     def test_pytest_stream(self):
         counts, failures = self.run_filter("pytest")
         self.assertEqual(counts, {"pt/test_sample.py": ("2", "1", "1", "0")})

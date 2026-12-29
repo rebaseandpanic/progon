@@ -8,6 +8,8 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: live unittest progress keeps the open test's name across ordinary ellipsis output before a bare result. (progon-790)
+
 - Fixed: text-only unittest results with an unindented subtest suffix match their parent test in baseline comparisons. (progon-807)
 
 - Fixed: StrykerJS can reuse split history for selected files whose names begin with two dots. (progon-788)

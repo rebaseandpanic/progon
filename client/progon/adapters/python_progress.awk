@@ -31,6 +31,13 @@ function failure(s, name) {
 	close(ff)
 }
 
+# A qualified unittest description can start a test while a previous one is open.
+function unittest_header(desc) {
+	if (desc ~ /^(setUpClass|tearDownClass|setUpModule|tearDownModule|unittest\.case\.FunctionTestCase) \([[:alnum:]_.]+\)$/)
+		return 1
+	return desc ~ /^[^[:space:]]+ \(([[:alpha:]_][[:alnum:]_]*|<locals>)(\.([[:alpha:]_][[:alnum:]_]*|<locals>))+\)$/
+}
+
 # Whether `tail`, what follows the status word `word` on a pytest -v line, ends that line: the reason of a skip or
 # an xfail in parentheses, then the progress (` [ NN%]`, ` [n/m]` or a duration, by console_output_style), each
 # optional.
@@ -147,6 +154,8 @@ mode == "unittest" {
 		current = substr($0, 13)
 		sub(/^\.\//, "", current)
 		suite(current)
+		opened = 0
+		header = ""
 		writecounts()
 		next
 	}
@@ -156,6 +165,8 @@ mode == "unittest" {
 			writecounts()
 		}
 		current = ""
+		opened = 0
+		header = ""
 		next
 	}
 	isbare = (opened && $0 ~ /^(ok|FAIL|ERROR|skipped.*|expected failure|unexpected success)$/)
@@ -170,6 +181,7 @@ mode == "unittest" {
 			name = substr($0, 1, RSTART - 1)
 		}
 		opened = 0
+		header = ""
 		sub(/^[ \t]+/, "", name)
 		if (result == "ok" || result == "expected failure")
 			pass[s]++
@@ -180,10 +192,22 @@ mode == "unittest" {
 		writecounts()
 		next
 	}
-	if (match($0, /^[^ ].* \.\.\. /)) {
+	if (unittest_header($0)) {
+		header = $0
+		next
+	}
+	if ($0 ~ /^[^[:space:]]/ && match($0, / \.\.\.( |$)/)) {
 		# the test body wrote on the line of its name: its result comes alone on a later line
+		desc = substr($0, 1, RSTART - 1)
+		if (!unittest_header(desc)) {
+			if (header != "")
+				desc = header
+			else if (opened && unittest_header(opened_name))
+				next
+		}
 		opened = 1
-		opened_name = substr($0, 1, RLENGTH - 5)
+		opened_name = desc
+		header = ""
 	}
 }
 
