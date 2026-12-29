@@ -680,6 +680,46 @@ class UnittestRunnerTest(unittest.TestCase):
         self.assertEqual(timeout["extra"]["timeoutScope"], "suite")
         self.assertNotIn("lastActiveTest", timeout["extra"])
 
+    def test_repeated_file_blocks_use_their_own_records_and_exit(self):
+        name = "example_test.py"
+        root = self.project({name: (
+            "import unittest\n"
+            "class Example(unittest.TestCase):\n"
+            "    def test_fail(self):\n"
+            "        self.fail('first process')\n"
+            "    def test_pass(self):\n"
+            "        pass\n"
+            "    @unittest.skip('offline')\n"
+            "    def test_skip(self):\n"
+            "        pass\n"
+            "if __name__ == '__main__':\n"
+            "    unittest.main()\n"
+        )})
+        facts = root / FACTS_FILE
+        blocks = []
+        for case, runner_exit, block_exit, tail in (
+                ("test_fail", 1, 1, ""), ("test_pass", 0, 7, "shutdown failed\n"),
+                ("test_skip", 0, 0, "")):
+            run = self.run_runner(root, ["--file", name, "Example." + case, "-v"], facts, file=name)
+            self.assertEqual(run.returncode, runner_exit)
+            # The marker for the second process reflects a failure outside the finished unittest run.
+            blocks.append(f"PROGON-FILE {name}\n{run.stderr}\n{tail}PROGON-EXIT {block_exit}\n")
+        (root / "stream.log").write_text("".join(blocks))
+
+        tests, _, _ = PythonAdapter().collect(root, {"mode": "unittest-files"}, {})
+        failed, passed, aborted, skipped, empty = tests
+
+        self.assertEqual([(t["extra"]["key"], t["status"]) for t in (failed, passed, skipped)], [
+            ("__main__.Example.test_fail", model.FAILED),
+            ("__main__.Example.test_pass", model.PASSED),
+            ("__main__.Example.test_skip", model.SKIPPED),
+        ])
+        self.assertEqual((aborted["suite"], aborted["status"], aborted["rawStatus"]),
+                         ([name], model.FAILED, "file-failed"))
+        self.assertEqual(aborted["extra"]["output"].splitlines()[-1], "shutdown failed")
+        self.assertEqual((empty["suite"], empty["status"], empty["rawStatus"]),
+                         ([name], model.SKIPPED, "no-tests"))
+
     AGGREGATE = (
         "import unittest\n"
         "class Aggregate(Exception):\n"
