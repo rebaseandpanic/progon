@@ -1247,10 +1247,11 @@ def _drop_reclaim_helper(ctx, gid, name):
 
 # The descriptor of the gc lock a detached pass gets from the acquire that started it.
 GC_LOCK_FD = 3
+SCHEDULED_GC_WAIT_SECONDS = 120
 
 
-def gc_detached(ctx, lock_fd=None):
-    """`gc --detached`: a gc pass unless another detached pass holds the VM's gc flock (then nothing is done).
+def gc_detached(ctx, lock_fd=None, *, scheduled=False):
+    """Run GC under the root's lock. Only the scheduled pass waits for a preceding pass to finish.
     `lock_fd`: the lock file the starting acquire opened and locked (spawn_gc), checked to be the root's own."""
     if lock_fd is not None:
         _check_lock_fd(ctx, lock_fd)
@@ -1259,10 +1260,11 @@ def gc_detached(ctx, lock_fd=None):
     except OSError as exc:
         raise ProgonError("internal_error", "the gc lock cannot be opened: %s" % (exc.strerror or exc),
                           {"path": str(store.gc_lock_path(ctx.root))}) from None
-    with store.gc_lock(ctx.root, fd) as held:
+    wait_seconds = SCHEDULED_GC_WAIT_SECONDS if scheduled else 0
+    with store.gc_lock(ctx.root, fd, wait_seconds=wait_seconds, monotonic=ctx.monotonic, sleep=ctx.sleep) as held:
         if not held:
-            return {"removed": [], "pending": [], "skipped": "gc_running"}
-        return gc(ctx)
+            return {"removed": [], "pending": [], "skipped": "gc_running", "holder_root": str(ctx.root)}
+        return gc(ctx, scheduled=scheduled)
 
 
 def _check_lock_fd(ctx, fd):
@@ -1312,7 +1314,7 @@ def _spawn_holding(ctx, fd):
             os.close(source)
 
 
-def gc(ctx):
+def gc(ctx, *, scheduled=False):
     """Expire grants past their deadlines, retry pending cleanups, drop old grant files.
 
     Each grant is on its own: whatever fails for one (an unreadable record, a full disk, a tree that cannot be
@@ -1396,7 +1398,7 @@ def gc(ctx):
             errors.setdefault(None, exc.code)
     except Exception as exc:  # the months wait for the next pass; the grants' results stand
         errors.setdefault(None, _as_error(exc).code)
-    legacy_recovery = _gc_legacy_images(ctx, now)
+    legacy_recovery = _gc_legacy_images(ctx, now, scheduled)
     image_store = _gc_image_store(ctx, now)
     from . import imagegc
 
@@ -1436,7 +1438,7 @@ def _legacy_recovery_report(root):
     return store.state_dir(root) / "grant-image-recovery-report.json"
 
 
-def _gc_legacy_images(ctx, now):
+def _gc_legacy_images(ctx, now, scheduled):
     """Run the history-based collector independently of the shared image store's housekeeping."""
     report = {"eligible": 0, "removed": 0}
     try:
@@ -1446,7 +1448,7 @@ def _gc_legacy_images(ctx, now):
             path = store.state_dir(ctx.root) / "grant-image-recovery.lock"
             with imagestore.attempt(path, shared=False) as free:
                 if free:
-                    _recover_grant_images(ctx, now, report)
+                    _recover_grant_images(ctx, now, report, scheduled)
                 else:
                     report["skipped"] = "recovery_busy"
     except preparation.PreparationError as exc:
@@ -1535,7 +1537,40 @@ def _refresh_legacy_image_lists(ctx, now, grants_left):
                 store.write_grant(ctx.root, grant)
 
 
-def _recover_grant_images(ctx, now, report):
+_RECOVERY_FENCE_WAIT_SECONDS = 120
+
+
+@contextlib.contextmanager
+def _recovery_fence(ctx, bound, scheduled):
+    build_lock = bound.path / "builds.lock"
+    if not scheduled:
+        with preparation.preparation_lock(ctx.root, None, 0), imagestore.attempt(build_lock, shared=False) as held:
+            yield held
+        return
+
+    deadline = ctx.monotonic() + _RECOVERY_FENCE_WAIT_SECONDS
+
+    def stop():
+        return "builds_busy" if ctx.monotonic() >= deadline else None
+
+    def sleep(seconds):
+        ctx.sleep(min(seconds, max(0.0, deadline - ctx.monotonic())))
+
+    # Classic builds take the same locks in the same order. Close admission before draining the shared readers.
+    # The exclusive build fence is sufficient once taken, so reopen admission while scanning and removing.
+    with preparation.preparation_lock(ctx.root, None, _RECOVERY_FENCE_WAIT_SECONDS, monotonic=ctx.monotonic,
+                                      sleep=ctx.sleep), contextlib.ExitStack() as fence:
+        try:
+            with imagestore.hold(build_lock.with_name(preparation.BUILD_ADMISSION_LOCK), shared=False,
+                                 stop=stop, sleep=sleep):
+                fence.enter_context(imagestore.hold(build_lock, shared=False, stop=stop, sleep=sleep))
+        except imagestore.Stopped:
+            yield False
+        else:
+            yield True
+
+
+def _recover_grant_images(ctx, now, report, scheduled):
     """Recover classic label steps lost by old cleanup. Keep the scan cursor across short GC turns."""
     cursor = store.state_dir(ctx.root) / "grant-image-recovery.json"
     saved = {}
@@ -1605,32 +1640,30 @@ def _recover_grant_images(ctx, now, report):
     consumed = min(ready, default=examined)
     try:
         if ready:
-            with preparation.preparation_lock(ctx.root, None, 0):
-                # Recovery requires this verified store's fence even when a lock read fails.
-                with imagestore.attempt(bound.path / "builds.lock", shared=False) as free:
-                    if not free:
-                        report["skipped"] = "builds_busy"
-                        return
-                    inspect_until = ctx.monotonic() + buildcache.GC_SECONDS
-                    protected = _peer_images(ctx, recovery_store=bound, inspect=lambda ref: _retry_inspect(
-                        ctx, ref, lambda: ctx.monotonic() >= inspect_until))
-                    until = ctx.monotonic() + buildcache.GC_SECONDS
-                    for index, (image_id, gid, owner) in ready.items():
-                        consumed = index
-                        if image_id in protected:
-                            report["protected"] = report.get("protected", 0) + 1
-                            continue
-                        try:
+            with _recovery_fence(ctx, bound, scheduled) as free:
+                if not free:
+                    report["skipped"] = "builds_busy"
+                    return
+                inspect_until = ctx.monotonic() + buildcache.GC_SECONDS
+                protected = _peer_images(ctx, recovery_store=bound, inspect=lambda ref: _retry_inspect(
+                    ctx, ref, lambda: ctx.monotonic() >= inspect_until))
+                until = ctx.monotonic() + buildcache.GC_SECONDS
+                for index, (image_id, gid, owner) in ready.items():
+                    consumed = index
+                    if image_id in protected:
+                        report["protected"] = report.get("protected", 0) + 1
+                        continue
+                    try:
+                        check()
+                        state, _ = _grant_image(ctx, {"grant_id": gid, "owner": owner}, image_id)
+                        if state == "live":
                             check()
-                            state, _ = _grant_image(ctx, {"grant_id": gid, "owner": owner}, image_id)
-                            if state == "live":
-                                check()
-                                report["eligible"] += 1
-                                if ctx.docker.remove_image(image_id):
-                                    report["removed"] += 1
-                        except (OSError, ValueError, ProgonError) as exc:
-                            report["error"] = exc.code if isinstance(exc, ProgonError) else "docker_unavailable"
-                    consumed = examined
+                            report["eligible"] += 1
+                            if ctx.docker.remove_image(image_id):
+                                report["removed"] += 1
+                    except (OSError, ValueError, ProgonError) as exc:
+                        report["error"] = exc.code if isinstance(exc, ProgonError) else "docker_unavailable"
+                consumed = examined
     finally:
         if consumed:
             remaining = todo[consumed:] + [todo[index] for index in retry_checks if index < consumed]

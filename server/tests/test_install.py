@@ -106,12 +106,17 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(self.leftovers(), [])
 
     def test_install_enables_one_gc_timer_per_root(self):
-        for _ in range(2):
-            completed = self.install()
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-        [timer] = (self.config_home / "systemd" / "user").glob("*.timer")
-        service = timer.with_suffix(".service").read_text()
-        self.assertIn(f"{self.root}/bin/progon-server.pyz gc --protocol 1 --root {self.root} --detached", service)
+        completed = self.install()
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        units = self.config_home / "systemd" / "user"
+        [timer] = units.glob("*.timer")
+        service = timer.with_suffix(".service")
+        command = f"/usr/bin/env python3 {self.root}/bin/progon-server.pyz gc --protocol 1 --root {self.root}"
+        service.write_text(f"[Service]\nType=oneshot\nExecStart={command} --detached\n")
+        completed = self.install()
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(list(units.glob("*.timer")), [timer])
+        self.assertIn(f"ExecStart={command} --scheduled\n", service.read_text())
         self.assertEqual(self.systemctl_log.read_text().splitlines().count(f"--user enable --now {timer.name}"), 2)
 
     def test_the_closing_status_enables_the_history_once_on_a_new_and_on_an_updated_root(self):

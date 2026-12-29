@@ -701,6 +701,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: periodic garbage collection waits up to two minutes for a pass on the same root to finish and identifies the root if the lock is still busy. Scheduled recovery of finished grants' dangling image steps gives active classic builds time to finish while new classic builds wait to enter the shared cache. (progon-895)
 - Fixed: archive uploads recognize gzip when its header arrives in separate SSH reads. (progon-876)
 - Fixed: a slow image-store scan no longer consumes the time allowed to verify folder backing against Docker. (progon-809)
 - Fixed: OCI eviction preserves peer claim backing when the Docker image filesystem cannot be verified. (progon-808)

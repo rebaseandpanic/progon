@@ -46,8 +46,11 @@ def build_parser():
     commands = parser.add_subparsers(dest="command", required=True, parser_class=_Parser)
     commands.add_parser("hello", parents=[common])
     gc_command = commands.add_parser("gc", parents=[common])
-    gc_command.add_argument("--detached", action="store_true",
-                            help="the pass acquire starts: skipped while another detached pass runs")
+    gc_mode = gc_command.add_mutually_exclusive_group()
+    gc_mode.add_argument("--detached", action="store_true",
+                         help="the pass acquire starts: skip when the root's GC lock is held")
+    gc_mode.add_argument("--scheduled", action="store_true",
+                         help="the timer's pass: wait up to 120 seconds for the root's GC lock")
     gc_command.add_argument("--lock-fd", type=int, default=None,
                             help="with --detached: the gc lock, already held, as acquire hands it over")
     gc_command.add_argument("--dry-run", action="store_true", help="report image candidates without changing state")
@@ -229,10 +232,12 @@ def dispatch(ctx, args, stdin, stdout):
         if args.lock_fd is not None and not args.detached:
             raise ProgonError("invalid_arguments", "--lock-fd needs --detached", {"field": "lock_fd"})
         if args.dry_run:
-            if args.detached:
-                raise ProgonError("invalid_arguments", "--dry-run cannot be detached", {"field": "dry_run"})
+            if args.detached or args.scheduled:
+                raise ProgonError("invalid_arguments", "--dry-run needs a plain gc", {"field": "dry_run"})
             return release.gc_dry_run(ctx)
-        return release.gc_detached(ctx, args.lock_fd) if args.detached else release.gc(ctx)
+        if args.detached or args.scheduled:
+            return release.gc_detached(ctx, args.lock_fd, scheduled=args.scheduled)
+        return release.gc(ctx)
     if command == "drain":
         if args.status:
             for field in ("reason", "owner"):

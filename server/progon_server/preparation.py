@@ -352,27 +352,31 @@ def _publish(root, grant, job):
 
 
 @contextlib.contextmanager
-def preparation_lock(root, grant, wait_seconds=WAIT_SECONDS, stop=lambda: None, *, native=None):
+def preparation_lock(root, grant, wait_seconds=WAIT_SECONDS, stop=lambda: None, *, native=None,
+                     monotonic=time.monotonic, sleep=time.sleep, on_wait=None):
     """Hold the VM-wide preparation flock. Waits a bounded time, no longer than until `stop()` gives a reason;
     re-checks the grant (if any) while waiting."""
     store.make_private_dirs(_state_dir(root))
     fd = os.open(lock_path(root), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     try:
-        deadline = time.monotonic() + wait_seconds
+        deadline = monotonic() + wait_seconds
         next_check = 0.0
         while True:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
-                now = time.monotonic()
+                now = monotonic()
                 if now >= deadline or stop():
                     raise PreparationError("preparation_busy", "Another image preparation holds the VM lock; retry later",
                                            EXIT_CAPACITY, details={"waited_seconds": wait_seconds}) from None
                 if grant is not None and now >= next_check:
                     _require_active(root, grant)
                     next_check = now + GRANT_CHECK_SECONDS
-                time.sleep(min(0.1, max(0.0, deadline - now)))
+                if on_wait is not None:
+                    on_wait()
+                    on_wait = None
+                sleep(min(0.1, max(0.0, deadline - now)))
         yield
     finally:
         os.close(fd)  # closing the only descriptor releases the flock
@@ -734,17 +738,40 @@ def _builds_lock_path(root, docker):
     return None if path is None else path / "builds.lock"
 
 
+BUILD_ADMISSION_LOCK = "builds-admission.lock"
+
+
 @contextlib.contextmanager
-def _reusing_steps(root, grant, docker):
+def _reusing_steps(root, grant, docker, deadline, write):
     """Held by a classic build while it runs: a step it finds in the daemon's layer cache may be another root's, whose
-    build cache is not removed meanwhile (no_build_reuses_steps). Shared by the builds of every root; waits while a
-    removal runs, checking that the grant is still open. A lock file that cannot be made does not stop a build."""
+    build cache is not removed meanwhile. A scheduled collector can briefly close admission to drain existing
+    readers. Take preparation, admission and build locks in that order. Keep the build lock through the terminal
+    record. A lock file that cannot be made does not stop a build."""
     from progon_server import imagestore
+    waiting = False
+
+    def check_wait():
+        nonlocal waiting
+        _require_active(root, grant)
+        if time.monotonic() >= deadline:
+            raise PreparationError("preparation_busy", "Timed out waiting for image collection", EXIT_CAPACITY)
+        if not waiting:
+            write(b'{"status":"Waiting for image collection"}\n')
+            waiting = True
+
+    def sleep(seconds):
+        time.sleep(min(seconds, max(0.0, deadline - time.monotonic())))
+
     with contextlib.ExitStack() as stack:
         path = _builds_lock_path(root, docker)
         if path is not None:
-            with contextlib.suppress(OSError):
-                stack.enter_context(imagestore.hold(path, shared=True, stop=lambda: _require_active(root, grant)))
+            with contextlib.ExitStack() as admission:
+                # If admission cannot be opened, still use the original build fence.
+                with contextlib.suppress(OSError):
+                    admission.enter_context(imagestore.hold(path.with_name(BUILD_ADMISSION_LOCK), shared=True,
+                                                            stop=check_wait, sleep=sleep))
+                with contextlib.suppress(OSError):
+                    stack.enter_context(imagestore.hold(path, shared=True, stop=check_wait, sleep=sleep))
         yield
 
 
@@ -1649,11 +1676,14 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
     if options.dockerfile not in files:
         raise _context_refusal("dockerfile_missing", options.dockerfile)
     refuse_reserved_labels(context, options.dockerfile)
-    write = buildcache.StepTap(_swallowing_output(on_output))
-    with preparation_lock(root, grant, wait_seconds, native=native), contextlib.ExitStack() as stack:
+    output = _swallowing_output(on_output)
+    write = buildcache.StepTap(output)
+    deadline = time.monotonic() + wait_seconds
+    with preparation_lock(root, grant, wait_seconds, native=native, on_wait=lambda: output(
+            b'{"status":"Waiting for image preparation"}\n')), contextlib.ExitStack() as stack:
         _admit(root, grant, native)
         _make_record_room(root, native)
-        stack.enter_context(_reusing_steps(root, grant, native.store_docker()))
+        stack.enter_context(_reusing_steps(root, grant, native.store_docker(), deadline, output))
         with budget if budget is not None else contextlib.nullcontext():
             cpu, memory = caps()
             job_id = secrets.token_hex(12)

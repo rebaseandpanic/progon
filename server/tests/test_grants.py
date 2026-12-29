@@ -1510,9 +1510,56 @@ class DeadlineTest(unittest.TestCase):
             self.assertTrue(held)
             code, document, _ = self.site.call("gc", "--detached")
         self.assertEqual((code, document["skipped"], document["removed"]), (0, "gc_running", []))
+        self.assertEqual(document["holder_root"], str(self.site.root))
         self.assertEqual(self.site.stored(expired)["state"], "offered")
         code, document, _ = self.site.call("gc")  # the operator's gc does not wait for it
         self.assertEqual(self.site.stored(expired)["state"], "expired")
+
+    def test_scheduled_gc_runs_both_roots_when_one_roots_detached_pass_is_active(self):
+        site = self.site
+        peer = Site(self, toml=site.toml)
+        peer.docker = site.docker
+        expired = site.grant()
+        site.clock.advance(901)
+        site.control_time()
+        release_at = site.clock.now + 60
+        with contextlib.ExitStack() as holder:
+            self.assertTrue(holder.enter_context(store.gc_lock(site.root)))
+            peer_report = peer.ok(peer.call("gc", "--scheduled"))
+            self.assertIn("owned_images", peer_report)
+            self.assertIn("legacy_recovery", peer_report)
+
+            def finish_detached(now):
+                if now >= release_at:
+                    holder.close()
+
+            site.on_sleep = finish_detached
+            report = site.ok(site.call("gc", "--scheduled"))
+        self.assertEqual(site.stored(expired)["state"], "expired")
+        self.assertIn("owned_images", report)
+        self.assertIn("legacy_recovery", report)
+
+    def test_scheduled_gc_reports_its_own_root_after_the_lock_wait_expires(self):
+        site = self.site
+        expired = site.grant()
+        site.clock.advance(901)
+        site.control_time()
+        start = site.clock.now
+        with store.gc_lock(site.root) as held:
+            self.assertTrue(held)
+            report = site.ok(site.call("gc", "--scheduled"))
+        self.assertEqual((report["skipped"], report["holder_root"]), ("gc_running", str(site.root)))
+        self.assertEqual(site.clock.now - start, 120)
+        self.assertEqual(site.stored(expired)["state"], "offered")
+        self.assertEqual(site.ok(site.call("gc", "--scheduled"))["removed"][0]["grant_id"], expired["grant_id"])
+
+    def test_scheduled_gc_cannot_use_flags_of_other_gc_modes(self):
+        for flags, field in ((("--detached",), None), (("--dry-run",), "dry_run"),
+                             (("--lock-fd", "3"), "lock_fd")):
+            with self.subTest(flags=flags):
+                code, report, _ = self.site.call("gc", "--scheduled", *flags)
+                self.assertEqual((code, report["error"]["code"]), (2, "invalid_arguments"))
+                self.assertEqual(report["error"]["details"].get("field"), field)
 
     def test_spawn_gc_starts_the_server_detached_once_at_a_time(self):
         import os

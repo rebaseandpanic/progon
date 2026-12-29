@@ -31,8 +31,9 @@ existing one wins; the others are replaced whole (temporary file, fsync, rename,
                          (imagecontext)
   ledger.lock, evict.lock, oci.lock  flocks of the disk ledger, of eviction and of the `oci/` index
   roots.json             root paths registered by gc, written under ledger.lock
-  builds.lock            flock of the daemon's layer cache: shared by every root's classic builds, exclusive (tried once,
-                         never waited for) while a root removes steps of its build cache (preparation)
+  builds-admission.lock  flock of entry to builds.lock (preparation, scheduled legacy recovery)
+  builds.lock            flock of the daemon's layer cache: shared by every root's classic builds, exclusive
+                         during collection of their steps (preparation)
 
 Lock order: a key's lock, then an external image's lock, then evict.lock, then ledger.lock, then oci.lock. A store
 lock is taken after any lock of a root (protocol §2) and no root lock while one is held.

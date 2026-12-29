@@ -175,7 +175,7 @@ python3 "$root/bin/progon-server.pyz" status --protocol 1 --owner progon-install
 EOF
 uploaded=
 
-# An unattended timer uses the same server user and the same detached GC entry point as acquire.
+# An unattended timer uses the same server user and GC lock as acquire.
 if [ "${PROGON_INSTALL_GC_TIMER:-1}" = 1 ]; then
     ssh -o BatchMode=yes "$host" sh -s -- "$root" <<'EOF' || \
         echo "could not enable the user GC timer for $root; see server/docs/install.md" >&2
@@ -191,7 +191,7 @@ Description=Progon garbage collection for $root
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/env python3 $root/bin/progon-server.pyz gc --protocol 1 --root $root --detached
+ExecStart=/usr/bin/env python3 $root/bin/progon-server.pyz gc --protocol 1 --root $root --scheduled
 UNIT
 cat > "$units/$name.timer" <<UNIT
 [Unit]

@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
@@ -24,7 +25,7 @@ from progon_server.broker.context import process_start_ticks
 from progon_server.errors import ProgonError
 from progon_server.broker.errors import BrokerError
 from tests.broker_fakes import FakeDocker as FakeDaemon
-from tests.broker_fakes import FakeNative
+from tests.broker_fakes import FakeNative, make_root, write_grant
 from tests.support import (START, HistoryLockGuard, Site, failing_open, fd_path, force_remove, foreign_directory,
                            held_history_lock, make_tar)
 from tests.test_imagestage import ALPINE, CHAIN, Case
@@ -1149,6 +1150,98 @@ class ReleaseTest(unittest.TestCase):
                                            "Config": {"Labels": {"progon.grant": self.gid}},
                                            "CreatedEpoch": int(created),
                                            "CreatedBy": f"/bin/sh -c #(nop)  LABEL progon.grant={self.gid}"}
+
+    def test_scheduled_legacy_recovery_makes_progress_between_preparation_and_peer_builds(self):
+        site = self.site
+        imagestore.bind(config.load(site.root), site.docker)
+        start = self.leave_recoverable_build_history()
+        image_id = "sha256:" + "3" * 64
+        self.add_orphaned_classic_step(image_id, start + 1)
+        site.control_time()
+        started = site.clock.now
+        with contextlib.ExitStack() as preparing, contextlib.ExitStack() as building:
+            preparing.enter_context(preparation.preparation_lock(site.root, None, 0))
+            building.enter_context(imagestore.hold(site.image_store / "builds.lock", shared=True))
+            background = site.ok(site.call("gc", "--detached"))["legacy_recovery"]
+            self.assertEqual(background["skipped"], "preparation_busy")
+
+            def finish_work(now):
+                self.assertIn(image_id, site.docker.images)
+                if now >= started + 5:
+                    preparing.close()
+                if now >= started + 15:
+                    building.close()
+
+            site.on_sleep = finish_work
+            recovered = site.ok(site.call("gc", "--scheduled"))["legacy_recovery"]
+        self.assertEqual((recovered["eligible"], recovered["removed"]), (1, 1))
+        self.assertNotIn(image_id, site.docker.images)
+
+    def test_scheduled_recovery_finishes_before_a_new_classic_build_enters_the_shared_fence(self):
+        site = self.site
+        imagestore.bind(config.load(site.root), site.docker)
+        start = self.leave_recoverable_build_history()
+        image_id = "sha256:" + "3" * 64
+        self.add_orphaned_classic_step(image_id, start + 1)
+        site.control_time()
+
+        builder_root = make_root()
+        self.addCleanup(force_remove, builder_root)
+        (builder_root / "server.toml").write_text(site.toml)
+        grant = write_grant(builder_root)
+        native = FakeNative()
+        native.eviction_docker = site.docker
+        native.during_native = lambda: self.assertNotIn(image_id, site.docker.images)
+        waiting = threading.Event()
+
+        def watch_output(chunk):
+            if json.loads(chunk).get("status"):
+                waiting.set()
+
+        with ThreadPoolExecutor(max_workers=1) as pool, contextlib.ExitStack() as active_build:
+            active_build.enter_context(imagestore.hold(site.image_store / "builds.lock", shared=True))
+            new_build = None
+
+            def finish_active_build(_):
+                nonlocal new_build
+                if new_build is None:
+                    new_build = pool.submit(preparation.build, builder_root, grant,
+                                            make_tar([("Dockerfile", "file", b"FROM scratch\n")]),
+                                            preparation.parse_build_query({}), native=native,
+                                            caps=lambda: (1.0, 512 * 1024 * 1024), network="pg-net",
+                                            on_output=watch_output, wait_seconds=15)
+                    self.assertTrue(waiting.wait(5))
+                    self.assertIn(image_id, site.docker.images)
+                    self.assertFalse(native.builds)
+                    active_build.close()
+
+            site.on_sleep = finish_active_build
+            gc = site.ok(site.call("gc", "--scheduled"))
+            self.assertEqual(gc["legacy_recovery"]["removed"], 1)
+            self.assertIsNotNone(new_build)
+            self.assertIn("image_id", new_build.result(timeout=15))
+
+    def test_scheduled_recovery_leaves_an_image_when_the_two_fences_use_the_wait_budget(self):
+        site = self.site
+        imagestore.bind(config.load(site.root), site.docker)
+        start = self.leave_recoverable_build_history()
+        image_id = "sha256:" + "3" * 64
+        self.add_orphaned_classic_step(image_id, start + 1)
+        site.control_time()
+        started = site.clock.now
+        with imagestore.hold(site.image_store / "builds.lock", shared=True), contextlib.ExitStack() as preparing:
+            preparing.enter_context(preparation.preparation_lock(site.root, None, 0))
+
+            def finish_preparing(now):
+                if now >= started + 30:
+                    preparing.close()
+
+            site.on_sleep = finish_preparing
+            report = site.ok(site.call("gc", "--scheduled"))["legacy_recovery"]
+            self.assertEqual((report["skipped"], report["removed"]), ("builds_busy", 0))
+            self.assertEqual(site.clock.now - started, 120)
+            self.assertIn(image_id, site.docker.images)
+        self.assertEqual(site.ok(site.call("gc", "--scheduled"))["legacy_recovery"]["removed"], 1)
 
     def test_gc_recovers_an_orphaned_classic_label_step_from_retained_history(self):
         imagestore.bind(config.load(self.site.root), self.site.docker)
