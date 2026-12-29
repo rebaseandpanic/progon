@@ -1216,7 +1216,10 @@ class StepsTest(DiskCase):
         room.require("docker", self.docker.info["DockerRootDir"])
         self.assertEqual(self.keys_left(), [key_of(3)])  # the line reached: the next key is not taken
         self.assertTrue(imagecontext.content_path(self.bound, tree).is_dir())  # another filesystem: untouched
-        self.assertEqual(room.take()["count"], 1)
+        evicted = room.take()
+        self.assertEqual(evicted["count"], 1)
+        self.assertEqual(evicted["bytes"], 4000)
+        self.assertEqual(evicted["estimate_bytes"], 4000)
 
     def test_a_step_evicts_an_oci_root_without_waiting_for_docker_when_peer_backing_is_local(self):
         key, _ = self.key(1, 4000, 100)
