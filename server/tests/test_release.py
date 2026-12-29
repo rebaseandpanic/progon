@@ -1259,6 +1259,52 @@ class ReleaseTest(unittest.TestCase):
         preview = site.ok(site.call("gc", "--dry-run"))
         self.assertEqual(preview["legacy_recovery"]["skipped"], "recent")
 
+    def test_first_gc_preview_has_an_inventory_without_a_recovery_report(self):
+        site = Site(self)
+        imagestore.bind(config.load(site.root), site.docker)
+        report_path = site.root / "state" / "grant-image-recovery-report.json"
+
+        preview = site.ok(site.call("gc", "--dry-run"))
+        self.assertEqual(preview["legacy_inventory_candidates"], 0)
+        self.assertNotIn("legacy_recovery", preview)
+        self.assertFalse(report_path.exists())
+
+        expected = {"eligible": 0, "removed": 0, "skipped": "no_candidates"}
+        self.assertEqual(site.ok(site.call("gc"))["legacy_recovery"], expected)
+        self.assertEqual(site.ok(site.call("gc", "--dry-run"))["legacy_recovery"], expected)
+
+    def test_gc_distinguishes_an_unavailable_recovery_store_from_an_exhausted_budget(self):
+        site = self.site
+        docker = site.docker
+        imagestore.bind(config.load(site.root), docker)
+        start = self.leave_recoverable_build_history()
+        first, next_image = ("sha256:" + digit * 64 for digit in "78")
+        for image_id in (first, next_image):
+            self.add_orphaned_classic_step(image_id, start)
+        recovery_lock = site.root / "state" / "grant-image-recovery.lock"
+
+        with failing_open(lambda path: path == str(recovery_lock), error=errno.EIO):
+            unavailable = site.ok(site.call("gc"))["legacy_recovery"]
+        self.assertEqual(unavailable, {"eligible": 0, "removed": 0, "error": "image_recovery_unavailable"})
+        self.assertEqual(docker.removed_by_id, [])
+
+        remove = docker.remove_image
+
+        def remove_then_yield(image_id):
+            removed = remove(image_id)
+            site.clock.advance(buildcache.GC_SECONDS)
+            return removed
+
+        with mock.patch.object(docker, "remove_image", side_effect=remove_then_yield):
+            partial = site.ok(site.call("gc"))["legacy_recovery"]
+        self.assertEqual(partial, {"eligible": 1, "removed": 1, "skipped": "budget"})
+        self.assertIsNone(docker.image_inspect(first))
+        self.assertIsNotNone(docker.image_inspect(next_image))
+
+        resumed = site.ok(site.call("gc"))["legacy_recovery"]
+        self.assertEqual(resumed, {"eligible": 1, "removed": 1})
+        self.assertIsNone(docker.image_inspect(next_image))
+
     def test_gc_reports_unavailable_image_history_and_retains_the_candidate_for_retry(self):
         site = self.site
         imagestore.bind(config.load(site.root), site.docker)
