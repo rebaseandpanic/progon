@@ -385,6 +385,16 @@ holds for a running server of a version that loads its pyz at start: one up to 0
 reads modules later in a command, so upgrade from it with the VM drained and empty
 (`rollout.sh` does).
 
+During a mixed-version upgrade, server roots on the same Docker daemon share the image
+store. An older root that admits image claims without taking the shared `evict.lock` can
+publish a claim after the newer server has checked peer claims and before its current
+candidate removal finishes. The newer server rechecks claims before each removal. A grant
+admitted in that window can have less image backing than expected. Its image step can
+return a disk refusal through protocol 1, with the grant's data intact.
+
+During heavy eviction, you can drain the older root to keep it from admitting new grants
+while that work runs. Undrain it when eviction subsides or after upgrading it.
+
 From a server up to 0.5.7: those servers copied a run's packages into the shared NuGet
 cache, so a package there may be one a run planted. The new server ignores the cache until
 it holds the mark above: empty it (`rm -rf /srv/progon/cache/nuget`) or restore it again from

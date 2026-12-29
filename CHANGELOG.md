@@ -733,6 +733,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: garbage collection distinguishes an unavailable classic build lock from a lock held by another build. (progon-655)
 - Fixed: a registry refresh can preserve an owned image's tag timestamp proof when the daemon's image inventory is unavailable and its ID and proven names stay the same. (progon-656)
 
+#### Upgrade notes
+
+- When older and newer server roots share a Docker daemon, an older root can admit a grant during one image removal and leave its image step short of disk. To reduce the risk during heavy eviction, see [Upgrading server roots that share Docker](server/docs/install.md#7-upgrade). (progon-840)
+
 ### 0.24.0 - 2026-12-28
 
 - Fixed: image folder uploads reserve disk in windows shared across files, reducing Docker inventory calls on busy servers. (progon-590)
