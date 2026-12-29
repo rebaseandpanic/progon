@@ -733,6 +733,14 @@ def _discover_deferred_images(ctx, grant, left, enough, protected):
     """Check known candidates while the retry of an incomplete listing is pending."""
     discovery = left["discovery"] = dict(left["discovery"])
     inventory = discovery["checked"] = dict(discovery.get("checked") or {})
+    holds = protected.intersection(discovery["candidates"])
+    previous_holds = discovery.get("peer_holds")
+    if previous_holds is None:
+        inventory.clear()  # older records did not say whose names were present
+    else:
+        for image_id in holds.symmetric_difference(previous_holds):
+            inventory.pop(image_id, None)
+    discovery["peer_holds"] = sorted(holds)
     for image_id in discovery["candidates"]:
         if image_id not in inventory:
             if enough():

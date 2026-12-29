@@ -1332,6 +1332,49 @@ class ReleaseTest(unittest.TestCase):
                     self.assertIsNone(docker.image_inspect(ref), ref)
                 self.assertIsNotNone(docker.image_inspect(unrelated))
 
+    def test_interrupted_discovery_rechecks_a_descendant_when_its_peer_hold_ends(self):
+        for external_name in (False, True):
+            with self.subTest(external_name=external_name):
+                self.setUp()
+                tags, step = self.stacked_builds()
+                docker = self.site.docker
+                child = docker.images[tags[1]]
+                write_job(self.site.root, "b" * 24, self.gid, state="succeeded", kind="build",
+                          image_id=child["Id"], grant_steps=[step], grant_steps_complete=False, seq=2)
+                peer = Site(self, toml=self.site.toml)
+                peer.docker = docker
+                offer = peer.grant()
+                peer_id = offer["grant_id"]
+                peer_tag = "pg-%s/load:1" % peer_id[:12]
+                docker.images[peer_tag] = child
+                if external_name:
+                    docker.images["team/retained:1"] = child
+                write_job(peer.root, "c" * 24, peer_id, state="succeeded", kind="load",
+                          images=[{"id": child["Id"]}])
+                with imagestore.hold(self.site.image_store / "builds.lock", shared=True):
+                    self.site.ok(self.site.call("release", *self.cred))
+
+                inspect = docker.image_inspect
+
+                def slow_descendant(ref, stop=None):
+                    result = inspect(ref, stop=stop)
+                    if ref == child["Id"]:
+                        self.site.clock.advance(buildcache.GC_SECONDS)
+                    return result
+
+                with mock.patch.object(docker, "image_inspect", side_effect=slow_descendant):
+                    self.site.ok(self.site.call("gc"))
+                self.assertIsNotNone(docker.image_inspect(tags[1]))
+                self.assertIsNotNone(docker.image_inspect(step))
+
+                peer.ok(peer.call("release", *peer.cred(offer)))
+                for _ in range(2):
+                    self.site.ok(self.site.call("gc"))
+                self.assertIsNone(docker.image_inspect(tags[1]))
+                self.assertEqual(docker.image_inspect(tags[0]) is not None, external_name)
+                self.assertEqual(docker.image_inspect(step) is not None, external_name)
+                self.assertEqual(docker.image_inspect("team/retained:1") is not None, external_name)
+
     def test_a_build_whose_record_lost_its_result_is_walked_down_from_its_tag(self):
         # its process ended after the daemon tagged the result and before the record named it
         final, grant_step, run_step = self.grant_build()

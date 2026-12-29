@@ -625,6 +625,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: garbage collection distinguishes an unavailable classic build lock from a lock held by another build. (progon-655)
 - Fixed: a registry refresh can preserve an owned image's tag timestamp proof when the daemon's image inventory is unavailable and its ID and proven names stay the same. (progon-656)
 - Fixed: cleanup of stacked builds can finish across two roots even when one finished grant still has unrelated images awaiting removal. (progon-513)
+- Fixed: interrupted grant image discovery rechecks names when a peer stops holding a stacked image. (progon-516)
 
 ### 0.24.0 - 2026-12-28
 
