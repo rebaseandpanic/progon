@@ -227,7 +227,7 @@ def _representative_rate(timings, inclusive_timings, overhead, census_size):
             # Setup includes preparation before the test stage. Deduct it from
             # whole-run time, then cap the estimate at the original rate so time
             # spent outside the runner cannot inflate the legacy reference.
-            execution_rate = min(timing.rate, (timing.elapsed - overhead) / timing.size)
+            execution_rate = min(timing.rate, (timing.elapsed - overhead) / timing.size * timing.density)
             if execution_rate > 0:
                 legacy_references.append((size, timing.fraction, execution_rate))
     if legacy_references:
@@ -242,8 +242,9 @@ def _representative_rate(timings, inclusive_timings, overhead, census_size):
             fraction = min(1, (timing.size or 0) / census_size)
         candidates.append(reference + (timing.rate - reference) * fraction)
     rate = max(candidates)
-    projected_rate = max(timing.projected_rate or 0 for timing in timings)
-    return rate, len(timings) + len(legacy_references), max(rate, projected_rate)
+    scheduled_rate = max(timing.projected_rate or (timing.rate / timing.density if timing.density < 1 else 0)
+                         for timing in timings)
+    return rate, len(timings) + len(legacy_references), max(rate, scheduled_rate)
 
 
 def _line_parts(ranges, weights, capacity, crossing):

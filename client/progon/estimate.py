@@ -240,6 +240,7 @@ class LineTiming:
     size: float | None
     elapsed: float | None
     projected_rate: float | None = None  # seconds per scheduled mutant, before normalizing to the census
+    density: float = 1  # share that could run tests, for interrupted measurements
 
 
 def _line_sample(path, plan):
@@ -275,8 +276,14 @@ def _line_sample(path, plan):
         rate = seconds / weighted if weighted and seconds else mutation.get("seconds_per_mutant_estimate")
         timing = None
         if rate is not None and math.isfinite(rate) and rate > 0:
-            fraction = weighted / len(mutants) if weighted else 1
-            timing = LineTiming(rate, fraction, weighted, whole_seconds)
+            candidates = len(mutants)
+            if weighted and weighted < len(mutants):
+                # Pending mutants may still run tests. Only explicit NoCoverage
+                # outcomes establish that a location contributes no execution time.
+                candidates = max(weighted, sum(m["status"] != "NoCoverage" for m in mutants))
+            density = candidates / len(mutants)
+            fraction = weighted / candidates if weighted else 1
+            timing = LineTiming(rate * density, fraction, weighted, whole_seconds, density=density)
         if timing is not None and any(stage.get("cause") == "mutation_budget_exceeded" for stage in report["stages"]):
             if weighted is None:
                 pending = sum(m["status"] == "Pending" for m in mutants)

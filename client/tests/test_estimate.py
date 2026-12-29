@@ -614,6 +614,22 @@ class PlanTest(unittest.TestCase):
         selected = {target for part in plan.selections for target in part["targets"]}
         self.assertEqual(selected, {"large.ts:1-500", "large.ts:501-1000"})
 
+    def test_stryker_partial_execution_does_not_charge_uncovered_mutants_for_tests(self):
+        source = self.root / "large.ts"
+        for index, timed_out in enumerate((True, False)):
+            with self.subTest(timed_out=timed_out):
+                source.write_text(f"x += {index};\n" * 1000)
+                self.stryker_history(f"interrupted-{index}", source,
+                                     ["Killed"] * 50 + ["Pending"] * 50 + ["NoCoverage"] * 900,
+                                     800, phase_timing=(300, 500), timed_out=timed_out)
+
+                # The 50 completed tests took 500 s. Another 50 can run, giving two
+                # parts at the 60% fill target with 900 s available after setup.
+                plan = self.stryker_plan(source, 1200)
+
+                self.assertEqual(len(plan.selections), 2)
+                self.assertEqual(sum(work["weight"] for work in plan.works), 1000)
+
     def test_stryker_projection_keeps_one_run_when_a_scheduled_mutant_cannot_fit(self):
         source = self.root / "large.ts"
         for index, (remaining, phase_sample) in enumerate(((0, False), (9, False), (9, True))):
