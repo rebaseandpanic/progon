@@ -344,16 +344,31 @@ the text; there a record of the block's own process gives a failure's message an
 never who a result is. A test the text names only by where its line stands (a docstring line, a line after a header,
 a result after output, a name that is no unittest header) is marked `extra.unsure`, and a baseline with such a test on
 either side cannot tell (see [model.md](model.md)).
+When a named text result carries a subtest suffix, its baseline key is the parent test ID even if the line is unindented.
 
 When a named test is open and has not printed a subtest result, ordinary
 ellipsis output such as `Connecting ... done` keeps it open, even after
 output like `worker (ready)`. A qualified unittest header can open the next
 test with or without a docstring. After subtest results the previous test
 may already be finished, so the text fallback also permits custom test
-descriptions. If an earlier result is missing, an unqualified custom
-description can be indistinguishable from output of that earlier test.
-Likewise, a dotted label can resemble an older unittest header, and
-`Connecting ... ok` can resemble a result appended to unterminated output.
+descriptions. A matching failure heading or a standard doctest docstring
+can identify a new test even when the previous result is missing. Without
+such evidence, an unqualified custom description can be indistinguishable
+from output of the earlier test. While a modern test header is open, a
+legacy-shaped description needs a matching class or a failure heading to
+displace it. The timeout omits `lastActiveTest` if the active description
+cannot be normalized.
+While a test is open, `Connecting ... ok` could be output or an appended
+result. A later bare result takes precedence. The next qualified test or a
+`Ran N` count with a missing result can supply enough context to use a
+single candidate outcome for the open test. That outcome has unsure
+identity. A timeout without that context leaves the result unknown.
+In older unittest output, a failure heading for a subtest can explain a
+following test's header on the same line. The following test keeps its own
+result while the run count still accounts for the missing result line.
+An indented subtest repeats the open parent's description with a message or
+parameters. This also applies to tests in function-local classes. A
+qualified next header ends any pending subtest description.
 A bare result can finish an open test only if it starts at the left margin,
 and its identity after output remains unsure.
 

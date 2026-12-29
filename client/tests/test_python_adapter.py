@@ -75,7 +75,8 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
 
     def test_ellipsis_output_does_not_take_over_a_bare_result(self):
         for output in ("Connecting ... done", "worker (ready)\nConnecting ... ",
-                       "Connected (10.0.0.5)\nReceiving ... done", "nginx (1.25.3) ... available"):
+                       "Connected (10.0.0.5)\nReceiving ... done", "nginx (1.25.3) ... available",
+                       "Loading (config.yaml)\nConnecting ... done"):
             with self.subTest(output=output):
                 text = (f"PROGON-FILE tests\ntest_a (m.C.test_a) ... \n{output}\nok\n"
                         "Ran 1 test in 0.0s\nOK\nPROGON-EXIT 0\n")
@@ -93,9 +94,109 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
 
                 result, = parse_stream(text, by_module=True)
 
-                self.assertEqual(result["status"], status)
+                self.assertEqual((result["name"], result["status"]), ("C.test_a", status))
                 self.assertNotEqual(result.get("rawStatus"), "count-mismatch")
                 self.assertTrue(result["extra"]["unsure"])
+
+    def test_bare_result_takes_precedence_over_result_shaped_output(self):
+        text = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... \nLoading (config.yaml)\nConnecting ... FAIL\nok\n"
+                "Ran 1 test in 0.0s\nOK\nPROGON-EXIT 0\n")
+
+        passed, = parse_stream(text, by_module=True)
+
+        self.assertEqual((passed["name"], passed["status"]), ("C.test_a", model.PASSED))
+        self.assertTrue(passed["extra"]["unsure"])
+
+    def test_legacy_subtest_failure_does_not_inherit_the_next_tests_result(self):
+        # Before Python 3.11 an unsuccessful subtest has a failure heading,
+        # while the next test can start on the parent's unfinished progress line.
+        for opening, following, status in (
+                ("test_a (m.A)", "test_b (m.B)\nChecks a row. ... ok", model.PASSED),
+                ("test_a (m.A)\nReads a row.", "test_b (m.B)\nChecks a row. ... FAIL", model.FAILED),
+                ("test_a (m.A)", "test_b (m.B) ... ok", model.PASSED),
+                ("test_a (m.A)", "working\ntest_b (m.B) ... ok", model.PASSED)):
+            with self.subTest(opening=opening, following=following):
+                text = (f"PROGON-FILE tests\n{opening} ... {following}\n"
+                        + "=" * 70 + "\nFAIL: test_a (m.A) [first row] (i=1)\n" + "-" * 70
+                        + "\nAssertionError: first row\n" + "-" * 70
+                        + "\nRan 2 tests in 0.0s\nFAILED (failures=1)\nPROGON-EXIT 1\n")
+
+                result, missing = parse_stream(text, by_module=True)
+
+                self.assertEqual((result["name"], result["status"]), ("m.B", status))
+                self.assertEqual(missing["rawStatus"], "count-mismatch")
+
+    def test_modern_subtest_keeps_its_parent_when_output_starts_like_the_next_header(self):
+        text = ("PROGON-FILE tests\ntest_a (m.A.test_a) ... test_b (m.B.test_b)\n"
+                "  test_a (m.A.test_a) (i=1) ... FAIL\n"
+                + "=" * 70 + "\nFAIL: test_a (m.A.test_a) (i=1)\n" + "-" * 70
+                + "\nAssertionError: first row\n" + "-" * 70
+                + "\nRan 1 test in 0.0s\nFAILED (failures=1)\nPROGON-EXIT 1\n")
+
+        failed, = parse_stream(text, by_module=True)
+
+        self.assertEqual((failed["name"], failed["status"]), ("A.test_a (i=1)", model.FAILED))
+        self.assertEqual(failed["extra"]["subtestOf"], "A.test_a")
+
+    def test_timeout_keeps_a_possible_appended_result_pending_until_the_next_test(self):
+        text = "PROGON-FILE tests\ntest_a (m.C.test_a) ... \nConnecting ... ok\n"
+        for following, active, finished in (
+                ("", "m.C.test_a", []),
+                ("test_b (m.C.test_b) ... waiting\n", "m.C.test_b", [("C.test_a", model.PASSED)]),
+                ("test_b (m.C.test_b)\n", "m.C.test_b", [("C.test_a", model.PASSED)])):
+            with self.subTest(following=following):
+                *results, timeout = parse_stream(text + following + "PROGON-EXIT 124\n", by_module=True)
+
+                self.assertEqual([(t["name"], t["status"]) for t in results], finished)
+                for result in results:
+                    self.assertTrue(result["extra"]["unsure"])
+                    self.assertNotIn("subtestOf", result["extra"])
+                self.assertEqual(timeout["rawStatus"], "timeout")
+                self.assertEqual(timeout["extra"].get("lastActiveTest"), active)
+
+    def test_conflicting_appended_results_leave_the_open_test_unparsed(self):
+        stream = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... \nConnecting ... FAIL\nReceiving ... ok\n"
+                  "test_b (m.C.test_b) ... ok\nRan 2 tests in 0.0s\nOK\nPROGON-EXIT 0\n")
+
+        passed, missing = parse_stream(stream, by_module=True)
+
+        self.assertEqual((passed["name"], passed["status"]), ("C.test_b", model.PASSED))
+        self.assertEqual(missing["rawStatus"], "count-mismatch")
+
+    def test_summary_does_not_count_an_extra_candidate_when_all_tests_are_accounted_for(self):
+        for outcome, expected in (
+                ("test_a (m.C.test_a) ... ok\n", ("C.test_a", model.PASSED)),
+                ("test_a (m.C.test_a) ... \n  test_a (m.C.test_a) (i=1) ... FAIL\n",
+                 ("C.test_a (i=1)", model.FAILED))):
+            with self.subTest(outcome=outcome):
+                stream = (f"PROGON-FILE tests\n{outcome}test_b (m.C.test_b) ... \nConnecting ... ok\n"
+                          "Ran 1 test in 0.0s\nPROGON-EXIT 0\n")
+
+                result, = parse_stream(stream, by_module=True)
+
+                self.assertEqual((result["name"], result["status"]), expected)
+
+    def test_confirmed_appended_result_counts_as_one_test(self):
+        prefix = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... ok\n"
+                  "test_b (m.C.test_b) ... \nConnecting ... ok\n"
+                  "test_c (m.C.test_c) ... ok\n")
+        for tail, extra in (
+                ("Ran 3 tests in 0.0s\n", []),
+                ("test_d (m.C.test_d) ... waiting\nRan 4 tests in 0.0s\n", ["(unparsed tests)"])):
+            with self.subTest(tail=tail):
+                results = parse_stream(prefix + tail + "PROGON-EXIT 0\n", by_module=True)
+
+                self.assertEqual([t["name"] for t in results], ["C.test_a", "C.test_b", "C.test_c"] + extra)
+                self.assertEqual(results[2]["extra"]["key"], "m.C.test_c")
+
+    def test_doctest_retains_its_name_after_confirming_an_appended_result(self):
+        stream = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... \nConnecting ... ok\n"
+                  "add (mymod)\nDoctest: mymod.add ... ok\nRan 2 tests in 0.0s\nPROGON-EXIT 0\n")
+
+        first, doctest = parse_stream(stream, by_module=True)
+
+        self.assertEqual((first["name"], first["status"]), ("C.test_a", model.PASSED))
+        self.assertEqual((doctest["name"], doctest["status"]), ("mymod", model.PASSED))
 
     def test_next_docstring_can_open_a_test_after_an_unfinished_parent(self):
         for previous in ("", "  test_a (m.C.test_a) (i=1) ... FAIL\n"):
@@ -187,6 +288,68 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
         self.assertEqual((subtest["name"], subtest["status"]), ("C.test_x (i=1)", model.FAILED))
         self.assertEqual(subtest["extra"]["subtestOf"], "C.test_x")
         self.assertEqual(subtest["extra"]["key"], "m.C.test_x")
+
+    def test_indented_log_outcomes_do_not_create_subtests(self):
+        text = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... \n"
+                "  step ... FAIL\n  test_b (m.C.test_b) (i=1) ... ERROR\n  Working\nConnecting ... done\nok\n"
+                "Ran 1 test in 0.0s\nOK\nPROGON-EXIT 0\n")
+
+        passed, = parse_stream(text, by_module=True)
+
+        self.assertEqual((passed["name"], passed["status"]), ("C.test_a", model.PASSED))
+        self.assertNotIn("subtestOf", passed["extra"])
+
+    def test_subtest_of_a_custom_description_keeps_its_parent(self):
+        stream = ("PROGON-FILE tests\ncustom test description ... \n"
+                  "  custom test description (label='one (row)') ... FAIL\n"
+                  "Ran 1 test in 0.0s\nFAILED (failures=1)\nPROGON-EXIT 1\n")
+
+        failed, = parse_stream(stream, by_module=True)
+
+        self.assertEqual((failed["name"], failed["status"]),
+                         ("custom test description (label='one (row)')", model.FAILED))
+        self.assertEqual(failed["extra"]["subtestOf"], "custom test description")
+
+    def test_chatter_does_not_rename_a_nonstandard_open_test(self):
+        for opening, output, expected in (
+                ("unittest.case.FunctionTestCase (check)", "Connecting ... done", "check"),
+                ("add (mymod)\nDoctest: mymod.add", "Connecting ... done", "mymod"),
+                ("Doctest: custom case", "working", "Doctest: custom case")):
+            with self.subTest(opening=opening):
+                stream = (f"PROGON-FILE tests\n{opening} ... \n{output}\nFAIL\n"
+                          "Ran 1 test in 0.0s\nFAILED (failures=1)\nPROGON-EXIT 1\n")
+
+                failed, = parse_stream(stream, by_module=True)
+
+                self.assertEqual((failed["name"], failed["status"]), (expected, model.FAILED))
+
+    def test_local_subtest_docstring_does_not_replace_its_name(self):
+        parent = "test_a (m.make.<locals>.C.test_a)"
+        for outcome, unsure in ((" ... FAIL", False), ("\nReads (v2) ... FAIL", True)):
+            with self.subTest(outcome=outcome):
+                text = (f"PROGON-FILE tests\n{parent}\nReads (v2) ... \n"
+                        f"  {parent} [case] (i=1){outcome}\n"
+                        "Ran 1 test in 0.0s\nFAILED (failures=1)\nPROGON-EXIT 1\n")
+
+                failed, = parse_stream(text, by_module=True)
+
+                self.assertEqual((failed["name"], failed["status"]), (parent + " [case] (i=1)", model.FAILED))
+                self.assertEqual(failed["extra"]["subtestOf"], parent)
+                self.assertEqual(failed["extra"].get("key"), None if unsure else "m.make.<locals>.C.test_a")
+
+    def test_qualified_next_test_discards_a_subtest_without_a_result(self):
+        for pending in ("", "\nReads (v2) ... writing"):
+            with self.subTest(pending=pending):
+                text = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... \n"
+                        f"  test_a (m.C.test_a) (i=1){pending}\n"
+                        "test_b (m.C.test_b)\nNext case ... ok\n"
+                        "Ran 2 tests in 0.0s\nPROGON-EXIT 0\n")
+
+                passed, missing = parse_stream(text, by_module=True)
+
+                self.assertEqual((passed["name"], passed["status"]), ("C.test_b", model.PASSED))
+                self.assertNotIn("subtestOf", passed["extra"])
+                self.assertEqual(missing["rawStatus"], "count-mismatch")
 
     def test_subtest_docstrings_keep_their_parent_when_output_interrupts_a_result(self):
         text = ("PROGON-FILE tests\n"
@@ -348,6 +511,7 @@ class DiscoverTest(unittest.TestCase):
                 ("test_a (tests.test_one.OneTest.test_a) ... ", "tests.test_one.OneTest.test_a"),
                 ("test_a (tests.test_one.OneTest.test_a)", "tests.test_one.OneTest.test_a"),
                 ("Preparing suite ...\ntest_a (tests.test_one.OneTest.test_a)", "tests.test_one.OneTest.test_a"),
+                ("worker (ready)", None),
                 ("", None)):
             with self.subTest(active_output=active_output):
                 stream = completed + f"{active_output}\nPROGON-EXIT 124\n"
@@ -365,7 +529,8 @@ class DiscoverTest(unittest.TestCase):
     def test_discover_timeout_keeps_the_open_test_after_header_like_output(self):
         active_id = "tests.test_one.OneTest.test_a"
         for output in ("worker (ready)", "retry (3)", "Connecting ... done", "worker (ready)\nconnecting ... ",
-                       "Connected (10.0.0.5)\nReceiving ... done", "nginx (1.25.3) ... available"):
+                       "Connected (10.0.0.5)\nReceiving ... done", "nginx (1.25.3) ... available",
+                       "Loading (config.yaml) ... done", "123 (m.C.test_b) ... retrying"):
             with self.subTest(output=output):
                 stream = (f"PROGON-FILE tests\ntest_a ({active_id}) ... \n"
                           f"{output}\nPROGON-EXIT 124\n")
@@ -373,6 +538,50 @@ class DiscoverTest(unittest.TestCase):
 
                 self.assertEqual(timeout["extra"].get("lastActiveTest"), active_id)
                 self.assertIn(active_id, failure_text(timeout))
+
+    def test_header_like_output_does_not_replace_an_open_test_with_a_bare_result(self):
+        for output in ("Loading (config.yaml) ... done", "123 (m.C.test_b) ... retrying"):
+            with self.subTest(output=output):
+                stream = (f"PROGON-FILE tests\ntest_a (m.C.test_a) ... \n{output}\nok\n"
+                          "Ran 1 test in 0.0s\nOK\nPROGON-EXIT 0\n")
+
+                passed, = parse_stream(stream, by_module=True)
+
+                self.assertEqual((passed["name"], passed["status"]), ("C.test_a", model.PASSED))
+
+    def test_timeout_does_not_invent_an_id_for_nonstandard_test_descriptions(self):
+        for opening, active in (
+                ("test_a (m.make.<locals>.C.test_a)", "m.make.<locals>.C.test_a"),
+                ("unittest.case.FunctionTestCase (check)", None),
+                ("custom test description", None)):
+            with self.subTest(opening=opening):
+                stream = f"PROGON-FILE tests\n{opening} ... \nworker (ready)\nPROGON-EXIT 124\n"
+
+                timeout, = parse_stream(stream, by_module=True)
+
+                self.assertEqual(timeout["rawStatus"], "timeout")
+                self.assertEqual(timeout["extra"].get("lastActiveTest"), active)
+
+    def test_a_doctest_docstring_identifies_the_next_test_after_a_missing_outcome(self):
+        stream = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... waiting\n"
+                  "add (mymod)\nDoctest: mymod.add ... waiting\nPROGON-EXIT 124\n")
+
+        timeout, = parse_stream(stream, by_module=True)
+
+        self.assertEqual(timeout["rawStatus"], "timeout")
+        self.assertEqual(timeout["extra"]["lastActiveTest"], "mymod.add")
+
+    def test_failure_details_can_identify_a_custom_test_after_a_missing_outcome(self):
+        stream = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... waiting\n"
+                  "custom worker description ... printing\nFAIL\n"
+                  + "=" * 70 + "\nFAIL: custom worker description\n" + "-" * 70
+                  + "\nAssertionError: worker stopped\n" + "-" * 70
+                  + "\nRan 2 tests in 0.0s\nFAILED (failures=1)\nPROGON-EXIT 1\n")
+
+        failed, missing = parse_stream(stream, by_module=True)
+
+        self.assertEqual((failed["name"], failed["status"]), ("custom worker description", model.FAILED))
+        self.assertEqual(missing["rawStatus"], "count-mismatch")
 
     def test_discover_timeout_recognizes_legacy_and_doctest_headers(self):
         for opening, active in (
@@ -559,6 +768,24 @@ class PythonProgressTest(unittest.TestCase):
             "pkg/skipall_test.py": ("0", "0", "1", "1"),
         })
         self.assertEqual(len(failures), 3)
+
+    def test_unittest_ellipsis_output_preserves_the_live_failure_name(self):
+        for output, following, expected_name, passed in (
+                ("Connecting ... ", "FAIL\n", "test_a (m.C.test_a)", "0"),
+                ("Loading (config.yaml) ... done", "FAIL\n", "test_a (m.C.test_a)", "0"),
+                ("123 (m.C.test_b) ... retrying", "FAIL\n", "test_a (m.C.test_a)", "0"),
+                ("Connecting ... ", "test_b (m.C) ... started\nFAIL\n", "test_b (m.C)", "0"),
+                ("Connecting ... ", "test_b (m.C.test_b) ... started\nFAIL\n", "test_b (m.C.test_b)", "0"),
+                ("Connecting ... ", "test_b (m.C.test_b)\nDocstring ... started\nFAIL\n", "test_b (m.C.test_b)", "0"),
+                ("Connecting ... ", "FAIL\ntest_b (m.C.test_b) ... ok\n", "test_a (m.C.test_a)", "1")):
+            with self.subTest(output=output, following=following):
+                stream = (f"PROGON-FILE tests\ntest_a (m.C.test_a) ... \nworker (ready)\n"
+                          f"{output}\n{following}PROGON-EXIT 1\n")
+
+                counts, failures = self.filter(stream.encode(), "unittest")
+
+                self.assertEqual(counts["tests"], (passed, "1", "0", "1"))
+                self.assertEqual(failures, ["tests\t" + expected_name])
 
     def test_pytest_stream(self):
         counts, failures = self.run_filter("pytest")
@@ -1148,12 +1375,16 @@ class UnittestRunnerTest(unittest.TestCase):
     def test_only_named_text_outcomes_can_confirm_a_baseline(self):
         header = "PROGON-FILE tests\ntest_a (m.C.test_a) ... "
         passed = parse_stream(header + "ok\nRan 1 test in 0.0s\nPROGON-EXIT 0\n", by_module=True)
-        for outcome, matches, undecided in (
-                ("FAIL", ["m C.test_a"], False),
-                ("\n  test_a (m.C.test_a) (i=1) ... FAIL", ["m C.test_a"], False),
-                ("worker printed\nFAIL", [], True)):
-            with self.subTest(outcome=outcome):
-                failed = parse_stream(header + outcome + "\nRan 1 test in 0.0s\nPROGON-EXIT 1\n",
+        for description, lines, matches, undecided in (
+                ("named test", header + "FAIL", ["m C.test_a"], False),
+                ("indented subtest", header + "\n  test_a (m.C.test_a) (i=1) ... FAIL", ["m C.test_a"], False),
+                ("unindented subtest suffix", "PROGON-FILE tests\ntest_a (m.C.test_a) [case] (i=2) ... FAIL",
+                 ["m C.test_a"], False),
+                ("unindented suffix after the parent opens", header + "\ntest_a (m.C.test_a) (i=1) ... FAIL",
+                 ["m C.test_a"], False),
+                ("bare result", header + "worker printed\nFAIL", [], True)):
+            with self.subTest(description=description):
+                failed = parse_stream(lines + "\nRan 1 test in 0.0s\nPROGON-EXIT 1\n",
                                       by_module=True)
 
                 report = self.compare(passed, failed)

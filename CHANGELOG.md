@@ -8,6 +8,11 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: text-only unittest reports use qualified headers and failure details to distinguish the next test from output, and omit unsupported active test IDs on timeout. (progon-794)
+- Fixed: text-only unittest reports ignore indented log lines that do not name a subtest of the open test, and keep genuine subtests attached to their own parent. (progon-793)
+- Fixed: text-only unittest reports prefer a bare result over result-shaped output and use the next test or run count to resolve an appended result when possible. (progon-792)
+- Fixed: live unittest progress keeps the open test's name across ordinary ellipsis output before a bare result. (progon-790)
+- Fixed: text-only unittest results with an unindented subtest suffix match their parent test in baseline comparisons. (progon-807)
 - Fixed: legacy StrykerJS budget refusals no longer crowd out measured legacy timings that can supplement separate phase timings. (progon-806)
 - Added: StrykerJS budget refusals expose the recommended split count or timeout increase in the JSON report. (progon-803)
 - Fixed: StrykerJS split sizing distributes the projected cost of scheduled tests over the full mutant plan, so uncovered mutants do not inflate the estimate. (progon-796)
