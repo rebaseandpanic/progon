@@ -290,7 +290,10 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                   "=" * 70 + "\nFAIL: test_a (m.C) (i=1)\n" + "-" * 70 + "\nAssertionError: first row\n")
         modern = ("test_a (m.C.test_a) ... starting\nConnecting ... ok\n",
                   "  test_a (m.C.test_a) (i=1) ... FAIL\n", "")
-        for opening, subtest, details in (legacy, modern):
+        explicit_suffix = ("test_a (m.C.test_a) (i=1) ... starting\nConnecting ... ok\n", "",
+                           "=" * 70 + "\nFAIL: test_a (m.C.test_a) (i=1)\n" + "-" * 70
+                           + "\nAssertionError: first row\n")
+        for opening, subtest, details in (legacy, modern, explicit_suffix):
             for following, name in (("test_b (m.C.test_b) ... ok\n", "C.test_b"),
                                     ("add (mymod)\nDoctest: mymod.add ... ok\n", "mymod")):
                 with self.subTest(opening=opening, following=following):
@@ -322,10 +325,11 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
         self.assertNotIn("subtestOf", failed["extra"])
 
     def test_next_docstring_can_open_a_test_after_an_unfinished_parent(self):
-        for previous in ("", "  test_a (m.C.test_a) (i=1) ... FAIL\n"):
-            with self.subTest(previous=previous):
+        for previous, interleaved in (("", ""), ("", "background work done\n"),
+                                     ("  test_a (m.C.test_a) (i=1) ... FAIL\n", "")):
+            with self.subTest(previous=previous, interleaved=interleaved):
                 text = (f"PROGON-FILE tests\ntest_a (m.C.test_a) ... \n{previous}"
-                        "test_b (m.C.test_b)\nLoad the rows ... worker started\n"
+                        f"test_b (m.C.test_b)\n{interleaved}Load the rows ... worker started\n"
                         "PROGON-EXIT 124\n")
 
                 timeout = parse_stream(text, by_module=True)[-1]
@@ -1595,12 +1599,15 @@ class UnittestRunnerTest(unittest.TestCase):
                   "    return unittest.TestSuite([make()])\n")
         with_patch = self.recorded({"case_test.py": source.format(body="pass")},
                                    ["discover", "-p", "*_test.py", "-v"])
-        without = self.plain({"case_test.py": source.format(body="self.fail('missing patch')")}, "discover")
+        for body in ("self.fail('missing patch')",
+                     "with self.subTest(value='row.with.dots'):\n                self.fail('missing patch')"):
+            with self.subTest(body=body):
+                without = self.plain({"case_test.py": source.format(body=body)}, "discover")
 
-        report = self.compare(with_patch, without)
+                report = self.compare(with_patch, without)
 
-        self.assertTrue(report["holds"], report["line"])
-        self.assertEqual(report["fail_to_pass"], ["case_test.make.<locals> Case.test_a"])
+                self.assertTrue(report["holds"], report["line"])
+                self.assertEqual(report["fail_to_pass"], ["case_test.make.<locals> Case.test_a"])
 
     def test_two_tests_of_one_short_name_are_two_in_files_mode(self):
         # load_tests picks left.T.test_same with the patch, right.T.test_same without: one short name, two tests
