@@ -8,6 +8,8 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: text-only unittest reports prefer a bare result over result-shaped output and use the next test or run count to resolve an appended result when possible. (progon-792)
+
 - Fixed: live unittest progress keeps the open test's name across ordinary ellipsis output before a bare result. (progon-790)
 
 - Fixed: text-only unittest results with an unindented subtest suffix match their parent test in baseline comparisons. (progon-807)

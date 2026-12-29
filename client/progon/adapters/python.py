@@ -704,16 +704,34 @@ def parse_stream(text, by_module=False, facts=None):
         ran = None
         sub_parents = set()
         top_level = 0
+        candidates = set()  # a result word appended to output, or output of that shape
         for line in lines:
             stripped = line.strip()
+            indented = line.startswith((" ", "\t"))
             match = RESULT_RE.match(stripped)
+            opened = OPEN_RE.match(line) if not match else None
+            summary = RAN_RE.match(line)
+            next_header = not indented and (
+                _test_id(match.group("desc")) if match else
+                _qualified_header(opened.group("desc") if opened else line))
+            if candidates and (summary or next_header):
+                if len(candidates) == 1 and (not summary or int(summary.group(1)) > top_level + len(sub_parents)):
+                    result, reason = next(iter(candidates))
+                    results.append((open_desc, result, reason, False, False))
+                    top_level += 1
+                candidates.clear()
+                open_desc = header = None
             bare = None if match else (BARE_RESULT_RE.match(stripped) if open_desc is not None
-                                       and not line.startswith((" ", "\t")) else None)
+                                       and not indented else None)
             if match or bare:
-                indented = line.startswith(" ")
                 if match:
                     desc = match.group("desc")
                     sure = _test_id(desc) is not None
+                    if (not sure and not indented and open_desc is not None and open_desc not in sub_parents
+                            and sub_header is None and sub_open is None and not _qualified_header(header)):
+                        candidates.add((match.group("result"), match.group("reason")))
+                        header = None
+                        continue
                     # the line after a header without its result is that test's docstring line, whatever it holds
                     # (a docstring may hold parentheses: "Reads rows (v2)."), or a line of output that looked like a
                     # header before a test's own line: the text cannot tell which, so neither is sure
@@ -737,8 +755,8 @@ def parse_stream(text, by_module=False, facts=None):
                 if not indented:
                     top_level += 1
                     open_desc = None
+                    candidates.clear()
                 continue
-            opened = OPEN_RE.match(line)
             if opened and sub_header is not None:
                 sub_open, sub_header = sub_header, None  # the subtest's output follows its docstring line
                 continue
@@ -765,8 +783,8 @@ def parse_stream(text, by_module=False, facts=None):
                 # an indented id without its result (its message and parameters may hold " ... " too)
                 sub_header = sub.group(1)
                 continue
-            if RAN_RE.match(line):
-                ran = int(RAN_RE.match(line).group(1))
+            if summary:
+                ran = int(summary.group(1))
                 open_desc = None
                 header = None
         running = open_desc if ran is None else None

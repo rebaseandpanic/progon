@@ -93,9 +93,31 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
 
                 result, = parse_stream(text, by_module=True)
 
-                self.assertEqual(result["status"], status)
+                self.assertEqual((result["name"], result["status"]), ("C.test_a", status))
                 self.assertNotEqual(result.get("rawStatus"), "count-mismatch")
                 self.assertTrue(result["extra"]["unsure"])
+
+    def test_bare_result_takes_precedence_over_result_shaped_output(self):
+        text = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... \nConnecting ... FAIL\nok\n"
+                "Ran 1 test in 0.0s\nOK\nPROGON-EXIT 0\n")
+
+        passed, = parse_stream(text, by_module=True)
+
+        self.assertEqual((passed["name"], passed["status"]), ("C.test_a", model.PASSED))
+        self.assertTrue(passed["extra"]["unsure"])
+
+    def test_timeout_keeps_a_possible_appended_result_pending_until_the_next_test(self):
+        text = "PROGON-FILE tests\ntest_a (m.C.test_a) ... \nConnecting ... ok\n"
+        for following, active, finished in (
+                ("", "m.C.test_a", []),
+                ("test_b (m.C.test_b) ... waiting\n", "m.C.test_b", [("C.test_a", model.PASSED)]),
+                ("test_b (m.C.test_b)\n", "m.C.test_b", [("C.test_a", model.PASSED)])):
+            with self.subTest(following=following):
+                *results, timeout = parse_stream(text + following + "PROGON-EXIT 124\n", by_module=True)
+
+                self.assertEqual([(t["name"], t["status"]) for t in results], finished)
+                self.assertEqual(timeout["rawStatus"], "timeout")
+                self.assertEqual(timeout["extra"].get("lastActiveTest"), active)
 
     def test_next_docstring_can_open_a_test_after_an_unfinished_parent(self):
         for previous in ("", "  test_a (m.C.test_a) (i=1) ... FAIL\n"):

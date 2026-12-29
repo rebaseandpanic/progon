@@ -353,8 +353,12 @@ test with or without a docstring. After subtest results the previous test
 may already be finished, so the text fallback also permits custom test
 descriptions. If an earlier result is missing, an unqualified custom
 description can be indistinguishable from output of that earlier test.
-Likewise, a dotted label can resemble an older unittest header, and
-`Connecting ... ok` can resemble a result appended to unterminated output.
+Likewise, a dotted label can resemble an older unittest header.
+While a test is open, `Connecting ... ok` could be output or an appended
+result. A later bare result takes precedence. The next qualified test or a
+`Ran N` count with a missing result can supply enough context to use a
+single candidate outcome for the open test. That outcome has unsure
+identity. A timeout without that context leaves the result unknown.
 A bare result can finish an open test only if it starts at the left margin,
 and its identity after output remains unsure.
 
