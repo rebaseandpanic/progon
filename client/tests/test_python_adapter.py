@@ -106,6 +106,24 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
         self.assertEqual((passed["name"], passed["status"]), ("C.test_a", model.PASSED))
         self.assertTrue(passed["extra"]["unsure"])
 
+    def test_legacy_subtest_failure_does_not_inherit_the_next_tests_result(self):
+        # Before Python 3.11 an unsuccessful subtest has a failure heading,
+        # while the next test can start on the parent's unfinished progress line.
+        for opening, following, status in (
+                ("test_a (m.C)", "test_b (m.C)\nChecks a row. ... ok", model.PASSED),
+                ("test_a (m.C)\nReads a row.", "test_b (m.C)\nChecks a row. ... FAIL", model.FAILED),
+                ("test_a (m.C)", "test_b (m.C) ... ok", model.PASSED)):
+            with self.subTest(opening=opening, following=following):
+                text = (f"PROGON-FILE tests\n{opening} ... {following}\n"
+                        + "=" * 70 + "\nFAIL: test_a (m.C) (i=1)\n" + "-" * 70
+                        + "\nAssertionError: first row\n" + "-" * 70
+                        + "\nRan 2 tests in 0.0s\nFAILED (failures=1)\nPROGON-EXIT 1\n")
+
+                result, missing = parse_stream(text, by_module=True)
+
+                self.assertEqual((result["name"], result["status"]), ("C.test_b", status))
+                self.assertEqual(missing["rawStatus"], "count-mismatch")
+
     def test_timeout_keeps_a_possible_appended_result_pending_until_the_next_test(self):
         text = "PROGON-FILE tests\ntest_a (m.C.test_a) ... \nConnecting ... ok\n"
         for following, active, finished in (

@@ -688,6 +688,24 @@ def _is_subtest(desc, parent):
             and SUBTEST_SUFFIX_RE.fullmatch(desc, len(parent)) is not None)
 
 
+def _after_hidden_subtests(line, header, parents):
+    """Older unittest versions can append the next test's header without printing the failed subtest."""
+    while opened := OPEN_RE.match(line):
+        desc = header or opened.group("desc")
+        parent = _test_id(desc, parent_only=True)
+        if parent not in parents:
+            break
+        method = desc.split(" ", 1)[0]
+        if desc.endswith("." + method + ")"):
+            break  # modern unittest writes the subtest on its own line
+        tail = opened.group("noise")
+        following = OPEN_RE.match(tail)
+        if not _qualified_header(following.group("desc") if following else tail):
+            break
+        line, header = tail, None
+    return line, header
+
+
 def parse_stream(text, by_module=False, facts=None):
     """unittest verbose stream → tests. With `by_module` (discover mode) the suite is each test's module. `facts`
     (read_facts): a failure's message and place as unittest held them, where progon's runner recorded them; the
@@ -723,7 +741,10 @@ def parse_stream(text, by_module=False, facts=None):
         sub_parents = set()
         top_level = 0
         candidates = set()  # a result word appended to output, or output of that shape
+        failed_subtest_parents = {key.split(" ", 1)[0] for key in details if " " in key}
         for line in lines:
+            if failed_subtest_parents:
+                line, header = _after_hidden_subtests(line, header, failed_subtest_parents)
             stripped = line.strip()
             indented = line.startswith((" ", "\t"))
             match = RESULT_RE.match(stripped)
