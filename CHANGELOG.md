@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: StrykerJS can reuse split history for selected files whose names begin with two dots. (progon-788)
 - Fixed: a small complete StrykerJS phase timing no longer hides a broader legacy timing when the separate reference is partial. (progon-779)
 - Fixed: with only legacy StrykerJS timings, split estimates use the sample that measured the most mutants as the reference. (progon-778)
 - Fixed: StrykerJS split estimates rank budget projections by the mutants whose tests informed the projection and retain all mutant locations for splitting. (progon-777)

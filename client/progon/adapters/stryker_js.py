@@ -408,7 +408,8 @@ class StrykerJsAdapter(MutationAdapter):
         targets = selection.get("targets") or []
         paths = {targets_module.split_span(target)[0] for target in targets}
         files = {path: Path(src) / prefix / path for path in sorted(paths)
-                 if path and not path.startswith(("/", "..", "!")) and (Path(src) / prefix / path).is_file()}
+                 if path and path != ".." and not path.startswith(("/", "../", "!"))
+                 and (Path(src) / prefix / path).is_file()}
         if files and _literal_ranges(targets, files):
             selection["split_sources"] = {name: "%d %d" % posix_cksum(p.read_bytes()) for name, p in files.items()}
         planned = selection.pop("split_sources_expected", {})

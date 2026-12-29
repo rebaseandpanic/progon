@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import cli, estimate, model, script, store
+from progon import cli, estimate, model, script, snapshot, store
 from progon.adapters.gomutants import GomutantsAdapter
 from progon.adapters.stryker_js import StrykerJsAdapter
 from progon.adapters.stryker_net import posix_cksum
@@ -340,7 +340,7 @@ class PlanTest(unittest.TestCase):
         self.profile.timeout_seconds = timeout
         self.profile.options = {}
         self.profile.workdir = "."
-        name = "large.ts"
+        name = source.name
         targets = targets or [name]
         with mock.patch("progon.snapshot.snapshot_files", return_value={name: source, **(files or {})}):
             return cli._plan(self.config, self.profile, StrykerJsAdapter(), {"targets": targets},
@@ -908,6 +908,38 @@ class PlanTest(unittest.TestCase):
                 self.assertTrue(plan.grouped)
                 self.assertEqual(sorted(work["weight"] for work in plan.works), expected)
                 self.assertTrue(all(work["basis"] == "mutants" for work in plan.works))
+
+    @unittest.skipUnless(shutil.which("git"), "the source is tracked in a git fixture")
+    def test_stryker_reuses_split_history_for_a_double_dot_source_name(self):
+        checkout = self.root / "checkout"
+        checkout.mkdir()
+        source = checkout / "..entry.js"
+        source.write_text("x++;\n" * 4)
+        for args in (("init", "-q"), ("add", "--", source.name),
+                     ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "source")):
+            subprocess.run(["git", "-C", str(checkout), *args], check=True, capture_output=True)
+        src = self.root / "snapshot"
+        snapshot.build_snapshot([{"repo": checkout, "dest": ".", "exclude": []}], src, 10)
+        outside = self.root / "outside.js"
+        outside.write_text("z++;\n")
+        adapter = StrykerJsAdapter()
+        self.profile.options = adapter.validate_options({}, lambda key, message: self.fail(message))
+        for target in ("../outside.js", str(outside)):
+            with self.subTest(target=target):
+                selection = {"targets": [target]}
+                adapter.snapshot_extras(self.profile, selection, src)
+                self.assertNotIn("split_sources", selection)
+        prior = self.stryker_history("previous", source, ["Killed"] * 4, 80)
+        plan = store.read_json(prior / "plan.json")
+        selection = {"targets": [source.name]}
+        adapter.snapshot_extras(self.profile, selection, src)
+        plan["selection"] = selection
+        store.write_json(prior / "plan.json", plan)
+
+        retry = self.stryker_plan(source, 1800, split=2)
+
+        self.assertEqual([part["targets"] for part in retry.selections], [["..entry.js:1-2"], ["..entry.js:3-4"]])
+        self.assertEqual(retry.works, [{"weight": 2, "basis": "mutants"}] * 2)
 
     def test_stryker_rejects_a_source_changed_between_planning_and_snapshot(self):
         source = self.root / "large.ts"
