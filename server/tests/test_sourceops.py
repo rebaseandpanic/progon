@@ -1482,6 +1482,18 @@ class ActivationTest(SourceOpsCase):
                     self.assertEqual(len(audit), 1)
                 self.nothing_begun()
 
+    def test_a_legacy_grant_with_no_cleanup_file_can_start_a_source_ask(self):
+        grant = self.record()
+        grant.pop("open_file")
+        store.write_grant(self.site.root, grant)
+        gid = grant["grant_id"]
+        store.open_path(self.site.root, gid).unlink()
+        (store.grants_dir(self.site.root) / (gid + ".cleanup")).unlink()
+
+        data = b"not cached"
+        answer = self.asked([("a.txt", "file", data)])
+        self.assertEqual((answer["action"], answer["need"]), ("need", [sha(data)]))
+
     def test_a_paused_pipe_stops_before_the_peer_closes_it(self):
         body = manifest([("a.txt", "file", b"a\n")])
         for reason, expected in (("deadline", (12, "source_store_unavailable")), ("release", (4, "grant_released"))):
