@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: `progon show <group> --infra` reads numeric unreadable-record counters stored as text and continues to show the other parts. (progon-861)
 - Fixed: text-only unittest reports and live progress attribute results after inline legacy headers to the last test in the line. (progon-842)
 - Fixed: StrykerJS uses tested mutants to check whether one can fit after setup and adjusts split sizing when earlier coverage is stale. (progon-848)
 - Fixed: malformed cached diagnostics no longer interrupt `progon show <group> --infra` or `--build-log` for healthy parts. (progon-847)
