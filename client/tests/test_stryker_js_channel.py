@@ -11,7 +11,9 @@ from pathlib import Path
 
 from progon import script
 from progon.adapters.base import STATE_FAILED, STATE_OK, Export
-from progon.adapters.stryker_js import BUDGET_REPORT, INCREMENTAL, TIMING_REPORT, StrykerJsAdapter, VERSION_FILE
+from progon.adapters.stryker_js import (
+    BUDGET_REPORT, INCREMENTAL, SOURCE_MISMATCH, TIMING_REPORT, StrykerJsAdapter, VERSION_FILE,
+)
 
 
 class BudgetAndResumeTest(unittest.TestCase):
@@ -59,6 +61,24 @@ class BudgetAndResumeTest(unittest.TestCase):
         _, failures, mutation = StrykerJsAdapter().collect(self.root, {}, {"budget_plugins": []})
         self.assertEqual(failures[0]["cause"], "mutation_budget_exceeded")
         self.assertEqual(mutation["budget_remaining_seconds"], 0)
+
+    def test_a_budget_report_that_changed_during_collection_cannot_refuse_the_run(self):
+        self.write_budget()
+        export = Export(sent=True, marker={"changed": ["results/" + self.root.name + "/" + BUDGET_REPORT]})
+
+        _, failures, mutation = StrykerJsAdapter().collect(self.root, {}, {"budget_plugins": []}, export)
+
+        self.assertEqual(failures, [])
+        self.assertIsNone(mutation)
+
+    def test_a_source_change_keeps_the_budget_refusal_out_of_split_history(self):
+        self.write_budget()
+        (self.root / SOURCE_MISMATCH).write_text("src/x.js\n")
+
+        _, failures, mutation = StrykerJsAdapter().collect(self.root, {}, {"budget_plugins": []})
+
+        self.assertEqual(failures[0]["cause"], "mutation_budget_exceeded")
+        self.assertIs(mutation["work_comparable"], False)
 
     def test_completed_report_keeps_verified_setup_and_mutation_execution_times(self):
         fixture = Path(__file__).parent / "fixtures/mutation/stryker-js/mutation.json"
