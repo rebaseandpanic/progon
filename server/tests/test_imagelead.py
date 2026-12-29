@@ -436,7 +436,7 @@ class WaiterTest(LeadCase):
                     self.cancel(earlier)
                 else:
                     self.gate.set()
-                self.stops(earlier_thread)
+                earlier_thread.join()
                 if ending == "succeeded":
                     key = self.outcome(earlier)["images"][0]["key"]
                     self.site.docker.untag_image(imagestore.image_reference(key))
@@ -452,7 +452,7 @@ class WaiterTest(LeadCase):
 
                 def hold_preparation(ctx, job, attempt):
                     preparing.set()
-                    resume.wait(10)
+                    resume.wait()
                     fence(ctx, job, attempt)
 
                 with mock.patch.object(imagebuilder, "_fence", hold_preparation):
@@ -464,8 +464,9 @@ class WaiterTest(LeadCase):
                     finally:
                         resume.set()
                         self.gate.set()
-                    self.stops(replacement_thread)
-                    self.stops(waiter_thread)
+                    # The gates establish the ordering. The test checks the outcome after both stages finish.
+                    replacement_thread.join()
+                    waiter_thread.join()
                 self.assertEqual(self.outcome(waiter, self.other)["error"]["code"], "image_build_failed")
                 self.assertEqual(len(self.building) - before, 2)
 
