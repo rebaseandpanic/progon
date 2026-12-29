@@ -478,8 +478,10 @@ read, counts the estimate again from `objects/`. Eviction and the removal of pin
 (a full disk is what calls for them): they remove `evictable.json` instead of writing `busy`, then the contents or
 links, then write the estimate and `evicted.json` again; a disk still too full for that leaves the estimate to be
 counted again by its next reader. The estimate of a filesystem (§4) first removes the pins of dead
-operations, then reads the file under `lock`, waiting at most 2 s; a lock not free by then, an absent or unusable
-store, another filesystem or a store that cannot be read give 0. Eviction under pressure removes contents no pin holds,
+operations, then reads the file under `lock`. Waiting for the lock, recovering a dead change, removing dead pins and
+recounting share a 2 s budget checked between filesystem operations. An estimate that runs out of time, an absent
+or unusable store, another filesystem or a store that cannot be read give 0. A recount interrupted before it
+finishes can be retried by the next reader. Eviction under pressure removes contents no pin holds,
 the least recently used first, until both the bytes and the inodes asked for are freed, and adds what it removed to
 `evicted.json`.
 

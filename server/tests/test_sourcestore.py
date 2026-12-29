@@ -1247,6 +1247,24 @@ class LockWaitTest(StoreTest):
         self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
         self.assertAlmostEqual(self.site.clock.now - start, 2.0, delta=1e-6)
 
+    def test_a_recount_over_budget_counts_no_space_and_can_be_retried(self):
+        self.release()
+        busy = self.path / "busy"
+        busy.touch()
+        content = stored(self.path, sha(b"e" * 5000))
+        lstat = os.lstat
+
+        def slow_lstat(path, *args, **kwargs):
+            if path == content:
+                self.site.clock.advance(3)
+            return lstat(path, *args, **kwargs)
+
+        with mock.patch("os.lstat", slow_lstat):
+            self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
+            self.assertTrue(busy.exists())
+        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), fact(self.path))
+        self.assertFalse(busy.exists())
+
     def test_a_lock_let_go_after_one_point_nine_seconds_gives_the_estimate(self):
         start = self.site.clock.now
 

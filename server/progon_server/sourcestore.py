@@ -72,7 +72,7 @@ SUBDIRECTORIES = ("objects", "ops", "incoming", "pins", "quarantine")
 TOP_FILES = ("format", "last_use", "evictable.json", "evicted.json", "lock", "busy")  # the files of the layout
 TEMPORARY_PATTERN = re.compile(r"\.tmp-[0-9a-f]{12}")  # what follows the name of a record written whole by a rename
 INCOMING_PATTERN = re.compile(r"(?:fill|[0-9a-f]{64})\.[0-9a-f]{12}")  # a file an operation receives into
-ESTIMATE_WAIT_SECONDS = 2.0  # how long the estimate waits for the lock; then it is 0
+ESTIMATE_WAIT_SECONDS = 2.0  # shared budget for waiting for the lock and computing the estimate
 LOCK_INTERVAL = 0.05  # seconds between two tries of a held lock
 CHUNK = 1024 * 1024
 RECORD_LIMIT = 64 * 1024  # bytes of an operation record read at most
@@ -810,7 +810,7 @@ def _grant_over(ctx, grant):
 
 def _drop_dead_pins(ctx, path, checkpoint=imagestore.never):
     """Under the lock: remove the pins of every dead operation, and those no record names."""
-    for name in _names(path / "pins"):
+    for name in _names(path / "pins", checkpoint):
         checkpoint()
         if NAME_PATTERN.fullmatch(name) is None:
             continue
@@ -976,7 +976,7 @@ def _unpin(ctx, path, name, checkpoint=imagestore.never):
     # `busy`, so a change that dies meanwhile leaves none and the next reader counts it again.
     value = _forget_estimate(ctx, path)
     freed_bytes = freed_inodes = 0
-    for sha in _names(directory):
+    for sha in _names(directory, checkpoint):
         checkpoint()
         try:
             os.unlink(directory / sha)
@@ -1020,17 +1020,27 @@ def _pinned_by(pin_dir, sha, info):
 
 def estimate(ctx, fs):
     """What eviction of the store may free on filesystem `fs`: Estimate(bytes, inodes) of the contents no pin holds,
-    after the pins of dead operations are removed. 0 for another filesystem, an absent or unusable store, a lock not
-    free within ESTIMATE_WAIT_SECONDS, or a store that cannot be read."""
+    after the pins of dead operations are removed. 0 for another filesystem, an absent or unusable store, or an
+    estimate that cannot be completed within ESTIMATE_WAIT_SECONDS."""
+    deadline = ctx.monotonic() + ESTIMATE_WAIT_SECONDS
+
+    def checkpoint():
+        if ctx.monotonic() >= deadline:
+            raise _Timeout()
+
     found = check(ctx.config, ctx.root)
     if not isinstance(found, Path):
         return NOTHING
     try:
         if ctx.device(found) != fs:
             return NOTHING
-        with _locked(ctx, found, timeout=ESTIMATE_WAIT_SECONDS):
-            _drop_dead_pins(ctx, found)
-            return _current(ctx, found)
+        with _locked(ctx, found, timeout=max(0, deadline - ctx.monotonic()), recover=False):
+            checkpoint()
+            _recover_busy(ctx, found, checkpoint)
+            _drop_dead_pins(ctx, found, checkpoint)
+            value = _current(ctx, found, checkpoint)
+            checkpoint()
+            return value
     except (_Timeout, _Gone, OSError, ProgonError):
         return NOTHING
 
@@ -1357,11 +1367,11 @@ def recount(ctx):
 def _objects(path, checkpoint=imagestore.never):
     """(sha, lstat) of every content in `objects/`."""
     objects = path / "objects"
-    for prefix in _names(objects):
+    for prefix in _names(objects, checkpoint):
         checkpoint()
         if len(prefix) != 2:
             continue
-        for sha in _names(objects / prefix):
+        for sha in _names(objects / prefix, checkpoint):
             checkpoint()
             if SHA_PATTERN.fullmatch(sha) is None or sha[:2] != prefix:
                 continue
@@ -1600,9 +1610,16 @@ def _read_small(path, limit):
         os.close(fd)
 
 
-def _names(directory):
+def _names(directory, checkpoint=imagestore.never):
     try:
-        return sorted(os.listdir(directory))
+        if checkpoint is imagestore.never:
+            return sorted(os.listdir(directory))
+        names = []
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                checkpoint()
+                names.append(entry.name)
+        return sorted(names)
     except (FileNotFoundError, NotADirectoryError):
         return []
 
