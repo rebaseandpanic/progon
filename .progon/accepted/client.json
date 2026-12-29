@@ -6547,6 +6547,94 @@
       "run": "client-mutation-20261226-125857-188c"
     },
     {
+      "date": "2026-12-29T04:36:34Z",
+      "digest": "sha256:7022ba909f7a988e4c2ccacbf47d8dbd0cafcac8fd589c780e33e2aaddef560f",
+      "fingerprint": {
+        "file": "progon/state.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:1af484c4e9149cc2206973e1c8d0f3e408f592385ebb956febb56227cc6178ce",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                        mode = os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 46,
+            "whole_lines": true
+          },
+          "replacement": "                        mode = os.stat(name, dir_fd=folder, follow_symlinks=None).st_mode",
+          "scope": "progon.state.x_restore",
+          "tree": "progon/state.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/state.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r7022ba909f7a988e4c2ccacbf47d8dbd0cafcac8fd589c780e33e2aaddef560f",
+      "readable": {
+        "file": "progon/state.py",
+        "line": 221,
+        "mutator": "mutmut",
+        "replacement": "                        mode = os.stat(name, dir_fd=folder, follow_symlinks=None).st_mode",
+        "source": "                        mode = os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode"
+      },
+      "reason": "CPython 3.11 through 3.15 converts os.stat follow_symlinks with PyObject_IsTrue. Explicit None and False both disable symlink following for the same descriptor-relative path.",
+      "run": "client-mutation-20261229-040749-5752-p2"
+    },
+    {
+      "date": "2026-12-29T04:36:34Z",
+      "digest": "sha256:893d3bf2dfffeb0dc09178bcd68773f5e5516055c068471de30165823ee00727",
+      "fingerprint": {
+        "file": "progon/state.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:a2297e18f21f6819112c68bff688cb2463987d551bfa85cb5dbc7a2c1c886439",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 12,
+            "whole_lines": true
+          },
+          "replacement": "                mode = os.stat(name, dir_fd=fd, follow_symlinks=None).st_mode",
+          "scope": "progon.state.x__restore_tree",
+          "tree": "progon/state.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/state.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r893d3bf2dfffeb0dc09178bcd68773f5e5516055c068471de30165823ee00727",
+      "readable": {
+        "file": "progon/state.py",
+        "line": 258,
+        "mutator": "mutmut",
+        "replacement": "                mode = os.stat(name, dir_fd=fd, follow_symlinks=None).st_mode",
+        "source": "                mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode"
+      },
+      "reason": "CPython 3.11 through 3.15 converts os.stat follow_symlinks with PyObject_IsTrue. Explicit None and False both disable symlink following for the same descriptor-relative path.",
+      "run": "client-mutation-20261229-040749-5752-p3"
+    },
+    {
       "date": "2026-12-25T12:39:19Z",
       "digest": "sha256:f91f22355db6497af1c304d9ed1639578c1da1a7a0c2a4449fdc5b9badfcdb2c",
       "fingerprint": {
