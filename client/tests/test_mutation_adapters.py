@@ -829,6 +829,30 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
         self.assertEqual([(m["mutatorName"], m["status"]) for m in mutation["mutants"]], [("B", "Killed")])
         self.assertEqual((mutation["completeness"], mutation["reused"], mutation["unlisted"]), ("partial", 3, 4))
 
+    def test_distinct_edits_keep_their_own_reuse_evidence(self):
+        old_a = gm_entry(5, 7, "<", "<=", type_="A")
+        fresh_b = gm_entry(5, 7, "<", "<=", type_="B")
+        old_c = gm_entry(8, 7, ">", ">=", type_="C")
+        fresh_d = gm_entry(8, 7, ">", ">=", type_="D")
+        for found, reused, first, second, ambiguous, unlisted in (
+                (5, 2, ("KILLED", "LIVED"), ("KILLED",), 2, 3),
+                (6, 2, ("KILLED", "LIVED"), ("KILLED", "LIVED"), 4, 4),
+                (5, 1, ("LIVED",), ("KILLED", "KILLED"), 1, 3)):
+            with self.subTest(reused=reused, first=first, second=second):
+                console = [f"Discovering mutants... {found} found", f"Cache: {reused} mutant outcomes reused"]
+                completions = [(5, "<" + GM_ARROW + "<=", status) for status in first]
+                completions.extend((8, ">" + GM_ARROW + ">=", status) for status in second)
+                console.extend(gm_line(number, found - reused, status, f"calc.go:{line}:7", edit)
+                               for number, (line, edit, status) in enumerate(completions, 1))
+
+                mutation = self.collect([old_a, fresh_b, old_c, fresh_d], console, given=[old_a, old_c])
+
+                self.assertEqual([(m["mutatorName"], m["status"]) for m in mutation["mutants"]],
+                                 [("B", "Killed"), ("D", "Killed")])
+                self.assertEqual(mutation["reused"], reused)
+                self.assertEqual(mutation["unlisted"], unlisted)
+                self.assertEqual(mutation["ambiguous_console_results"], ambiguous)
+
     def test_a_mixed_group_cannot_explain_more_reuses_than_given_entries(self):
         old = gm_entry(5, 7, "<", "<=", status="TIMED OUT", type_="A")
         fresh = gm_entry(5, 7, "<", "<=", type_="B")
