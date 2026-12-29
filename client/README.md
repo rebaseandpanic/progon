@@ -39,6 +39,7 @@ progon <command> --help | -h, progon help <command>               # one command'
 
 For a finished run without a cached report, `progon list` shows the recorded state and exit code.
 A damaged report also shows an `unreadable report` marker. Runs retired during cache inspection are skipped.
+Readable reports with no recorded elapsed time show `?s`.
 
 It talks to progon-server on the VMs over SSH (protocol 1): progon snapshots
 the git working trees when the run starts, after its local checks and the client's update check, before it asks for

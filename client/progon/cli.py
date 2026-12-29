@@ -2070,7 +2070,8 @@ def _run_line(run_dir):
         try:
             report = model.read_report(report_path)
             code, label = verdict(report)
-            result = ["exit=%d %s" % (code, label), "%ss" % report["meta"].get("seconds", "?")]
+            seconds = report["meta"].get("seconds")
+            result = ["exit=%d %s" % (code, label), "?s" if seconds is None else "%ss" % seconds]
         except FileNotFoundError:
             run_dir.stat()  # a missing report can leave a run to list; a retired directory cannot
         except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
