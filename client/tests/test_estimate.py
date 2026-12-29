@@ -569,17 +569,18 @@ class PlanTest(unittest.TestCase):
 
     def test_stryker_projection_ranks_only_scheduled_work_and_keeps_all_locations(self):
         source = self.root / "large.ts"
-        for index, (pending, scheduled) in enumerate(((10, 2), (2, None))):
+        cases = ((10, 1, 4), (10, 2, 4), (2, None, 4), (10, 0, 2))
+        for index, (pending, scheduled, parts) in enumerate(cases):
             with self.subTest(pending=pending, scheduled=scheduled):
                 source.write_text(f"x += {index};\n" * 100)
                 self.stryker_history(f"a-budget-{index}", source, ["Pending"] * pending + ["NoCoverage"] * (100 - pending),
-                                     1790, budget=(10, 10), budget_mutants=scheduled)
+                                     1791, budget=(10, 9), budget_mutants=scheduled)
                 self.stryker_history(f"b-phase-{index}", source, ["Killed"] * 10 + ["Pending"] * 90,
                                      480, phase_timing=(130, 350))
 
                 plan = self.stryker_plan(source, 1800)
 
-                self.assertEqual(len(plan.selections), 4)
+                self.assertEqual(len(plan.selections), parts)
                 self.assertEqual(sum(work["weight"] for work in plan.works), 100)
 
     def test_stryker_split_estimate_counts_its_legacy_reference_in_run_evidence(self):
