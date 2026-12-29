@@ -2670,6 +2670,38 @@ class ReleaseTest(unittest.TestCase):
         self.assertIsNone(docker.image_inspect(tags[1]))
         self.assertIsNotNone(docker.image_inspect(step))
 
+    def test_deferred_gc_can_finish_with_ancestry_saved_in_a_previous_turn(self):
+        tags, step, child_id = self.deferred_shared_stack()
+        site = self.site
+        docker = site.docker
+        write_grant, inspect = store.write_grant, docker.image_inspect
+        saved = False
+
+        def finish_write(root, grant):
+            nonlocal saved
+            write_grant(root, grant)
+            if not saved and grant["grant_id"] == self.gid \
+                    and child_id in (grant.get("images_left") or {}).get("peer_wait", {}):
+                saved = True
+                site.clock.advance(buildcache.GC_SECONDS * 0.6)
+
+        def slow_shared_tag(ref, stop=None):
+            if saved and ref == tags[1]:
+                site.clock.advance(buildcache.GC_SECONDS * 0.6)
+            return inspect(ref, stop=stop)
+
+        with mock.patch.object(store, "write_grant", side_effect=finish_write), \
+                mock.patch.object(docker, "image_inspect", side_effect=slow_shared_tag):
+            site.ok(site.call("gc"))
+            self.assertTrue(saved)
+            self.assertIn(tags[1], docker.images)
+            self.assertEqual(site.stored(self.grant)["images_left"]["peer_wait"][child_id], step)
+            site.ok(site.call("gc"))
+
+        self.assertIsNone(docker.image_inspect(tags[1]))
+        for ref in (child_id, tags[0], step):
+            self.assertIsNotNone(docker.image_inspect(ref), ref)
+
     def test_deferred_gc_preserves_shared_ancestry_across_an_interrupted_untag(self):
         for interruption, external in (("after_untag", False), ("after_untag", True), ("legacy_after_untag", False),
                                        ("write", False), ("write_once", False), ("peer_tag_lost", False),

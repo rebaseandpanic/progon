@@ -774,6 +774,8 @@ def _take_left(ctx, gid, enough):
 
 def _retry_images(ctx, grant, left, enough, protected, peer_tags):
     """Resume the recorded topology scan while checking names only within the current turn."""
+    durable = grant["images_left"]
+    ancestry = ("tag_plan", "parents", "images", "peer_wait")
     if "discovery" in left:
         _discover_deferred_images(ctx, grant, left, enough, protected)
     retry = left["retry"] = dict(left.get("retry") or {})
@@ -840,6 +842,8 @@ def _retry_images(ctx, grant, left, enough, protected, peer_tags):
                 children = descendants.get(image_id, ())
                 named_elsewhere = lambda child: _outside_namespace(child, prefix)
                 try:
+                    if image_id in protected:
+                        recent.clear()  # a shared tag may go only after current name checks
                     info = inspect_live(tag)
                     if info is not None and info.get("Id") != image_id:
                         retry.clear()  # a tag moved; make a plan for its current image first
@@ -856,18 +860,20 @@ def _retry_images(ctx, grant, left, enough, protected, peer_tags):
                             parents[image_id] = parent
                             images = left["images"] = {i: p for i, p in images.items() if i != image_id}
                         left["parents"] = parents
-                        if not _write(ctx, {**grant, "images_left": left}):
-                            # Leave the affected family pending and continue with unrelated tags.
-                            waiting_for.update([image_id, *ancestors])
-                            retry["blocked"] = sorted(waiting_for)
-                            retry["next_tag"] = index + 1
-                            continue
-                        recent.clear()
-                        info = inspect_live(tag)
-                        if not _other_reference(info, tag, image_id):
-                            retry.clear()
-                            return False
-                        named_above = _named_descendant(image_id, children, inspect_live, named_elsewhere)
+                        if any(left.get(field) != durable.get(field) for field in ancestry):
+                            if not _write(ctx, {**grant, "images_left": left}):
+                                # Leave the affected family pending and continue with unrelated tags.
+                                waiting_for.update([image_id, *ancestors])
+                                retry["blocked"] = sorted(waiting_for)
+                                retry["next_tag"] = index + 1
+                                continue
+                            durable = {**left, "parents": dict(parents)}
+                            recent.clear()
+                            info = inspect_live(tag)
+                            if not _other_reference(info, tag, image_id):
+                                retry.clear()
+                                return False
+                            named_above = _named_descendant(image_id, children, inspect_live, named_elsewhere)
                 except _ImageInspectBudget:
                     blocked = waiting_for.union(ancestors)
                     later = order[index + 1:]

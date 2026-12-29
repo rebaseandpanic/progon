@@ -694,6 +694,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: deferred cleanup can untag a shared image within its time budget after a previous pass saved the same ancestry. (progon-867)
 - Fixed: deferred image cleanup continues with independent tags if the daemon's shared image ancestry cannot be saved. (progon-866)
 - Fixed: forced release and release of legacy grants signal in-flight source transfers before waiting for the grant lock. (progon-871)
 - Fixed: authenticated release reserves the cleanup before signalling a transfer, so concurrent garbage collection cannot take over that release. (progon-878)
