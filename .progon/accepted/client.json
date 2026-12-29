@@ -1727,6 +1727,50 @@
       "run": "client-mutation-20261229-022055-7e87-p3"
     },
     {
+      "date": "2026-12-29T04:36:52Z",
+      "digest": "sha256:45542ab1429f32a1715d9273be1f0b658b9a647bcd7cd766ec30a1a09e10ccc1",
+      "fingerprint": {
+        "file": "progon/cli.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:964457b05694d76e1befa8bf0fd4bdc5927b83964fbf713d1f93b272845f2bb1",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    if not 0 <= common.get(\"quota_wait_seconds\", 0) <= 86400:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 11,
+            "whole_lines": true
+          },
+          "replacement": "    if not 0 <= common.get(\"quota_wait_seconds\", 1) <= 86400:",
+          "scope": "progon.cli.x__group_args",
+          "tree": "progon/cli.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/cli.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r45542ab1429f32a1715d9273be1f0b658b9a647bcd7cd766ec30a1a09e10ccc1",
+      "readable": {
+        "file": "progon/cli.py",
+        "line": 156,
+        "mutator": "mutmut",
+        "replacement": "    if not 0 <= common.get(\"quota_wait_seconds\", 1) <= 86400:",
+        "source": "    if not 0 <= common.get(\"quota_wait_seconds\", 0) <= 86400:"
+      },
+      "reason": "When no shared quota wait was given, missing-key defaults 0 and 1 both pass validation. Group routing retains the original options without inserting either value, so part quota waits are unchanged.",
+      "run": "client-mutation-20261229-040749-5752-p2"
+    },
+    {
       "date": "2026-12-25T15:47:18Z",
       "digest": "sha256:3e8cfe5d886f58913e5de2f1d2be61189c83cbdfbedc5d8646d95fea0620101b",
       "fingerprint": {
