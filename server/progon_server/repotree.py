@@ -191,7 +191,8 @@ class Model(_Members):
         return self.files, self.size
 
 
-def publish(ctx, grant, staging, counters, room=None, via=None, extra=None, before=None, after=None):
+def publish(ctx, grant, staging, counters, room=None, via=None, extra=None, before=None, after=None,
+            *, stop=imagestore.never):
     """Make `staging` the grant's repo/ and record the upload: under the grant lock, only while the grant is offered,
     open and has no run container (`start` creates it under the same lock and mounts repo/ into it as a mount point
     of its own, which must stay the published tree: a rename from the host's mount namespace would detach that
@@ -219,7 +220,9 @@ def publish(ctx, grant, staging, counters, room=None, via=None, extra=None, befo
                 before(current)
             old = _publish_repo(ctx, current, workdir, staging, runs._modes(ctx)[0], room)
             try:
+                imagestore.check_stop(stop)
                 with_room(room, lambda: runs.ensure_run_dirs(ctx, workdir))
+                imagestore.check_stop(stop)
                 grants.refresh_activation(ctx, current)
                 uploaded = {"files": files, "bytes": size, "at": store.iso(ctx.now())}
                 if via is not None:

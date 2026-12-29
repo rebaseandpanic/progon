@@ -497,15 +497,19 @@ def op_name(root, gid, op):
     return "%s-%s-%s" % (root_hash(root), gid, op)
 
 
-def op_begin(ctx, root, gid, op, kind, marker_path, grant_path, pid=None, start_ticks=None, *, provisional=False):
+def op_begin(ctx, root, gid, op, kind, marker_path, grant_path, pid=None, start_ticks=None, *, provisional=False,
+             stop=imagestore.never):
     """Write the record of a new operation, active, and note a use of the store; returns its name. An operation of
     that name already there is `source_stale`."""
     if kind not in KINDS:
         raise ValueError("not an operation kind: %r" % (kind,))
     name = op_name(root, gid, op)
     path = usable(ctx)
-    with _guard(path), _locked(ctx, path):
-        _drop_dead_pins(ctx, path)
+    def checkpoint():
+        imagestore.check_stop(stop)
+
+    with _guard(path), _locked(ctx, path, stop=stop):
+        _drop_dead_pins(ctx, path, checkpoint if stop is not imagestore.never else imagestore.never)
         target = _op_path(path, name)
         if os.path.lexists(target):
             raise _stale(name)
@@ -515,6 +519,7 @@ def op_begin(ctx, root, gid, op, kind, marker_path, grant_path, pid=None, start_
             "start_ticks": None if start_ticks is None else str(start_ticks)}
         if provisional:
             record.update(asker_pid=os.getpid(), asker_start_ticks=_ticks(ctx, os.getpid()))
+        checkpoint()
         store.write_json(target, record)
         _touch_last_use(ctx, path)
     return name
@@ -540,13 +545,13 @@ def grant_ops(ctx, root, gid):
     return found
 
 
-def op_unwritten(ctx, name, op, pid):
+def op_unwritten(ctx, name, op, pid, *, stop=imagestore.never):
     """`source_stale` unless operation `name` is active, is `op` and has no other living writer than `pid`: one
     process at a time receives into an operation, whose reservations go by its name. The caller holds the grant lock
     until its own `op_writer`, so no other writer comes between. Returns whether the record names a writer already:
     one that ended, whose operation the caller takes over (`taking_over`)."""
     path = usable(ctx)
-    with _guard(path), _locked(ctx, path, recover=False):
+    with _guard(path), _locked(ctx, path, recover=False, stop=stop):
         _check_op(path, name, op)
         found = _read_op(path, name)
         if found.get("pid") != pid and writer_may_live(ctx, found.get("pid"), found.get("start_ticks")):
@@ -570,21 +575,22 @@ def taking_over(op):
         _taken.op = before
 
 
-def op_writer(ctx, name, op, pid, start_ticks):
+def op_writer(ctx, name, op, pid, start_ticks, *, stop=imagestore.never):
     """Record `pid`, started at `start_ticks`, as the writer of operation `name`, which must be active and `op`."""
     path = usable(ctx)
-    with _guard(path), _locked(ctx, path):
+    with _guard(path), _locked(ctx, path, stop=stop):
         _check_op(path, name, op)
         found = _read_op(path, name)
+        imagestore.check_stop(stop)
         store.write_json(_op_path(path, name),
                          dict(found, pid=pid, start_ticks=None if start_ticks is None else str(start_ticks)))
 
 
-def fill_begin(ctx, root, gid, op, marker_path, grant_path, pid, start_ticks):
+def fill_begin(ctx, root, gid, op, marker_path, grant_path, pid, start_ticks, *, stop=imagestore.never):
     """Begin the fill of one `upload` (operation `op`, kind `fill`, written by `pid`): its record and its `incoming/`
     directory. Returns its name."""
-    name = op_begin(ctx, root, gid, op, "fill", marker_path, grant_path, pid=pid, start_ticks=start_ticks)
-    incoming_begin(ctx, name, op)
+    name = op_begin(ctx, root, gid, op, "fill", marker_path, grant_path, pid=pid, start_ticks=start_ticks, stop=stop)
+    incoming_begin(ctx, name, op, stop=stop)
     return name
 
 
@@ -686,10 +692,10 @@ def op_remove(ctx, name):
             os.unlink(_op_path(path, name))
 
 
-def incoming_begin(ctx, name, op):
+def incoming_begin(ctx, name, op, *, stop=imagestore.never):
     """Make `incoming/<name>/`, where operation `name` receives contents; it must be active and `op`."""
     path = usable(ctx)
-    with _guard(path), _locked(ctx, path):
+    with _guard(path), _locked(ctx, path, stop=stop):
         _check_op(path, name, op)
         store.make_private_dirs(path / "incoming")
         store.make_private_dir(path / "incoming" / name, exist_ok=True)
@@ -1515,6 +1521,7 @@ def _locked(ctx, path, timeout=None, recover=True, stop=imagestore.never, identi
     reason `stop()` gives before a wait ends it (imagestore.Stopped). Yields the locked directory's descriptor."""
     key = str(path)
     held = _held_paths()
+    imagestore.check_stop(stop)
     if key in held:
         if identity is not None and not os.path.samestat(identity, os.fstat(held[key])):
             raise _Gone()
@@ -1523,8 +1530,11 @@ def _locked(ctx, path, timeout=None, recover=True, stop=imagestore.never, identi
     with _acquire(ctx, path, timeout, stop, identity) as directory:
         held[key] = directory
         try:
+            imagestore.check_stop(stop)
             if recover:
-                _recover_busy(ctx, path)
+                checkpoint = imagestore.never if stop is imagestore.never else lambda: imagestore.check_stop(stop)
+                _recover_busy(ctx, path, checkpoint)
+                imagestore.check_stop(stop)
             yield directory
         finally:
             del held[key]

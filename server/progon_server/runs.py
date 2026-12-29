@@ -194,7 +194,7 @@ def _upload_archive(ctx, snapshot, stream, started, stop):
             else None
         return repotree.publish(ctx, snapshot, staging, (files, size), room, via=via,
                                 before=lambda _: imagestore.check_stop(stop),
-                                after=None if fill is None else fill.event)
+                                after=None if fill is None else fill.event, stop=stop)
     finally:
         if fill is not None:
             fill.end()

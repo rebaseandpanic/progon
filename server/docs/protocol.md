@@ -746,8 +746,10 @@ connected peer. Once the source transfer budget expires, room-making stops and t
 `source_store_unavailable` (exit 12, `details.reason: timeout`).
 When a source ask falls back to the archive, cleanup of its unannounced operation has at most 2 s within the
 call deadline. If the store is still busy, its pins and record can be reclaimed after the request process exits.
-When a transfer phase already holds the grant lock, the call deadline still applies. Release closes the marker
-after it obtains that lock.
+A release with the grant's token authenticates and closes its open marker before waiting for the grant lock.
+An in-flight transfer can see the closure while it holds that lock and stop before recording a publication.
+Cleanup still waits for the grant lock. Forced release and legacy grants without an open marker signal closure
+when cleanup holds that lock.
 
 The fill: on a root that enables the store, `upload` takes the sha256 of each regular file of the archive as it
 writes it; once the file is written whole, a content the store holds is used (nothing written) and one it lacks is

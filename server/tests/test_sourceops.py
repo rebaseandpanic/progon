@@ -1349,6 +1349,32 @@ class PublishTest(SourceOpsCase):
 
 class ActivationTest(SourceOpsCase):
 
+    def test_release_signals_an_ask_while_it_holds_the_grant_lock(self):
+        reserving, release_waiting = Event(), Event()
+        reserve = sourceroom.reserve_write
+        grant_lock = store.grant_lock
+        entries = [("a.txt", "file", b"a\n")]
+
+        def reserve_after_release(*args, **kwargs):
+            reserving.set()
+            self.assertTrue(release_waiting.wait(5))
+            return reserve(*args, **kwargs)
+
+        def release_lock(*args, **kwargs):
+            release_waiting.set()
+            return grant_lock(*args, **kwargs)
+
+        with mock.patch.object(sourceroom, "reserve_write", side_effect=reserve_after_release), \
+                ThreadPoolExecutor(max_workers=2) as commands:
+            ask = commands.submit(self.ask, entries)
+            self.assertTrue(reserving.wait(5))
+            with mock.patch.object(store, "grant_lock", side_effect=release_lock):
+                release = commands.submit(self.site.call, "release", *self.site.cred(self.grant))
+                code, document, _ = ask.result(timeout=5)
+                self.assertEqual((code, (document.get("error") or {}).get("code")), (4, "grant_released"))
+                self.assertEqual(self.site.ok(release.result(timeout=5))["state"], "released")
+        self.nothing_begun()
+
     def test_a_paused_pipe_stops_before_the_peer_closes_it(self):
         body = manifest([("a.txt", "file", b"a\n")])
         for reason, expected in (("deadline", (12, "source_store_unavailable")), ("release", (4, "grant_released"))):

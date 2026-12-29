@@ -391,7 +391,7 @@ def _ask(ctx, grant, manifest, sizes, files, size, stop):
         with sourceroom.reserve_write(ctx, gid, op, RECORD_BYTES + sourceroom.BLOCK + pins_bytes, 2, stop=stop):
             begun = True
             sourcestore.op_begin(ctx, ctx.root, gid, op, "ask", store.open_path(ctx.root, gid),
-                                 store.grant_path(ctx.root, gid), provisional=True)
+                                 store.grant_path(ctx.root, gid), provisional=True, stop=stop)
             try:
                 lost = sourceroom.pin_promised(ctx, gid, name, op, present, stop=stop)
             except sourcestore.Promised:
@@ -465,7 +465,7 @@ def _put(ctx, gid, op, stream, offered=False, *, stop):
         found = grant.get("source_op") or {}
         if found.get("id") != op or found.get("state") != ASKED:
             raise sourcestore._stale(name)
-        return found, sourcestore.op_unwritten(ctx, name, op, pid)
+        return found, sourcestore.op_unwritten(ctx, name, op, pid, stop=stop)
     recorded = False
     with sourcestore.taking_over(op):
         with grants.locked_grant(ctx, gid) as grant:
@@ -524,7 +524,7 @@ def _put(ctx, gid, op, stream, offered=False, *, stop):
         locked["source_op"].update(state=PUBLISHED, **extra)
 
     answer = repotree.publish(ctx, snapshot, tree_path, counters, room, via=VIA_STORE, extra=extra, before=before,
-                              after=after)
+                              after=after, stop=stop)
     _end_quietly(ctx, gid, name, op)
     fresh = store.read_grant(ctx.root, gid) or snapshot
     return {**answer, **extra, "activation_seconds": ctx.config.activation_seconds,
@@ -536,7 +536,7 @@ def _record_writer(ctx, gid, name, op, pid, ticks, *, allow_eviction=True, stop)
     into the store is."""
     try:
         with sourceroom.reserve_write(ctx, gid, op, RECORD_BYTES, 1, allow_eviction=allow_eviction, stop=stop):
-            sourcestore.op_writer(ctx, name, op, pid, ticks)
+            sourcestore.op_writer(ctx, name, op, pid, ticks, stop=stop)
     except sourceroom.Refused as exc:
         raise _no_room(exc) from None
 
@@ -584,7 +584,7 @@ def _receive(ctx, gid, name, op, stream, need, offered=None, *, stop):
     portions = Portions(ctx, gid, op, (RECEIVE_PORTION_BYTES, RECEIVE_PORTION_INODES), path, stop=stop)
     try:
         with sourceroom.reserve_write(ctx, gid, op, *sourceroom.directory_need(), path, stop=stop):
-            sourcestore.incoming_begin(ctx, name, op)
+            sourcestore.incoming_begin(ctx, name, op, stop=stop)
         ahead = _Ahead(path, need)
         archive = tarfile.open(fileobj=_Prefixed(first, stream), mode="r|gz") if first else None
         with portions, archive or contextlib.nullcontext([]) as members:
@@ -816,7 +816,7 @@ class Fill:
                     self.begun = True  # from here on `end` removes what of it was made
                     sourcestore.fill_begin(self.ctx, root, self.gid, self.op, store.open_path(root, self.gid),
                                            store.grant_path(root, self.gid), pid,
-                                           sourceroom._ticks(self.ctx, pid))
+                                           sourceroom._ticks(self.ctx, pid), stop=self.cancelled)
         except sourceroom.Refused as exc:
             self.stop(exc.reason)
         except (OSError, ProgonError):
