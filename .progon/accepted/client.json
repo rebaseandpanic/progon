@@ -1489,6 +1489,270 @@
       "run": "client-mutation-20261229-031254-33e3"
     },
     {
+      "date": "2026-12-29T09:05:11Z",
+      "digest": "sha256:6bf1cba0ed01b616a8a0bcba9fac7047f0248204f9f79822b2a0937ee3c54f32",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:5458d2f5e143701c278bbbd86717a7332cc73f642c5d47f3dd0d499e66a99158",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    return _short_name(match.group(1)) if match else desc.split(\" (\", 1)[0]",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 4,
+            "whole_lines": true
+          },
+          "replacement": "    return _short_name(match.group(1)) if match else desc.split(\" (\", )[0]",
+          "scope": "progon.adapters.python.x__parent_name",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r6bf1cba0ed01b616a8a0bcba9fac7047f0248204f9f79822b2a0937ee3c54f32",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 454,
+        "mutator": "mutmut",
+        "replacement": "    return _short_name(match.group(1)) if match else desc.split(\" (\", )[0]",
+        "source": "    return _short_name(match.group(1)) if match else desc.split(\" (\", 1)[0]"
+      },
+      "reason": "Equivalent: a positive split limit or no limit returns the same first field before the literal parenthesis separator.",
+      "run": "client-mutation-20261229-075508-8766-p1"
+    },
+    {
+      "date": "2026-12-29T09:05:11Z",
+      "digest": "sha256:f777ba783ead0a6d0be6ffbf9eea5177292ceeec3001386dec02e2a993cf8e8f",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:5458d2f5e143701c278bbbd86717a7332cc73f642c5d47f3dd0d499e66a99158",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    return _short_name(match.group(1)) if match else desc.split(\" (\", 1)[0]",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 4,
+            "whole_lines": true
+          },
+          "replacement": "    return _short_name(match.group(1)) if match else desc.split(\" (\", 2)[0]",
+          "scope": "progon.adapters.python.x__parent_name",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rf777ba783ead0a6d0be6ffbf9eea5177292ceeec3001386dec02e2a993cf8e8f",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 454,
+        "mutator": "mutmut",
+        "replacement": "    return _short_name(match.group(1)) if match else desc.split(\" (\", 2)[0]",
+        "source": "    return _short_name(match.group(1)) if match else desc.split(\" (\", 1)[0]"
+      },
+      "reason": "Equivalent: a positive split limit or no limit returns the same first field before the literal parenthesis separator.",
+      "run": "client-mutation-20261229-075508-8766-p1"
+    },
+    {
+      "date": "2026-12-29T09:05:15Z",
+      "digest": "sha256:5410a439d82414499e0448c31c373bcafa2c20a8a7bc8972392a0f4ae15c5b8f",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:1bf4e708746d29ccca1579ae837a0762cf6c3f8e1c7c1bdf52212a0c64f92619",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                     desc.split(\"\\n\", 1)[0])",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 5,
+            "whole_lines": true
+          },
+          "replacement": "                     desc.rsplit(\"\\n\", 1)[0])",
+          "scope": "progon.adapters.python.x__test_id",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r5410a439d82414499e0448c31c373bcafa2c20a8a7bc8972392a0f4ae15c5b8f",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 627,
+        "mutator": "mutmut",
+        "replacement": "                     desc.rsplit(\"\\n\", 1)[0])",
+        "source": "                     desc.split(\"\\n\", 1)[0])"
+      },
+      "reason": "Equivalent within the text collector: every description comes from a single splitlines record or its substring, with no newline for either separator to match.",
+      "run": "client-mutation-20261229-075508-8766-p2"
+    },
+    {
+      "date": "2026-12-29T09:05:13Z",
+      "digest": "sha256:7de9859eec74734583cbcbd9b0b4ce71b31f6a29ae8fc22d9a9c9a4ab58d1230",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:1bf4e708746d29ccca1579ae837a0762cf6c3f8e1c7c1bdf52212a0c64f92619",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                     desc.split(\"\\n\", 1)[0])",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 5,
+            "whole_lines": true
+          },
+          "replacement": "                     desc.split(\"\\n\", 2)[0])",
+          "scope": "progon.adapters.python.x__test_id",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r7de9859eec74734583cbcbd9b0b4ce71b31f6a29ae8fc22d9a9c9a4ab58d1230",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 627,
+        "mutator": "mutmut",
+        "replacement": "                     desc.split(\"\\n\", 2)[0])",
+        "source": "                     desc.split(\"\\n\", 1)[0])"
+      },
+      "reason": "Equivalent: changing a positive split limit or omitting it leaves the first field unchanged.",
+      "run": "client-mutation-20261229-075508-8766-p2"
+    },
+    {
+      "date": "2026-12-29T09:05:15Z",
+      "digest": "sha256:87aca67beda1f6116b3f5167c2811aea7f30b6389fcfc69e931e9985cbe83411",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:1bf4e708746d29ccca1579ae837a0762cf6c3f8e1c7c1bdf52212a0c64f92619",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                     desc.split(\"\\n\", 1)[0])",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 5,
+            "whole_lines": true
+          },
+          "replacement": "                     desc.split(\"XX\\nXX\", 1)[0])",
+          "scope": "progon.adapters.python.x__test_id",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r87aca67beda1f6116b3f5167c2811aea7f30b6389fcfc69e931e9985cbe83411",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 627,
+        "mutator": "mutmut",
+        "replacement": "                     desc.split(\"XX\\nXX\", 1)[0])",
+        "source": "                     desc.split(\"\\n\", 1)[0])"
+      },
+      "reason": "Equivalent within the text collector: every description comes from a single splitlines record or its substring, with no newline for either separator to match.",
+      "run": "client-mutation-20261229-075508-8766-p2"
+    },
+    {
+      "date": "2026-12-29T09:05:13Z",
+      "digest": "sha256:bd28f28ae7a83933f2b61c85ce91fbbd5baf98ca9d4eca50c504ff3c30610841",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:1bf4e708746d29ccca1579ae837a0762cf6c3f8e1c7c1bdf52212a0c64f92619",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                     desc.split(\"\\n\", 1)[0])",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 5,
+            "whole_lines": true
+          },
+          "replacement": "                     desc.split(\"\\n\", )[0])",
+          "scope": "progon.adapters.python.x__test_id",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rbd28f28ae7a83933f2b61c85ce91fbbd5baf98ca9d4eca50c504ff3c30610841",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 627,
+        "mutator": "mutmut",
+        "replacement": "                     desc.split(\"\\n\", )[0])",
+        "source": "                     desc.split(\"\\n\", 1)[0])"
+      },
+      "reason": "Equivalent: changing a positive split limit or omitting it leaves the first field unchanged.",
+      "run": "client-mutation-20261229-075508-8766-p2"
+    },
+    {
       "date": "2026-12-29T06:55:32Z",
       "digest": "sha256:5e09b7a83302790e095061bd6f7c948ca39bb3f74a6810d490ac45db59153f4a",
       "fingerprint": {
@@ -1533,6 +1797,50 @@
       "run": "client-mutation-20261229-055412-895e"
     },
     {
+      "date": "2026-12-29T09:05:16Z",
+      "digest": "sha256:d2b2db3246eae243e777d44ed4deb1e0edeadd719d4e623706d4353da1efe61a",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:0a018699c215c84ecf27495e9940e426c06ccd6dab8fa6a9fa9f64ea5c6072a8",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    name, _, target = desc.partition(\" (\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 4,
+            "whole_lines": true
+          },
+          "replacement": "    name, _, target = desc.rpartition(\" (\")",
+          "scope": "progon.adapters.python.x__qualified_header",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rd2b2db3246eae243e777d44ed4deb1e0edeadd719d4e623706d4353da1efe61a",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 666,
+        "mutator": "mutmut",
+        "replacement": "    name, _, target = desc.rpartition(\" (\")",
+        "source": "    name, _, target = desc.partition(\" (\")"
+      },
+      "reason": "Equivalent: a descriptor admitted by HEADER_RE contains exactly one space followed by an opening parenthesis.",
+      "run": "client-mutation-20261229-075508-8766-p1"
+    },
+    {
       "date": "2026-12-29T06:55:33Z",
       "digest": "sha256:d2f27e600ec26ab33aade524609bc87240a5227c2ba16d617e5fd9af0e6c589d",
       "fingerprint": {
@@ -1575,6 +1883,138 @@
       },
       "reason": "Block finalization only checks whether the executed count equals zero. Each change preserves that predicate for all combinations of skipped and executed outcomes.",
       "run": "client-mutation-20261229-055412-895e"
+    },
+    {
+      "date": "2026-12-29T09:05:17Z",
+      "digest": "sha256:3d54ffde34db6240aac1dd9bedde23063965aeaa89847bf4395add2c4514ae9f",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:cc9954e62550043eafc2772f317084e0269d0f402e11432d76ce7a31471057ce",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        method = desc.split(\" \", 1)[0]",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 7,
+            "whole_lines": true
+          },
+          "replacement": "        method = desc.split(None, 1)[0]",
+          "scope": "progon.adapters.python.x__after_hidden_subtests",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r3d54ffde34db6240aac1dd9bedde23063965aeaa89847bf4395add2c4514ae9f",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 698,
+        "mutator": "mutmut",
+        "replacement": "        method = desc.split(None, 1)[0]",
+        "source": "        method = desc.split(\" \", 1)[0]"
+      },
+      "reason": "Equivalent: a description with a recognized test ID starts with an identifier followed by one literal space, so these splits always return that identifier as the first field.",
+      "run": "client-mutation-20261229-075508-8766-p2"
+    },
+    {
+      "date": "2026-12-29T09:05:17Z",
+      "digest": "sha256:49842ec5065f2fb4862e761e769ba9cddbbf9cb6715e62f9f30118008d185f1b",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:cc9954e62550043eafc2772f317084e0269d0f402e11432d76ce7a31471057ce",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        method = desc.split(\" \", 1)[0]",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 7,
+            "whole_lines": true
+          },
+          "replacement": "        method = desc.split(\" \", 2)[0]",
+          "scope": "progon.adapters.python.x__after_hidden_subtests",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r49842ec5065f2fb4862e761e769ba9cddbbf9cb6715e62f9f30118008d185f1b",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 698,
+        "mutator": "mutmut",
+        "replacement": "        method = desc.split(\" \", 2)[0]",
+        "source": "        method = desc.split(\" \", 1)[0]"
+      },
+      "reason": "Equivalent: a description with a recognized test ID starts with an identifier followed by one literal space, so these splits always return that identifier as the first field.",
+      "run": "client-mutation-20261229-075508-8766-p2"
+    },
+    {
+      "date": "2026-12-29T09:05:17Z",
+      "digest": "sha256:c0dfb898f65183477a2a162d0a36052a224b99ed78ec4f1d7c0f94566bd45866",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:cc9954e62550043eafc2772f317084e0269d0f402e11432d76ce7a31471057ce",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        method = desc.split(\" \", 1)[0]",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 7,
+            "whole_lines": true
+          },
+          "replacement": "        method = desc.split(\" \", )[0]",
+          "scope": "progon.adapters.python.x__after_hidden_subtests",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rc0dfb898f65183477a2a162d0a36052a224b99ed78ec4f1d7c0f94566bd45866",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 698,
+        "mutator": "mutmut",
+        "replacement": "        method = desc.split(\" \", )[0]",
+        "source": "        method = desc.split(\" \", 1)[0]"
+      },
+      "reason": "Equivalent: a description with a recognized test ID starts with an identifier followed by one literal space, so these splits always return that identifier as the first field.",
+      "run": "client-mutation-20261229-075508-8766-p2"
     },
     {
       "date": "2026-12-29T06:55:34Z",
@@ -1665,6 +2105,226 @@
       "run": "client-mutation-20261229-055412-895e"
     },
     {
+      "date": "2026-12-29T09:05:20Z",
+      "digest": "sha256:b23b5b655fbc6a93fc76b24a536c0c52f874b73a0a732fc322827687e8d7793f",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:60a6c4a587b8d301896436353c94f52ec342e52ae456b98bcf99a22a6b6a50cc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                       executed=sum(1 for t in from_records if t[\"status\"] != model.SKIPPED), by_module=by_module)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 24,
+            "whole_lines": true
+          },
+          "replacement": "                       executed=sum(2 for t in from_records if t[\"status\"] != model.SKIPPED), by_module=by_module)",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb23b5b655fbc6a93fc76b24a536c0c52f874b73a0a732fc322827687e8d7793f",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 733,
+        "mutator": "mutmut",
+        "replacement": "                       executed=sum(2 for t in from_records if t[\"status\"] != model.SKIPPED), by_module=by_module)",
+        "source": "                       executed=sum(1 for t in from_records if t[\"status\"] != model.SKIPPED), by_module=by_module)"
+      },
+      "reason": "Equivalent: the block-end logic only checks whether executed is zero. Every variant stays zero for zero executed results and nonzero for any executed result.",
+      "run": "client-mutation-20261229-075508-8766-p1"
+    },
+    {
+      "date": "2026-12-29T09:05:19Z",
+      "digest": "sha256:309f79d0ea2ba8210fdd7dd3cf911aee42362525d93d5df943fbddd68569a36a",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:60a6c4a587b8d301896436353c94f52ec342e52ae456b98bcf99a22a6b6a50cc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        failed_subtest_parents = {key.split(\" \", 1)[0] for key in details if \" \" in key}",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 35,
+            "whole_lines": true
+          },
+          "replacement": "        failed_subtest_parents = {key.split(\" \", 2)[0] for key in details if \" \" in key}",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r309f79d0ea2ba8210fdd7dd3cf911aee42362525d93d5df943fbddd68569a36a",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 744,
+        "mutator": "mutmut",
+        "replacement": "        failed_subtest_parents = {key.split(\" \", 2)[0] for key in details if \" \" in key}",
+        "source": "        failed_subtest_parents = {key.split(\" \", 1)[0] for key in details if \" \" in key}"
+      },
+      "reason": "Equivalent: both limits return the same first field before the first literal space in a detail key.",
+      "run": "client-mutation-20261229-075508-8766-p1"
+    },
+    {
+      "date": "2026-12-29T09:05:19Z",
+      "digest": "sha256:413af2115eda9cfff7c02a06a4520fd09a534ad1a55d408145a22b8ad2234f89",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:60a6c4a587b8d301896436353c94f52ec342e52ae456b98bcf99a22a6b6a50cc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        failed_subtest_parents = {key.split(\" \", 1)[0] for key in details if \" \" in key}",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 35,
+            "whole_lines": true
+          },
+          "replacement": "        failed_subtest_parents = {key.split(\" \", )[0] for key in details if \" \" in key}",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r413af2115eda9cfff7c02a06a4520fd09a534ad1a55d408145a22b8ad2234f89",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 744,
+        "mutator": "mutmut",
+        "replacement": "        failed_subtest_parents = {key.split(\" \", )[0] for key in details if \" \" in key}",
+        "source": "        failed_subtest_parents = {key.split(\" \", 1)[0] for key in details if \" \" in key}"
+      },
+      "reason": "Equivalent: both limits return the same first field before the first literal space in a detail key.",
+      "run": "client-mutation-20261229-075508-8766-p1"
+    },
+    {
+      "date": "2026-12-29T09:05:22Z",
+      "digest": "sha256:9b7ecef9835827d6648a72d750c287d2ef4c91ea4490d4c0051d71e6765e93f8",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:60a6c4a587b8d301896436353c94f52ec342e52ae456b98bcf99a22a6b6a50cc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            opened = OPEN_RE.match(line) if not match else None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 42,
+            "whole_lines": true
+          },
+          "replacement": "            opened = OPEN_RE.match(line) if (not match) or True else None",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r9b7ecef9835827d6648a72d750c287d2ef4c91ea4490d4c0051d71e6765e93f8",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 751,
+        "mutator": "mutmut",
+        "replacement": "            opened = OPEN_RE.match(line) if (not match) or True else None",
+        "source": "            opened = OPEN_RE.match(line) if not match else None"
+      },
+      "reason": "Equivalent: a matching result takes precedence over both regexes and the result branch finishes the iteration, so evaluating another regex in that case cannot change the report.",
+      "run": "client-mutation-20261229-075508-8766-p1"
+    },
+    {
+      "date": "2026-12-29T09:05:22Z",
+      "digest": "sha256:a3f7161d6ac694287323eb64fb449b76fd0edc8aa0bf46d109e1439a742c2d49",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:60a6c4a587b8d301896436353c94f52ec342e52ae456b98bcf99a22a6b6a50cc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            bare = None if match else (BARE_RESULT_RE.match(stripped) if open_desc is not None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 61,
+            "whole_lines": true
+          },
+          "replacement": "            bare = None if (match) and False else (BARE_RESULT_RE.match(stripped) if open_desc is not None",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra3f7161d6ac694287323eb64fb449b76fd0edc8aa0bf46d109e1439a742c2d49",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 770,
+        "mutator": "mutmut",
+        "replacement": "            bare = None if (match) and False else (BARE_RESULT_RE.match(stripped) if open_desc is not None",
+        "source": "            bare = None if match else (BARE_RESULT_RE.match(stripped) if open_desc is not None"
+      },
+      "reason": "Equivalent: a matching result takes precedence over both regexes and the result branch finishes the iteration, so evaluating another regex in that case cannot change the report.",
+      "run": "client-mutation-20261229-075508-8766-p1"
+    },
+    {
       "date": "2026-12-29T06:55:37Z",
       "digest": "sha256:91986907da1f26519f5cca98742a0a58daf3b88e618933caac461e47b695e357",
       "fingerprint": {
@@ -1707,6 +2367,50 @@
       },
       "reason": "The test record omits fields initialized to either None or an empty string, while actual messages, traces and locations are assigned by the same paths.",
       "run": "client-mutation-20261229-055412-895e"
+    },
+    {
+      "date": "2026-12-29T09:05:25Z",
+      "digest": "sha256:20553eaaeb14eea651e632e9dee95a1a2a665a7322766b97eabc4d971cee67f8",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:60a6c4a587b8d301896436353c94f52ec342e52ae456b98bcf99a22a6b6a50cc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                        sure = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 82,
+            "whole_lines": true
+          },
+          "replacement": "                        sure = None",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r20553eaaeb14eea651e632e9dee95a1a2a665a7322766b97eabc4d971cee67f8",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 791,
+        "mutator": "mutmut",
+        "replacement": "                        sure = None",
+        "source": "                        sure = False"
+      },
+      "reason": "Equivalent: the report collector only tests sure for truthiness. False and None reach the same unsure path.",
+      "run": "client-mutation-20261229-075508-8766-p1"
     },
     {
       "date": "2026-12-29T06:55:38Z",
@@ -2587,6 +3291,314 @@
       },
       "reason": "Only the no-tests explanation changes in casing or decoration. The skipped record retains its owner, name and no-tests status.",
       "run": "client-mutation-20261229-052436-82a7"
+    },
+    {
+      "date": "2026-12-29T09:05:26Z",
+      "digest": "sha256:bf8ecae73d66bfd4ccb8410fb3028adc4c9d627b7522b26cff7beffdc253e41e",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:60a6c4a587b8d301896436353c94f52ec342e52ae456b98bcf99a22a6b6a50cc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            message = trace = file_path = line_no = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 134,
+            "whole_lines": true
+          },
+          "replacement": "            message = trace = file_path = line_no = \"\"",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rbf8ecae73d66bfd4ccb8410fb3028adc4c9d627b7522b26cff7beffdc253e41e",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 843,
+        "mutator": "mutmut",
+        "replacement": "            message = trace = file_path = line_no = \"\"",
+        "source": "            message = trace = file_path = line_no = None"
+      },
+      "reason": "Equivalent: model.new_test omits both None and empty strings for these optional result fields.",
+      "run": "client-mutation-20261229-075508-8766-p1"
+    },
+    {
+      "date": "2026-12-29T09:05:20Z",
+      "digest": "sha256:3e3ce70990cc1ddc7a5502b3a7d70bc08c3d06967dfadf866f27bf35db224dab",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:60a6c4a587b8d301896436353c94f52ec342e52ae456b98bcf99a22a6b6a50cc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                executed += 1",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 151,
+            "whole_lines": true
+          },
+          "replacement": "                executed += 2",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r3e3ce70990cc1ddc7a5502b3a7d70bc08c3d06967dfadf866f27bf35db224dab",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 860,
+        "mutator": "mutmut",
+        "replacement": "                executed += 2",
+        "source": "                executed += 1"
+      },
+      "reason": "Equivalent: the block-end logic only checks whether executed is zero. Every variant stays zero for zero executed results and nonzero for any executed result.",
+      "run": "client-mutation-20261229-075508-8766-p1"
+    },
+    {
+      "date": "2026-12-29T09:05:20Z",
+      "digest": "sha256:a8846c79030ddbc27ff9a5d4eb1c09b8d43840ba33b83214a33fdba78999fd9e",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:60a6c4a587b8d301896436353c94f52ec342e52ae456b98bcf99a22a6b6a50cc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                executed += 1",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 151,
+            "whole_lines": true
+          },
+          "replacement": "                executed -= 1",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra8846c79030ddbc27ff9a5d4eb1c09b8d43840ba33b83214a33fdba78999fd9e",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 860,
+        "mutator": "mutmut",
+        "replacement": "                executed -= 1",
+        "source": "                executed += 1"
+      },
+      "reason": "Equivalent: the block-end logic only checks whether executed is zero. Every variant stays zero for zero executed results and nonzero for any executed result.",
+      "run": "client-mutation-20261229-075508-8766-p1"
+    },
+    {
+      "date": "2026-12-29T09:05:20Z",
+      "digest": "sha256:c2e969b0cc6932a25e24add534d599941ea9f7ad4f20c8e412665cd4c7d40b92",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:60a6c4a587b8d301896436353c94f52ec342e52ae456b98bcf99a22a6b6a50cc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                executed += 1",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 151,
+            "whole_lines": true
+          },
+          "replacement": "                executed = 1",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rc2e969b0cc6932a25e24add534d599941ea9f7ad4f20c8e412665cd4c7d40b92",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 860,
+        "mutator": "mutmut",
+        "replacement": "                executed = 1",
+        "source": "                executed += 1"
+      },
+      "reason": "Equivalent: the block-end logic only checks whether executed is zero. Every variant stays zero for zero executed results and nonzero for any executed result.",
+      "run": "client-mutation-20261229-075508-8766-p1"
+    },
+    {
+      "date": "2026-12-29T09:05:27Z",
+      "digest": "sha256:702b881b3e5cdd6123ddc5d5635810d76a17c47e7fe00123436a68396f9477ea",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:60a6c4a587b8d301896436353c94f52ec342e52ae456b98bcf99a22a6b6a50cc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                                        line=line_no, rawStatus=result.split(\" \", 1)[0], extra=extra or None))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 159,
+            "whole_lines": true
+          },
+          "replacement": "                                        line=line_no, rawStatus=result.split(None, 1)[0], extra=extra or None))",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r702b881b3e5cdd6123ddc5d5635810d76a17c47e7fe00123436a68396f9477ea",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 868,
+        "mutator": "mutmut",
+        "replacement": "                                        line=line_no, rawStatus=result.split(None, 1)[0], extra=extra or None))",
+        "source": "                                        line=line_no, rawStatus=result.split(\" \", 1)[0], extra=extra or None))"
+      },
+      "reason": "Equivalent: each result starts with a nonempty status token followed by either one literal space or the end of the string, so the first split field is unchanged.",
+      "run": "client-mutation-20261229-075508-8766-p1"
+    },
+    {
+      "date": "2026-12-29T09:05:27Z",
+      "digest": "sha256:a19fc399fae326d61ad5bbc75f2eb0bb075b8474ffcbe523dfcf576b67fb2b03",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:60a6c4a587b8d301896436353c94f52ec342e52ae456b98bcf99a22a6b6a50cc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                                        line=line_no, rawStatus=result.split(\" \", 1)[0], extra=extra or None))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 159,
+            "whole_lines": true
+          },
+          "replacement": "                                        line=line_no, rawStatus=result.split(\" \", 2)[0], extra=extra or None))",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra19fc399fae326d61ad5bbc75f2eb0bb075b8474ffcbe523dfcf576b67fb2b03",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 868,
+        "mutator": "mutmut",
+        "replacement": "                                        line=line_no, rawStatus=result.split(\" \", 2)[0], extra=extra or None))",
+        "source": "                                        line=line_no, rawStatus=result.split(\" \", 1)[0], extra=extra or None))"
+      },
+      "reason": "Equivalent: each result starts with a nonempty status token followed by either one literal space or the end of the string, so the first split field is unchanged.",
+      "run": "client-mutation-20261229-075508-8766-p1"
+    },
+    {
+      "date": "2026-12-29T09:05:27Z",
+      "digest": "sha256:d6f2ed8836d48fc10debc35c023c10ef07fabcd35553c26c2a6140963d17d966",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:60a6c4a587b8d301896436353c94f52ec342e52ae456b98bcf99a22a6b6a50cc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                                        line=line_no, rawStatus=result.split(\" \", 1)[0], extra=extra or None))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 159,
+            "whole_lines": true
+          },
+          "replacement": "                                        line=line_no, rawStatus=result.split(\" \", )[0], extra=extra or None))",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rd6f2ed8836d48fc10debc35c023c10ef07fabcd35553c26c2a6140963d17d966",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 868,
+        "mutator": "mutmut",
+        "replacement": "                                        line=line_no, rawStatus=result.split(\" \", )[0], extra=extra or None))",
+        "source": "                                        line=line_no, rawStatus=result.split(\" \", 1)[0], extra=extra or None))"
+      },
+      "reason": "Equivalent: each result starts with a nonempty status token followed by either one literal space or the end of the string, so the first split field is unchanged.",
+      "run": "client-mutation-20261229-075508-8766-p1"
     },
     {
       "date": "2026-12-29T04:11:33Z",
