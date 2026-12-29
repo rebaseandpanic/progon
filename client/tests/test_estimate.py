@@ -427,7 +427,8 @@ class PlanTest(unittest.TestCase):
 
     def test_sparse_stryker_phase_timing_uses_more_complete_legacy_history_for_the_rest(self):
         source = self.root / "large.ts"
-        cases = ((100, 1000, 60, 1), (100, 1300, 1, 2), (50, 550, 60, 1), (100, 80, 60, 6))
+        cases = ((100, 1000, 60, 1), (100, 1300, 1, 2), (50, 550, 60, 1),
+                 (100, 100, 60, 6), (100, 80, 60, 6))
         for index, (measured, legacy_seconds, execution, parts) in enumerate(cases):
             with self.subTest(measured=measured, legacy_seconds=legacy_seconds, execution=execution):
                 source.write_text(f"x += {index};\n" * 100)
@@ -443,6 +444,55 @@ class PlanTest(unittest.TestCase):
                 plan = self.stryker_plan(source, 1800)
                 self.assertEqual(len(plan.selections), parts)
                 self.assertEqual(sum(work["weight"] for work in plan.works), 100)
+
+    def test_stryker_partial_phase_requires_a_larger_legacy_measurement_fraction(self):
+        source = self.root / "large.ts"
+        half = ["Killed"] * 5 + ["Pending"] * 5
+        cases = (
+            ("equally partial", half, {}),
+            ("projection without verified setup", ["Pending"] * 10, {"budget": (300, 1800)}),
+        )
+        for index, (case, legacy, options) in enumerate(cases):
+            with self.subTest(case=case):
+                source.write_text(f"x += {index};\n" * 10)
+                self.stryker_history(f"legacy-{index}", source, legacy, 3000, **options)
+                self.stryker_history(f"phase-{index}", source, half, 150, phase_timing=(100, 50))
+
+                plan = self.stryker_plan(source, 1800)
+
+                self.assertEqual(plan.works, [{"weight": 10, "basis": "mutants"}])
+                self.assertFalse(plan.grouped)
+
+    def test_stryker_legacy_reference_requires_valid_whole_run_seconds(self):
+        source = self.root / "large.ts"
+        cases = ((None, 1), ("unknown", 1), (True, 1), (float("inf"), 1), (1, 2), (sys.float_info.max, 2))
+        for index, (elapsed, parts) in enumerate(cases):
+            with self.subTest(elapsed=elapsed):
+                source.write_text(f"x += {index};\n" * 4)
+                self.stryker_history(f"legacy-{index}", source, ["Killed"] * 4, elapsed, test_seconds=1)
+                self.stryker_history(f"phase-{index}", source, ["Killed"] + ["Pending"] * 3,
+                                     0.05, phase_timing=(0, 0.05))
+
+                plan = self.stryker_plan(source, 1)
+
+                self.assertEqual(len(plan.selections), parts)
+                self.assertEqual(sum(work["weight"] for work in plan.works), 4)
+
+    def test_stryker_split_estimate_counts_its_legacy_reference_in_run_evidence(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("legacy-complete", source, ["Killed"] * 10, 1000)
+        self.stryker_history("phase-cancelled", source, ["Killed"] + ["Pending"] * 9, 110,
+                             phase_timing=(100, 10))
+        self.profile.options = {}
+        self.profile.timeout_seconds = 1800
+        files = {"large.ts": source}
+        selection = {"targets": ["large.ts"]}
+
+        _, _, runs, _, _ = StrykerJsAdapter().refine_split(
+            self.profile, selection, files, self.runs, wanted="auto", rate=None, runs=0)
+
+        self.assertEqual(runs, 2)
 
     def test_stryker_sparse_phase_reference_deducts_setup_from_whole_run_time(self):
         source = self.root / "large.ts"
@@ -478,6 +528,17 @@ class PlanTest(unittest.TestCase):
 
         self.assertFalse(plan.grouped)
         self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
+
+    def test_stryker_can_plan_from_a_full_window_of_complete_phase_timings(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        for index in range(5):
+            self.stryker_history(f"phase-{index}", source, ["Killed"] * 10, 1850,
+                                 phase_timing=(800, 1050))
+
+        plan = self.stryker_plan(source, 1800)
+
+        self.assertEqual([work["weight"] for work in plan.works], [5, 5])
 
     def test_stryker_retry_looks_past_unrelated_runs_to_find_separate_timings(self):
         source = self.root / "large.ts"

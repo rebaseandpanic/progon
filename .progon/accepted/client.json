@@ -1445,6 +1445,94 @@
       "run": "client-mutation-20261228-203507-32b2-p2"
     },
     {
+      "date": "2026-12-29T04:11:33Z",
+      "digest": "sha256:990cd786697e4c4c51d3ff5a07a9d3c63e63d092877f268c7caa0969ca4cb3e3",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:78961062c4643dcb6f1e8a8be562719522d8a2c66dfd2eba6a95ad383ae0415d",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        return {}, {}, [], [], 0",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 37,
+            "whole_lines": true
+          },
+          "replacement": "        return {}, {}, [], [], 1",
+          "scope": "progon.adapters.stryker_js.x__observed_lines",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r990cd786697e4c4c51d3ff5a07a9d3c63e63d092877f268c7caa0969ca4cb3e3",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 195,
+        "mutator": "mutmut",
+        "replacement": "        return {}, {}, [], [], 1",
+        "source": "        return {}, {}, [], [], 0"
+      },
+      "reason": "An incomplete census returns no observed weights. Split refinement returns before it can use the setup value.",
+      "run": "client-mutation-20261229-033732-b5ca-p1"
+    },
+    {
+      "date": "2026-12-29T04:11:38Z",
+      "digest": "sha256:8878322659e98c7bc688ef44c10e84d5d267f307ff02c11264b6225082f0cb61",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:61c2bbb60466791d7f7a626f770c8463d4f32884321396a2bec575d80abba1cc",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        return None, 0",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 5,
+            "whole_lines": true
+          },
+          "replacement": "        return None, 1",
+          "scope": "progon.adapters.stryker_js.x__representative_rate",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8878322659e98c7bc688ef44c10e84d5d267f307ff02c11264b6225082f0cb61",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 204,
+        "mutator": "mutmut",
+        "replacement": "        return None, 1",
+        "source": "        return None, 0"
+      },
+      "reason": "When no rate is available, implicit splitting falls back before using the evidence count and explicit splitting suppresses rate-based warnings, so the count has no consumer.",
+      "run": "client-mutation-20261229-033732-b5ca-p2"
+    },
+    {
       "date": "2026-12-28T11:40:53Z",
       "digest": "sha256:604e7dea85b2ae8c85cae41367a75d735ca0a77163437a01307806f97f38fb94",
       "fingerprint": {
@@ -2721,6 +2809,50 @@
       },
       "reason": "Every variant still raises an OSError subclass for a blocked archive update. Cache retirement counts the same refusal and never reads the exception attributes.",
       "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-29T04:11:43Z",
+      "digest": "sha256:57b9c6e23b7f43e59c974665ecd8c99053468a1ac88aa4bf399a36fb141aebf2",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:8bfc373c0cf8b7047a718b9ede75abe994326aa7ee62ab892fbf8580fbcc3313",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        whole_seconds = elapsed if type(elapsed) in (float, int) and 0 < elapsed <= sys.float_info.max else None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 23,
+            "whole_lines": true
+          },
+          "replacement": "        whole_seconds = elapsed if type(elapsed) in (float, int) and 0 <= elapsed <= sys.float_info.max else None",
+          "scope": "progon.estimate.x__line_sample",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r57b9c6e23b7f43e59c974665ecd8c99053468a1ac88aa4bf399a36fb141aebf2",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 256,
+        "mutator": "mutmut",
+        "replacement": "        whole_seconds = elapsed if type(elapsed) in (float, int) and 0 <= elapsed <= sys.float_info.max else None",
+        "source": "        whole_seconds = elapsed if type(elapsed) in (float, int) and 0 < elapsed <= sys.float_info.max else None"
+      },
+      "reason": "A zero whole-run duration would yield a non-positive execution rate even with zero setup. Such rates are discarded before they can supply a reference.",
+      "run": "client-mutation-20261229-033732-b5ca-p4"
     },
     {
       "date": "2026-12-28T11:40:53Z",
