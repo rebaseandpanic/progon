@@ -246,7 +246,8 @@ def _representative_rate(timings, inclusive_timings, overhead, census_size):
             fraction = min(1, (timing.size or 0) / census_size)
         candidates.append(reference + (timing.rate - reference) * fraction)
     rate = max(candidates)
-    scheduled_rate = max(timing.projected_rate or (timing.rate / timing.density if timing.density < 1 else 0)
+    scheduled_rate = max(timing.projected_rate or (timing.rate / timing.density
+                                                   if timing.fraction == 1 or timing.density < 1 else 0)
                          for timing in timings)
     return rate, len(timings) + len(legacy_references), max(rate, scheduled_rate)
 

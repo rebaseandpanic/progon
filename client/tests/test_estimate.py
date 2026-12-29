@@ -809,6 +809,23 @@ class PlanTest(unittest.TestCase):
                     # 905 s, below the 942 s fill target. Legacy speed alone takes 1000 s.
                     self.assertFalse(self.stryker_plan(source, 1700).grouped)
 
+    def test_stryker_warns_when_a_measured_mutant_cannot_fit_after_setup(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-legacy", source, ["Killed"] * 100, 1130)
+        self.stryker_history("b-slow-range", source, ["Killed"] * 10, 480,
+                             phase_timing=(130, 350), target="large.ts:1-10")
+
+        # A part can spend only 30 s on execution. The measured 35 s per mutant
+        # cannot fit, even though the larger selection has a lower average.
+        for split in (None, "auto"):
+            with self.subTest(split=split):
+                plan = self.stryker_plan(source, 160, split=split)
+
+                self.assertFalse(plan.grouped)
+                self.assertEqual(plan.selections[0]["targets"], ["large.ts"])
+                self.assertTrue(any("setup" in line and "raise --timeout" in line for line in plan.lines))
+
     def test_stryker_uses_the_census_but_not_the_timing_of_a_sixth_phase_run(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 100)

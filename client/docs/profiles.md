@@ -2152,8 +2152,9 @@ It can keep looking for legacy timings when the separate reference is partial or
 It reads further back when it
 still needs a complete plan for a selected range or has fewer than five comparable timing samples.
 When the observed setup leaves too little time for one estimated mutant, automatic splitting keeps one run
-and warns to raise the timeout. When setup takes more time than it leaves for mutations, automatic splitting
-uses the default cap of four parts. An explicit part count is still used as given.
+and warns to raise the timeout. The check uses the measured rate of a complete phase even when the planner
+blends that rate with a wider sample for the overall estimate. When setup takes more time than it leaves for
+mutations, automatic splitting uses the default cap of four parts. An explicit part count is still used as given.
 When the planner has a more representative timing sample, a partial run's rate applies to the share it measured.
 Among separate timings, the planner estimates the remaining share from the sample covering the most mutants,
 then the largest fraction of its plan. A budget projection is ranked by the number of mutants whose
