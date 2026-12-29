@@ -69,7 +69,8 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
         tests = self.read("noise")
         lost = tests["(unparsed tests)"]
         self.assertEqual((lost["status"], lost["rawStatus"]), (model.FAILED, "count-mismatch"))
-        self.assertIn("ran 4 tests", lost["message"])
+        self.assertEqual(re.findall(r"\d+", lost["message"]), ["4", "3", "1"])
+        self.assertIn('"-b"', lost["message"])
         self.assertIn("test_d (tests.daemon.m.C.test_d) ... noise", lost["extra"]["output"].splitlines())
 
     def test_ellipsis_output_does_not_take_over_a_bare_result(self):
@@ -192,6 +193,8 @@ class UnittestFilesTest(unittest.TestCase):
         test = self.tests[("pkg/broken_test.py", "(file)")]
         self.assertEqual(test["message"], "ModuleNotFoundError: No module named 'module_that_does_not_exist'")
         self.assertEqual((test["filePath"], test["line"]), ("pkg/broken_test.py", 3))
+        self.assertIn(test["message"], test["trace"].splitlines())
+        self.assertIn(test["message"], test["extra"]["output"].splitlines())
 
     def test_skip_reason_is_the_message(self):
         self.assertEqual(self.tests[("pkg/skipall_test.py", "NeedsDatabaseTest.test_query")]["message"],
@@ -241,21 +244,25 @@ class UnittestFilesTest(unittest.TestCase):
 
         self.assertEqual((skipped["name"], skipped["status"], skipped["message"]),
                          ("T.test_a", model.SKIPPED, "offline"))
-        self.assertEqual((no_tests["status"], no_tests["rawStatus"]), (model.SKIPPED, "no-tests"))
+        self.assertEqual((no_tests["name"], no_tests["status"], no_tests["rawStatus"]),
+                         ("(file)", model.SKIPPED, "no-tests"))
+        self.assertTrue((no_tests.get("message") or "").strip())
 
     def test_nonzero_exit_after_passing_tests_is_attributed_to_its_own_file(self):
+        shutdown = ["stale output", *(f"cleanup step {i}" for i in range(1, 50)), "shutdown failed"]
         text = ("PROGON-FILE first_test.py\ntest_a (__main__.T.test_a) ... FAIL\n"
                 "Ran 1 test in 0.0s\nFAILED (failures=1)\nPROGON-EXIT 1\n"
                 "PROGON-FILE second_test.py\ntest_b (__main__.T.test_b) ... ok\n"
-                "Ran 1 test in 0.0s\nOK\nshutdown failed\nPROGON-EXIT 7\n")
+                "Ran 1 test in 0.0s\nOK\n" + "\n \n".join(shutdown) + "\nPROGON-EXIT 7\n")
 
         failed, passed, aborted = parse_stream(text)
 
         self.assertEqual((failed["suite"], failed["status"]), (["first_test.py"], model.FAILED))
         self.assertEqual((passed["suite"], passed["status"]), (["second_test.py"], model.PASSED))
-        self.assertEqual((aborted["suite"], aborted["status"], aborted["rawStatus"]),
-                         (["second_test.py"], model.FAILED, "file-failed"))
-        self.assertEqual(aborted["extra"]["output"].splitlines()[-1], "shutdown failed")
+        self.assertEqual((aborted["suite"], aborted["name"], aborted["status"], aborted["rawStatus"]),
+                         (["second_test.py"], "(file)", model.FAILED, "file-failed"))
+        self.assertEqual(re.findall(r"\d+", aborted["message"]), ["7"])
+        self.assertEqual(aborted["extra"]["output"].splitlines(), shutdown[1:])
 
     def test_file_timeout_keeps_the_file_and_any_running_test_as_its_failure(self):
         unknown, = parse_stream("PROGON-FILE a_test.py\nwaiting for setup\nPROGON-EXIT 124\n")
@@ -294,7 +301,7 @@ class DiscoverTest(unittest.TestCase):
                 self.assertEqual((timeout["status"], timeout["rawStatus"]), (model.FAILED, "timeout"))
                 self.assertEqual(timeout["extra"]["timeoutScope"], "suite")
                 self.assertEqual(timeout["extra"].get("lastActiveTest"), active_id)
-                self.assertNotEqual(timeout["name"], "OneTest.test_a")
+                self.assertEqual(timeout["name"], "(suite)")
                 if active_id is not None:
                     self.assertIn(active_id, failure_text(timeout))
                     self.assertTrue(timeout["message"].startswith(no_context["message"]))
