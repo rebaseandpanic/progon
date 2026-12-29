@@ -496,6 +496,58 @@ class ReleaseTest(unittest.TestCase):
         for ref in (child["Id"], step, base["Id"]):
             self.assertIsNone(docker.image_inspect(ref), ref)
 
+    def test_adoption_resumes_with_an_independent_family_while_a_peer_hold_stays(self):
+        site = self.site
+        site.ok(site.call("release", *self.cred))
+        docker = site.docker
+        peer = Site(self, toml=site.toml)
+        peer.docker = docker
+        offer = peer.grant()
+        slow, slow_parent, shared, shared_parent, independent = ("sha256:" + digit * 64 for digit in "12349")
+        images = {slow: slow_parent, slow_parent: None, shared_parent: None, independent: None}
+        for image_id, parent in {**images, shared: shared_parent}.items():
+            docker.images[image_id] = {"Id": image_id, "Parent": parent, "Config": {"Labels": dict(self.labels)}}
+        peer_tag = "pg-%s/load:1" % offer["grant_id"][:12]
+        docker.images[peer_tag] = docker.images[shared]
+        write_job(peer.root, "a" * 24, offer["grant_id"], state="succeeded", kind="load", images=[{"id": shared}])
+        record = site.stored(self.grant)
+        record["images_left"] = {
+            "tags": [], "images": images,
+            "parents": {**images, shared: shared_parent},
+            "peer_wait": {shared: shared_parent},
+            "discovery": {"candidates": list(images), "listed": False, "retry_at": site.clock.now + 300},
+        }
+        store.write_grant(site.root, record)
+
+        inspect = docker.image_inspect
+
+        def partial_turn():
+            slow_calls = 0
+
+            def slow_adoption(ref, stop=None):
+                nonlocal slow_calls
+                if ref == slow:
+                    slow_calls += 1
+                    if slow_calls == 2:
+                        site.clock.advance(buildcache.GC_SECONDS)
+                return inspect(ref, stop=stop)
+
+            with mock.patch.object(docker, "image_inspect", side_effect=slow_adoption):
+                return site.ok(site.call("gc"))["build_cache"]
+
+        self.assertEqual(partial_turn()["inspect_budget_deferred"], 1)
+        self.assertIsNotNone(inspect(independent))
+        self.assertEqual(partial_turn()["inspect_budget_deferred"], 1)
+        self.assertIn(independent, buildcache.read(site.root))
+        for image_id in (slow, slow_parent, shared, shared_parent):
+            self.assertIsNotNone(inspect(image_id), image_id)
+
+        peer.ok(peer.call("release", *peer.cred(offer)))
+        for _ in range(2):
+            site.ok(site.call("gc"))
+        for ref in (slow, slow_parent, shared, shared_parent, independent, peer_tag):
+            self.assertIsNone(inspect(ref), ref)
+
     def refused_tags(self):
         """The stacked builds, released while Docker refuses to untag either; gives their tags and the way back."""
         tags, step = self.stacked_builds()
