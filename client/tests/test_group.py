@@ -53,6 +53,11 @@ class GroupCommandTest(unittest.TestCase):
 
     def test_group_keeps_filters_quota_and_results_separate(self):
         started = {}
+        profiles = self.root / "alternate"
+        profiles.mkdir()
+        alternate = profiles / "main.toml"
+        alternate.write_text('schema = 1\nroot = "../main"\n[defaults]\nadapter = "shell"\n'
+                             'image = "python:3.12"\n[kind.integration.selection]\ndefault = ["focused.sh"]\n')
 
         def finish(config, run_dir):
             plan = store.read_json(run_dir / "plan.json")
@@ -70,10 +75,10 @@ class GroupCommandTest(unittest.TestCase):
         with mock.patch("progon.orchestrate.start_background", side_effect=finish):
             code, out, err = self.run_cli("--group", "--quota-wait", "120", "--part", "api", "unit", "focused.sh",
                                           "--part", "service", "unit", "run.sh", "--part", "main", "integration",
-                                          "--keep", "--quota-wait=0")
+                                          "--profile", str(alternate), "--keep", "--quota-wait=0")
         self.assertEqual(code, 1, out + err)
         self.assertEqual(started, {"api": ("focused.sh", 120, False), "service": ("run.sh", 120, False),
-                                   "main": ("run.sh", 0, True)})
+                                   "main": ("focused.sh", 0, True)})
         self.assertIn("1 passed, 0 failed", out)
         self.assertIn("0 passed, 1 failed", out)
         self.assertIn("service assertion failed", out)
@@ -97,8 +102,12 @@ class GroupCommandTest(unittest.TestCase):
 
     def test_bad_part_leaves_no_runs(self):
         invalid = [(), ("--part", "api"), ("--keep", "--part", "api", "unit"),
+                   ("unexpected", "--part", "api", "unit"),
                    ("--part", "api", "unit", "--background"),
+                   ("--part", "api", "unit", "--split", "2"),
                    ("--quota-wait", "-1", "--part", "api", "unit", "--quota-wait", "0"),
+                   ("--quota-wait", "86401", "--part", "api", "unit", "--quota-wait", "0"),
+                   ("--part", "api", "unit", "--baseline-without", str(self.root / "missing.patch")),
                    ("--part", "api", "unit", "--part", "main", "unknown")]
         for args in invalid:
             with self.subTest(args=args), mock.patch("progon.orchestrate.start_background") as start:
@@ -107,18 +116,31 @@ class GroupCommandTest(unittest.TestCase):
                 self.assertFalse(self.config.groups_dir.exists())
                 start.assert_not_called()
 
+    def test_group_accepts_the_maximum_quota_wait_and_still_allows_a_part_override(self):
+        started = []
+
+        def capture(config, run_dir):
+            started.append(store.read_json(run_dir / "run.json")["quota_wait_seconds"])
+
+        with mock.patch("progon.orchestrate.start_background", side_effect=capture):
+            code, out, err = self.run_cli("--group", "--background", "--quota-wait", "86400",
+                                          "--part", "api", "unit", "--part", "main", "integration", "--quota-wait=0")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(started, [86400, 0])
+
     def test_an_escaped_part_marker_stays_in_the_adapters_selection(self):
         (self.root / "profiles" / "search.toml").write_text(
             'schema = 1\nroot = "../api"\n[defaults]\nadapter = "python"\nimage = "python:3.12"\n'
             '[kind.unit.options]\nmode = "pytest"\n')
         with mock.patch("progon.orchestrate.start_background", return_value=42):
             code, out, err = self.run_cli("--group", "--background", "--part", "search", "unit",
-                                          "--", "-k", r"\--part", "--part", "main", "integration")
+                                          "--", "-k", r"\--part", r"\\--part", r"\unchanged", r"\X--part",
+                                          "--part", "main", "integration")
         self.assertEqual(code, 0, out + err)
         code, out, err = self.run_cli("status", "last", "--json")
         self.assertEqual(code, 0, out + err)
         self.assertEqual([(p["project"], p["selection"]) for p in json.loads(out)["parts"]],
-                         [("search", "-k --part"), ("main", "run.sh")])
+                         [("search", r"\--part \unchanged \X--part -k --part"), ("main", "run.sh")])
 
     def test_group_help_does_not_read_config(self):
         for flag in ("-h", "--help"):
@@ -136,6 +158,12 @@ class GroupCommandTest(unittest.TestCase):
             'schema = 1\nroot = "../api"\n[defaults]\nadapter = "mutmut"\nimage = "python:3.12"\n[kind.mutation]\n')
         targets = ["sample.x_first__mutmut_*", "sample.x_second__mutmut_*"]
         launched = []
+
+        with mock.patch("progon.orchestrate.start_background") as start:
+            code, out, err = self.run_cli("--group", "--part", "mutation", "mutation", "--split", "2", *targets)
+        self.assertEqual(code, 64, out + err)
+        start.assert_not_called()
+        self.assertFalse(self.config.groups_dir.exists())
 
         def finish(config, run_dir):
             launched.append(store.read_json(run_dir / "plan.json"))
@@ -214,6 +242,7 @@ class GroupCommandTest(unittest.TestCase):
         for args in (["add", "."], ["-c", "user.name=test", "-c", "user.email=test@example.invalid",
                                     "commit", "-qm", "fixture"]):
             subprocess.run(["git", "-C", str(source), *args], check=True, capture_output=True)
+        head = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
         (self.root / "profiles" / "mutation.toml").write_text(
             'schema = 1\nroot = "../api"\n[defaults]\nadapter = "mutmut"\nimage = "python:3.12"\n[kind.mutation]\n')
         older = store.create_run_dir(self.config.runs_dir, "earlier-mutation")
@@ -228,9 +257,10 @@ class GroupCommandTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         status = json.loads(out)
         part, = status["parts"]
+        self.assertEqual((part["project"], part["kind"]), ("mutation", "mutation"))
         self.assertEqual(part["exit"], 1)
         self.assertEqual(status["label"], "NOT GREEN (nothing to mutate)")
-        self.assertIn("nothing_to_mutate", part["report"]["meta"])
+        self.assertIn(head[:12], part["report"]["meta"]["nothing_to_mutate"])
         self.assertEqual(notified.read_text().splitlines(), [status["group_id"] + " 1"])
         self.assertEqual(retention.results_bytes(self.config, "mutation", "mutation"), (42, older.name))
         code, out, err = self.run_cli("wait", part["run_id"])
@@ -308,28 +338,42 @@ class GroupCommandTest(unittest.TestCase):
 
     def test_a_group_with_a_structurally_damaged_report_notifies_with_both_results(self):
         notified = self.record_notifications()
+        cases = ({"results": None}, {"stages": [None]}, {"stages": [{"status": "fail"}]},
+                 {"mutation": {"mutants": [{}]}},
+                 {"mutation": {"completeness": "complete", "mutants": [{"id": 1, "status": "Killed"}]}},
+                 {"mutation": {"completeness": "complete", "mutants": [{"id": "1", "status": "invalid"}]}})
+        for damage in cases:
+            with self.subTest(damage=damage):
+                notified.write_text("")
 
-        def finish(config, run_dir):
-            plan = store.read_json(run_dir / "plan.json")
-            report = model.new_report({"run_id": run_dir.name})
-            if plan["project"] == "api":
-                del report["results"]
-            else:
-                report["results"]["tests"].append(model.new_test("ran", model.PASSED, []))
-            model.write_report(run_dir / "report.json", report)
-            store.update_state(run_dir, status="finished")
-            if plan["project"] == "main":
-                orchestrate._notify(config, run_dir, plan, 0)
+                def finish(config, run_dir):
+                    plan = store.read_json(run_dir / "plan.json")
+                    report = model.new_report({"run_id": run_dir.name})
+                    if plan["project"] == "api":
+                        report.update(damage)
+                    else:
+                        report["results"]["tests"].append(model.new_test("ran", model.PASSED, []))
+                    model.write_report(run_dir / "report.json", report)
+                    store.update_state(run_dir, status="finished")
+                    if plan["project"] == "main":
+                        orchestrate._notify(config, run_dir, plan, 0)
 
-        with mock.patch("progon.orchestrate.start_background", side_effect=finish):
-            code, out, err = self.run_cli("--group", "--background", "--part", "api", "unit",
-                                          "--part", "main", "integration")
-        self.assertEqual(code, 0, out + err)
-        code, out, err = self.run_cli("status", "last", "--json")
-        self.assertEqual(code, 0, out + err)
-        status = json.loads(out)
-        self.assertEqual(notified.read_text().splitlines(), [status["group_id"] + " 2"])
-        self.assertEqual([part["exit"] for part in status["parts"]], [2, 0])
+                with mock.patch("progon.orchestrate.start_background", side_effect=finish):
+                    code, out, err = self.run_cli("--group", "--background", "--part", "api", "unit",
+                                                  "--part", "main", "integration")
+                self.assertEqual(code, 0, out + err)
+                code, out, err = self.run_cli("status", "last", "--json")
+                self.assertEqual(code, 0, out + err)
+                status = json.loads(out)
+                group_id = status["group_id"]
+                self.assertEqual(notified.read_text().splitlines(), [group_id + " 2"])
+                self.assertEqual([part["exit"] for part in status["parts"]], [2, 0])
+                code, out, err = self.run_cli("wait", group_id)
+                self.assertEqual(code, 2, out + err)
+                code, out, err = self.run_cli("show", group_id, "--failed", "--json")
+                self.assertEqual(code, 0, out + err)
+                failure, = json.loads(out)["stages"]
+                self.assertEqual((failure["part"], failure["name"], failure["status"]), (1, "collection", "fail"))
 
     def cached_wait_group(self, second_state):
         group_id = "group-run-cached"

@@ -316,6 +316,17 @@ def read_report(path):
     return report
 
 
+def validate_report_records(report, path):
+    """Reject damaged stage and mutant records before computing a finished group part's verdict."""
+    if any(not isinstance(stage, dict) or not isinstance(stage.get("name"), str)
+           or stage.get("status") not in ("ok", "fail") for stage in report["stages"]):
+        raise ValueError("%s: report stages must contain named stage records with a valid status" % path)
+    mutation = report.get("mutation")
+    if mutation is not None and any(not isinstance(mutant, dict) or not isinstance(mutant.get("id"), str)
+                                    or mutant.get("status") not in MUTANT_STATUSES for mutant in mutation["mutants"]):
+        raise ValueError("%s: report mutants must contain records with an id and a valid status" % path)
+
+
 IMAGE_RESULTS = ("built", "present", "waited")
 IMAGE_TAIL_LINES = 20  # the failure's last lines of build output the report keeps, each at most IMAGE_TAIL_CHARS
 IMAGE_TAIL_CHARS = 200

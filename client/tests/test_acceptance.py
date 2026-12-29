@@ -1112,6 +1112,23 @@ class KeptEvidenceTest(HistoryCase):
             shutil.rmtree(part)
         self.assertEqual(self.marks(first, second), expected)
 
+    def test_retiring_an_independent_group_keeps_evidence_from_a_part_with_an_unreadable_plan(self):
+        accepted = dated(1, T0)
+        group_dir = self.runs.group("independent", [("finished", [numbered(1, "Killed")], "full")], independent=True)
+        part = self.finished(self.runs.config.runs_dir / "independent-p1", T0 + 10)
+        report_path = part / "report.json"
+        report = model.read_report(report_path)
+        report["meta"].update(project="demo", kind="mutation")
+        model.write_report(report_path, report)
+        (part / "plan.json").write_text("{")
+        expected = {accepted["id"]: "history unverifiable"}
+        self.assertEqual(self.marks(accepted), expected)
+
+        self.assertTrue(self.keep("group", group_dir))
+        part.rename(self.runs.root / "retired-part")
+        group_dir.rename(self.runs.root / "retired-group")
+        self.assertEqual(self.marks(accepted), expected)
+
     def test_a_run_that_measured_nothing_a_mark_is_made_of_keeps_nothing(self):
         survived = self.finished_run("demo-s", T0 + 10, [numbered(1, "Survived")])
         running = self.runs.run("demo-r", "running")
@@ -1163,8 +1180,9 @@ class KeptEvidenceTest(HistoryCase):
         for n, file in enumerate((["calc", "core.py"], 7)):
             odd = self.finished_run("demo-x%d" % n, T0 + 20, [dict(numbered(2, "Survived"), file=file,
                                                                     fingerprint=None)])
-            with self.assertRaises(ValueError):
+            with self.assertRaises(ValueError) as error:
                 self.keep("run", odd)
+            self.assertIn(str(odd), str(error.exception))
             shutil.rmtree(odd)
         self.assertEqual(self.evidence_file().read_text(), kept)
         self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-k")})

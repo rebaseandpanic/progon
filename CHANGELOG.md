@@ -8,6 +8,9 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: on Python 3.14, mutation retries explain a matching checkpoint that cannot be searched. (progon-710)
+- Fixed: mutation retries can use a retained completed-part checkpoint when the old results directory is inaccessible. (progon-709)
+- Fixed: malformed stage or mutant records in a finished group part report a collection failure and preserve sibling results. (progon-708)
 - Fixed: unittest discovery reports a suite timeout and gives the last active test as context when available. (progon-722)
 - Fixed: gomutants fallback lists a conflicting exact completion as result lost when the kept outcome's reuse is ambiguous. (progon-729)
 - Fixed: StrykerJS split estimates can use more complete runs to estimate the work left in a partly measured phase, accounting for setup once. (progon-711)
