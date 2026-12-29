@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: unittest discovery reports a suite timeout and gives the last active test as context when available. (progon-722)
 - Fixed: gomutants fallback lists a conflicting exact completion as result lost when the kept outcome's reuse is ambiguous. (progon-729)
 - Fixed: gomutants fallback preserves unrelated fresh checkpoints when an uncheckpointed completion looks identical to a reused edit. (progon-702)
 - Fixed: StrykerJS split estimates can use separate setup and execution times from interrupted parts with a recovered mutant plan. (progon-684)

@@ -25,6 +25,7 @@ from progon import model
 from progon.adapters.python import FACTS_FILE, PythonAdapter, parse_stream, read_facts
 from progon.errors import UsageError
 from progon.script import Paths, _progress_function, test_context
+from progon.summary import failure_text
 
 FIXTURES = Path(__file__).parent / "fixtures" / "python"
 
@@ -124,6 +125,10 @@ class UnittestFilesTest(unittest.TestCase):
         tests = parse_stream("PROGON-FILE a_test.py\ntest_x (__main__.T.test_x) ... ok\ntest_y (__main__.T.test_y) ... \n")
         self.assertEqual([(t["name"], t["status"]) for t in tests], [("T.test_x", model.PASSED), ("T.test_y", model.OTHER)])
 
+    def test_file_timeout_keeps_the_running_test_as_its_failure(self):
+        test = self.tests[("pkg/hang_test.py", "HangTest.test_hangs")]
+        self.assertEqual(test["extra"]["timeoutScope"], "file")
+
 
 class DiscoverTest(unittest.TestCase):
     def test_suite_is_the_module_in_discover_mode(self):
@@ -134,6 +139,25 @@ class DiscoverTest(unittest.TestCase):
         tests = parse_stream(stream, by_module=True)
         self.assertEqual([(t["suite"][0], t["name"]) for t in tests],
                          [("tests.test_one", "OneTest.test_a"), ("tests.test_two", "TwoTest.test_b")])
+
+    def test_discover_timeout_is_a_suite_failure_with_optional_active_test_context(self):
+        for active_line, active_id in (
+                ("test_a (tests.test_one.OneTest.test_a) ... ", "tests.test_one.OneTest.test_a"),
+                ("test_a (tests.test_one.OneTest.test_a)", "tests.test_one.OneTest.test_a"),
+                ("", None)):
+            with self.subTest(active_line=active_line):
+                stream = ("PROGON-FILE tests\n"
+                          "test_b (tests.test_two.TwoTest.test_b) ... ok\n"
+                          f"{active_line}\nPROGON-EXIT 124\n")
+                passed, timeout = parse_stream(stream, by_module=True)
+
+                self.assertEqual(passed["status"], model.PASSED)
+                self.assertEqual((timeout["status"], timeout["rawStatus"]), (model.FAILED, "timeout"))
+                self.assertEqual(timeout["extra"]["timeoutScope"], "suite")
+                self.assertEqual(timeout["extra"].get("lastActiveTest"), active_id)
+                self.assertNotEqual(timeout["name"], "OneTest.test_a")
+                if active_id is not None:
+                    self.assertIn(active_id, failure_text(timeout))
 
 
 class PytestTest(unittest.TestCase):
