@@ -2718,6 +2718,43 @@ class GroupPartReportUnreadableTest(ShowSurvivedCase):
         self.assertEqual(done.returncode, EXIT_USAGE, done.stderr)
         self.assertIn("part 2 (demo-f-p2) has no readable report", done.stderr)
 
+    def test_bad_cached_metadata_does_not_hide_a_healthy_group_part(self):
+        group_id = "demo-metadata"
+        self.group(group_id, [("finished", [self.mutant(1)]), ("finished", [self.mutant(2)])])
+        path = self.runs.config.runs_dir / (group_id + "-p2") / "report.json"
+        original = model.read_report(path)
+        cpu = {"state": "measured", "scope": "test", "seconds": 2, "pressure": 0.1,
+               "host_pressure": None, "throttled_share": 0.25, "periods": 4,
+               "throttled": 1, "throttled_seconds": 0.5}
+        memory = {"state": "last_known", "peak": 2048, "limit": "max"}
+        files = {"declared": ["coverage.xml"], "skipped": [{"path": "coverage.xml", "reason": "absent"}]}
+        valid = dict(original["meta"], files=files, runner_cpu=cpu, runner_memory=memory)
+        model.write_report(path, dict(original, meta=valid))
+        self.assertEqual([row["report"] is not None for row in self.document(group_id)["parts"]], [True, True])
+
+        no_throttled_seconds = dict(cpu)
+        del no_throttled_seconds["throttled_seconds"]
+        for field, value in (
+                ("seconds", "two"),
+                ("tool", {"name": "mutmut"}),
+                ("image", []),
+                ("image_build", {"images": {}}),
+                ("files", dict(files, declared=[3])),
+                ("files", dict(files, skipped=[{"path": 3, "reason": "absent"}])),
+                ("runner_memory", dict(memory, peak="2048")),
+                ("runner_cpu", dict(cpu, seconds="two")),
+                ("runner_cpu", dict(cpu, pressure="0.1")),
+                ("runner_cpu", dict(cpu, throttled_seconds="0.5")),
+                ("runner_cpu", no_throttled_seconds)):
+            with self.subTest(field=field, value=value):
+                model.write_report(path, dict(original, meta=dict(valid, **{field: value})))
+
+                first, second = self.document(group_id)["parts"]
+
+                self.assertEqual(first["report"]["mutation"]["mutants"][0]["id"], "1")
+                self.assertIsNone(second["report"])
+                self.assertEqual(second["exit"], EXIT_INFRASTRUCTURE)
+
 
 class SummaryTailCase(ShowSurvivedCase):
     """The summary of finished runs and groups as `show`, `wait` and `status` print it."""
@@ -3509,6 +3546,54 @@ class ShowFormsKeepTheirFieldsTest(SummaryTailCase):
         store.update_state(self.run_of("demo-b", [self.mutant(1), self.mutant(5)]), owner=self.OWNER)
         survivors = [self.document("demo-a", "--survived"), self.document("demo-b", "--survived", "--new")]
         self.assertFalse([d for d in shown + survivors if has_key(d, "owner")])
+
+    def test_failed_json_lists_only_counted_failures(self):
+        path = self.runs.config.runs_dir / "demo-a" / "report.json"
+        report = model.read_report(path)
+        report["results"]["tests"] += [
+            model.new_test("passes", model.PASSED, ["s"]),
+            model.new_test("parent", model.FAILED, ["s"], extra={"hasChildren": True, "descendantFailed": True}),
+        ]
+        model.write_report(path, report)
+
+        document = self.document("demo-a", "--failed")
+
+        self.assertEqual([row["name"] for row in document["tests"]], ["t_fail"])
+
+    def test_show_lists_many_matching_tests_only_in_json(self):
+        path = self.runs.config.runs_dir / "demo-a" / "report.json"
+        report = model.read_report(path)
+        tests = [model.new_test("matching", model.PASSED, ["suite-%d" % index]) for index in range(21)]
+        for count, expected in ((20, 0), (21, EXIT_USAGE)):
+            with self.subTest(count=count):
+                report["results"]["tests"] = tests[:count]
+                model.write_report(path, report)
+
+                code, _, _ = self.show("demo-a", "matching")
+                document = self.document("demo-a", "matching")
+
+                self.assertEqual(code, expected)
+                self.assertEqual(len(document), count)
+
+    def test_show_resolves_a_test_attachment_in_the_owning_part(self):
+        self.group("demo-attachments", [("finished", [self.mutant(1)]), ("finished", [self.mutant(2)])])
+        first = self.runs.config.runs_dir / "demo-attachments-p1"
+        second = self.runs.config.runs_dir / "demo-attachments-p2"
+        attachment = second / "results" / "test.log"
+        attachment.parent.mkdir(exist_ok=True)
+        attachment.write_text("test output\n")
+        report = model.read_report(second / "report.json")
+        report["results"]["tests"] = [
+            model.new_test("failed", model.FAILED, ["suite"], extra={"attachments": [attachment.name]}),
+        ]
+        model.write_report(second / "report.json", report)
+
+        for args in (("demo-attachments", "--failed"), (second.name, "failed")):
+            with self.subTest(args=args):
+                lines = self.lines(*args)
+
+                self.assertIn(str(attachment), [line.strip() for line in lines])
+                self.assertFalse(any(str(first / "results" / attachment.name) in line for line in lines))
 
     def test_the_entries_of_accepted_json_field_by_field(self):
         self.add_run("demo-k", [self.mutant(1, "Killed")])  # finished after the entry's date: its mark
