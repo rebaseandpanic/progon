@@ -1484,6 +1484,55 @@ class ReleaseTest(unittest.TestCase):
                 self.assertIsNone(docker.image_inspect(pending))
                 self.assertNotIn("images_left", self.site.stored(self.grant))
 
+    def test_legacy_followup_retries_at_the_boundary_and_only_adds_eligible_parents(self):
+        site = self.site
+        docker = site.docker
+        head, parent, pending, held, cached = ("sha256:" + digit * 64 for digit in "12345")
+        pending_parent, held_parent, cached_parent, unrelated = ("sha256:" + digit * 64 for digit in "6789")
+        site.ok(site.call("release", *self.cred))
+        for image_id in (parent, pending_parent, held_parent, cached_parent, unrelated):
+            docker.images[image_id] = {"Id": image_id, "Config": {"Labels": dict(self.labels)}}
+        buildcache.write(site.root, {cached: {"parent": None, "used_at": site.clock.now}})
+        record = site.stored(self.grant)
+        record["images_left"] = {
+            "tags": [], "images": {pending: None}, "peer_wait": {held: None},
+            "legacy_heads": {head: parent, pending: pending_parent, held: held_parent, cached: cached_parent},
+            "retry": {"adopt_after": held},
+        }
+        store.write_grant(site.root, record)
+
+        with imagestore.hold(site.image_store / "builds.lock", shared=True):
+            with mock.patch.object(docker, "dangling_image_summaries",
+                                   side_effect=ProgonError("docker_unavailable", "inventory unavailable")):
+                site.ok(site.call("gc"))
+            after_failure = site.stored(self.grant)["images_left"]
+            self.assertEqual(after_failure["legacy_retry_at"], site.clock.now + 300)
+            self.assertNotIn("discovery", after_failure)
+
+            site.clock.advance(299)
+            site.ok(site.call("gc"))
+            early = site.stored(self.grant)["images_left"]
+            self.assertNotIn("discovery", early)
+            self.assertIn("retry", early)
+
+            site.clock.advance(1)
+            site.ok(site.call("gc"))
+            refreshed = site.stored(self.grant)["images_left"]
+            self.assertEqual(set(refreshed["discovery"]["candidates"]), {pending, parent})
+            self.assertEqual(refreshed["discovery"]["legacy"], [parent])
+            self.assertNotIn("retry", refreshed)
+            self.assertNotIn("legacy_retry_at", refreshed)
+            remaining = {pending: pending_parent, held: held_parent, cached: cached_parent}
+            self.assertEqual(refreshed["legacy_heads"], remaining)
+
+            site.clock.advance(1)
+            site.ok(site.call("gc"))
+            self.assertEqual(site.stored(self.grant)["images_left"]["legacy_heads"], remaining)
+
+        site.ok(site.call("gc"))
+        self.assertIsNone(docker.image_inspect(parent))
+        self.assertIsNotNone(docker.image_inspect(unrelated))
+
     def test_legacy_cleanup_leaves_images_recorded_by_another_root(self):
         imagestore.bind(config.load(self.site.root), self.site.docker)
         final, grant_step, _ = self.grant_build()
