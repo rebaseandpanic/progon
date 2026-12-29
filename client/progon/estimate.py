@@ -231,7 +231,7 @@ def line_history(runs_dir, profile, tool):
 
 
 def _line_sample(path, plan):
-    """A location census, a timing (rate, measured fraction and count, whole run seconds), and setup."""
+    """A location census, a timing (rate, fraction and size of the sample, whole run seconds), and setup."""
     try:
         report = model.read_report(path / "report.json")
         mutation = report.get("mutation") or {}
@@ -271,6 +271,9 @@ def _line_sample(path, plan):
                 and 0 <= remaining < timeout and any(stage.get("cause") == "mutation_budget_exceeded"
                                                      for stage in report["stages"])):
             overhead = timeout - remaining
+            if weighted is None:
+                # The budget reporter projected this rate for every mutant in the plan.
+                timing = rate, 1, len(mutants), whole_seconds
         return targets, counts, checksums, timing, overhead
     except (OSError, ValueError, KeyError, TypeError, ArithmeticError, RecursionError):
         return None

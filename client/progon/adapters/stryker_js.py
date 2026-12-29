@@ -198,23 +198,27 @@ def _observed_lines(history, local, checksums, requested):
 
 def _representative_rate(timings, inclusive_timings, overhead):
     """Return the estimated seconds per mutant and how many samples informed it."""
-    if not timings:
+    if timings:
+        _, _, reference = max((round(size or 0), fraction, rate) for rate, fraction, size, _ in timings)
+    elif inclusive_timings:
         timings, inclusive_timings = inclusive_timings, []
-    if not timings:
+        _, reference = max((fraction, rate) for rate, fraction, _, _ in timings)
+    else:
         return None, 0
-    most_observed, reference = max((fraction, rate) for rate, fraction, _, _ in timings)
+    most_observed = max(fraction for _, fraction, _, _ in timings)
     most_measured = max(round(measured or 0) for _, _, measured, _ in timings)
     legacy_references = []
     for rate, fraction, measured, elapsed in inclusive_timings:
-        if fraction > most_observed and measured and round(measured) > most_measured and elapsed is not None:
+        size = round(measured or 0)
+        if fraction > most_observed and size > most_measured and elapsed is not None:
             # Setup includes preparation before the test stage. Deduct it from
             # whole-run time, then cap the estimate at the original rate so time
             # spent outside the runner cannot inflate the legacy reference.
             execution_rate = min(rate, (elapsed - overhead) / measured)
             if execution_rate > 0:
-                legacy_references.append((fraction, execution_rate))
+                legacy_references.append((size, fraction, execution_rate))
     if legacy_references:
-        _, reference = max(legacy_references)
+        _, _, reference = max(legacy_references)
     # Apply a partial report's observed rate to the share it measured. Estimate the
     # rest from a more representative sample if there is one.
     rate = max(reference + (rate - reference) * fraction for rate, fraction, _, _ in timings)
@@ -399,14 +403,15 @@ class StrykerJsAdapter(MutationAdapter):
                 and not any(a.split("=", 1)[0] == "--plugins" for a in given)
                 and isinstance(plugins, list) and all(isinstance(p, str) and p and "," not in p for p in plugins)):
             selection["budget_plugins"] = plugins
-        files = {path: Path(src) / prefix / path for target in selection.get("targets") or []
-                 if (path := targets_module.split_span(target)[0]) and not path.startswith(("/", "..", "!"))
-                 and (Path(src) / prefix / path).is_file()}
-        if files and _literal_ranges(selection["targets"], files):
+        targets = selection.get("targets") or []
+        paths = {targets_module.split_span(target)[0] for target in targets}
+        files = {path: Path(src) / prefix / path for path in sorted(paths)
+                 if path and not path.startswith(("/", "..", "!")) and (Path(src) / prefix / path).is_file()}
+        if files and _literal_ranges(targets, files):
             selection["split_sources"] = {name: "%d %d" % posix_cksum(p.read_bytes()) for name, p in files.items()}
         planned = selection.pop("split_sources_expected", {})
         current = selection.get("split_sources") or {}
-        if planned and any(planned.get(path) != current.get(path) for path in files):
+        if planned and any(path not in current or current[path] != planned.get(path) for path in paths):
             raise UsageError("stryker-js: a source changed after split planning, run again")
         if planned:
             selection["split_sources_required"] = True

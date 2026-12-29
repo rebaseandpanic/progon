@@ -174,7 +174,7 @@ class BudgetAndResumeTest(unittest.TestCase):
 @unittest.skipUnless(shutil.which("sh") and shutil.which("awk") and shutil.which("cksum"), "the fragment runs in sh")
 class EventsRunnerTest(unittest.TestCase):
     def run_fragment(self, version="10.1.1", configs=None, prepared=None, made=None, args=(), refused=None,
-                     *, snapshot=None, command=None, no_split=False):
+                     *, snapshot=None, command=None, no_split=False, targets=()):
         directory = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, directory)
         for name in ("repo", "results/progon", "W", "bin"):
@@ -199,7 +199,7 @@ class EventsRunnerTest(unittest.TestCase):
         if snapshot is not None:
             for name, content in snapshot.items():
                 (self.repo / name).write_text(content)
-            selection = {"targets": [], "budget_disabled": no_split}
+            selection = {"targets": list(targets), "budget_disabled": no_split}
             adapter.snapshot_extras(profile, selection, self.repo)
         for name, text in (prepared or {}).items():  # what `prepare` left in workdir
             (directory / "repo" / name).parent.mkdir(parents=True, exist_ok=True)
@@ -288,6 +288,21 @@ class EventsRunnerTest(unittest.TestCase):
         reporters, channel = self.run_fragment(prepared={"stryker.config.json": '{"eventReporter": {"baseDir": "x"}}'})
         self.assertEqual(reporters, "json,progress-append-only")
         self.assertTrue(channel.startswith("disabled: the config stryker.config.json changed in prepare"))
+
+    def test_only_literal_selections_check_source_changes_for_split_history(self):
+        fixture = Path(__file__).parent / "fixtures/mutation/stryker-js/mutation.json"
+        snapshot = {"app.js": "x++;\n", "other.js": "y++;\n"}
+        for target, comparable in (("other.js", False), ("other*.js", None)):
+            with self.subTest(target=target):
+                self.run_fragment(snapshot=snapshot, targets=["app.js", target], prepared={"app.js": "x--;\n"})
+                report_dir = self.repo.parent / "results/stryker-js"
+                shutil.copyfile(fixture, report_dir / "mutation.json")
+
+                _, failures, mutation = StrykerJsAdapter().collect(report_dir, {}, {})
+
+                self.assertEqual(failures, [])
+                self.assertIsNotNone(mutation)
+                self.assertIs(mutation.get("work_comparable"), comparable)
 
 
 if __name__ == "__main__":

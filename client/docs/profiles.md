@@ -2114,6 +2114,8 @@ Each part is aimed at 60% of `timeout_seconds`. Most selections use at most four
 mutants on unchanged files, progon counts mutants within each selected range and may use more parts.
 It can divide a single file into contiguous line ranges while keeping a recorded mutant's entire span in
 one range. A region whose mutant spans overlap across every possible cut stays together.
+When a part relies on saved mutant spans, its selected sources must still match at snapshot time and after preparation.
+If a selected source changes or disappears, the part stops before running StrykerJS.
 One part left means one
 plain run. Without such a run, at most 2 parts, said so.
 Each run keeps the weight of its units in its `plan.json` (`work`) for the next estimate; a run with a unit whose weight was not known (`comparable: false`) is not used for it. A run (or
@@ -2132,7 +2134,8 @@ and line selections, `--split auto` uses the saved mutant counts and setup time 
 The reporter measures mutation execution separately when it has a completion or an observed stop time.
 The planner uses up to five comparable separate timings or budget projections. It keeps up to five legacy
 timings that include setup as a fallback. With partial separate timings, a legacy run that measured both a larger
-share of its plan and more mutants than any separate sample can estimate the unmeasured share. The planner
+share of its plan and more mutants than any separate sample can estimate the unmeasured share. Among qualifying
+legacy runs, the planner prefers the one that measured the most mutants, then the larger share of its plan. The planner
 subtracts the latest measured setup from the legacy run's whole duration, which includes preparation, and caps
 the result at the test-stage duration when available.
 The planner looks for both types of timing in up to 50 recent entries for the same project, kind and runner options.
@@ -2142,8 +2145,8 @@ When the observed setup leaves too little time for one estimated mutant, automat
 and warns to raise the timeout. When setup takes more time than it leaves for mutations, automatic splitting
 uses the default cap of four parts. An explicit part count is still used as given.
 When the planner has a more representative timing sample, a partial run's rate applies to the share it measured.
-The most complete comparable sample estimates the rest. A budget projection counts as a timing estimate for
-its full plan.
+Among separate timings, the planner estimates the remaining share from the sample covering the most mutants,
+then the largest fraction of its plan. A budget projection covers all mutants in its plan.
 The early check applies to the command runner, runs without test bail, and plans with one test per mutant
 when no mutation checker can discard work. Use `--no-split` to run a selection as given with a warning
 from available history.

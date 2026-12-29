@@ -2,13 +2,14 @@
 
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import cli, estimate, model, store
+from progon import cli, estimate, model, script, store
 from progon.adapters.gomutants import GomutantsAdapter
 from progon.adapters.stryker_js import StrykerJsAdapter
 from progon.adapters.stryker_net import posix_cksum
@@ -298,7 +299,7 @@ class PlanTest(unittest.TestCase):
     def stryker_history(self, name, source, statuses, elapsed, budget=None, *,
                         options=None, plan_size=None, work_comparable=True, first_line=1, target=None,
                         test_seconds=None, phase_timing=None, timed_out=False, kind="m"):
-        source_name = "large.ts"
+        source_name = source.name
         path = self.runs / name
         path.mkdir()
         store.write_json(path / "plan.json", {
@@ -497,6 +498,39 @@ class PlanTest(unittest.TestCase):
 
                 self.assertEqual(len(plan.selections), parts)
                 self.assertEqual(sum(work["weight"] for work in plan.works), 4)
+
+    def test_stryker_prefers_the_qualifying_legacy_timing_that_measured_more_mutants(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-broad-legacy", source, ["Killed"] * 90 + ["Pending"] * 10, 1030)
+        self.stryker_history("b-narrow-legacy", source, ["Killed"] * 2, 200, target="large.ts:1-2")
+        self.stryker_history("c-phase", source, ["Killed"] + ["Pending"] * 99, 165, phase_timing=(130, 35))
+
+        plan = self.stryker_plan(source, 1800, split=None)
+
+        # After deducting setup, the 90 measured mutants give 10 s each for the unmeasured share.
+        self.assertFalse(plan.grouped)
+        self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
+
+    def test_stryker_separate_reference_uses_sample_size_including_projected_mutants(self):
+        source = self.root / "large.ts"
+        cases = (
+            ("small measurement", 2, ["Killed"] * 2, {"phase_timing": (130, 1)}, 4),
+            ("small projection", 2, ["Pending"] * 2, {"budget": (0.5, 1670)}, 4),
+            ("full projection", 100, ["Pending"] * 100, {"budget": (0.5, 1670)}, 1),
+        )
+        for index, (case, size, statuses, timing, parts) in enumerate(cases):
+            with self.subTest(case=case):
+                source.write_text(f"x += {index};\n" * 100)
+                self.stryker_history(f"a-partial-{index}", source, ["Killed"] * 10 + ["Pending"] * 90,
+                                     480, phase_timing=(130, 350))
+                self.stryker_history(f"b-reference-{index}", source, statuses, 131,
+                                     target=f"large.ts:1-{size}", **timing)
+
+                plan = self.stryker_plan(source, 1800)
+
+                self.assertEqual(len(plan.selections), parts)
+                self.assertEqual(sum(work["weight"] for work in plan.works), 100)
 
     def test_stryker_split_estimate_counts_its_legacy_reference_in_run_evidence(self):
         source = self.root / "large.ts"
@@ -847,6 +881,59 @@ class PlanTest(unittest.TestCase):
         source.write_text("x--;\n" * 4)
         with self.assertRaises(UsageError):
             adapter.snapshot_extras(self.profile, plan.selections[0], self.root)
+
+    def test_stryker_rejects_missing_sources_only_in_the_parts_that_target_them(self):
+        source = self.root / "large.ts"
+        other = self.root / "other.ts"
+        for file in (source, other):
+            file.write_text("x++;\n" * 4)
+            self.stryker_history(file.stem, file, ["Killed"] * 4, 80)
+        plan = self.stryker_plan(source, 1800, split=2, targets=[source.name, other.name], files={other.name: other})
+        self.assertTrue(plan.grouped)
+        parts = {selection["targets"][0].split(":")[0]: selection for selection in plan.selections}
+        self.assertEqual(parts.keys(), {source.name, other.name})
+
+        snapshot = self.root / "snapshot"
+        snapshot.mkdir()
+        shutil.copyfile(source, snapshot / source.name)
+        adapter = StrykerJsAdapter()
+        self.profile.options = adapter.validate_options({}, lambda key, message: self.fail(message))
+        adapter.snapshot_extras(self.profile, parts[source.name], snapshot)
+        with self.assertRaises(UsageError):
+            adapter.snapshot_extras(self.profile, parts[other.name], snapshot)
+
+    @unittest.skipUnless(all(shutil.which(tool) for tool in ("sh", "awk", "cksum")), "the fragment runs in sh")
+    def test_stryker_split_stops_before_running_the_tool_when_prepare_changes_a_source(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 4)
+        self.stryker_history("previous", source, ["Killed"] * 4, 80)
+        plan = self.stryker_plan(source, 1800, split=2)
+        self.assertTrue(plan.grouped)
+
+        selection = plan.selections[0]
+        adapter = StrykerJsAdapter()
+        tool_marker = self.root / "tool-started"
+        self.profile.options = adapter.validate_options(
+            {"command": ["sh", "-c", 'touch "$1"', "stryker-stub", str(tool_marker)]},
+            lambda key, message: self.fail(message))
+        self.profile.cpu = 1
+        self.profile.memory_mib = 2048
+        paths = script.Paths(repo=str(self.root), results=str(self.root / "results"), scratch=str(self.root / "W"))
+        ctx = script.test_context(self.profile, "stryker-js", paths)
+        Path(paths.progon).mkdir(parents=True)
+        adapter.snapshot_extras(self.profile, selection, self.root)
+        fragment = adapter.test_fragment(self.profile, selection, ctx)
+
+        # Prepare has finished by the time the test fragment starts.
+        source.write_text("x--;\n" * 4)
+        runner = "\n".join(["set -u", "progon_progress() { cat; }", *script.PROGON_TOOL, fragment])
+        subprocess.run(["sh", "-c", runner], cwd=self.root, check=True, capture_output=True, timeout=60)
+
+        _, failures, mutation = adapter.collect(ctx.report_dir, self.profile.options, selection)
+        self.assertEqual([failure.get("cause") for failure in failures], ["mutation_split_source_changed"])
+        self.assertEqual(Path(ctx.exit_file).read_text().strip(), "1")
+        self.assertFalse(tool_marker.exists())
+        self.assertIsNone(mutation)
 
     def test_stryker_auto_requires_a_valid_remaining_budget_and_refusal_cause_for_setup(self):
         source = self.root / "large.ts"
