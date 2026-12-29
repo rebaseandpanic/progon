@@ -441,10 +441,14 @@ class PlanTest(unittest.TestCase):
         for index in range(5):
             self.stryker_history(f"z-legacy-{index}", source, ["Killed"] * 10, 3000)
         self.stryker_history("y-sixth-legacy", source, ["Killed"] * 10, 60_000)
-        for index in range(44):
+        for index in range(43):
             self.stryker_history(f"b-incomplete-{index}", source, ["Pending"], 10, plan_size=2)
-        self.stryker_history("a-outside-window", source, ["Pending"] * 10, 800, budget=(105, 1000))
+        self.stryker_history("a-phase-timing", source, ["Pending"] * 10, 800, budget=(105, 1000))
 
+        plan = self.stryker_plan(source, 1800)
+        self.assertEqual([work["weight"] for work in plan.works], [5, 5])
+
+        self.stryker_history("b-incomplete-extra", source, ["Pending"], 10, plan_size=2)
         self.assertEqual(len(self.stryker_plan(source, 1800).selections), 3)
 
     def test_stryker_retry_can_fill_its_legacy_fallback_past_the_search_window(self):
