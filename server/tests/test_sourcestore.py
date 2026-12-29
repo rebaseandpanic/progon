@@ -1135,6 +1135,27 @@ class DeadOperationTest(StoreTest):
                 self.assertEqual(sourcestore.estimate(self.ctx, self.fs()).inodes, 0 if expected else 1)
                 self.assertEqual(pinned.exists(), expected)
 
+    def test_pins_survive_an_ask_that_publishes_as_its_process_exits(self):
+        self.make()
+        pid = os.getpid()
+        self.site.ticks[pid] = "41"
+        marker, grant_path = self.grant(GID_A)
+        name = sourcestore.op_begin(self.ctx, self.site.root, GID_A, "op1", "ask",
+                                    marker, grant_path, provisional=True)
+        data = b"content available to the answered ask"
+        self.put(name, "op1", data)
+        self.assertEqual(sourcestore.pin(self.ctx, name, "op1", [sha(data)]), [])
+
+        def finish_ask(_pid):
+            grant = json.loads(grant_path.read_text())
+            grant["source_op"] = {"id": "op1", "state": "asked"}
+            store.write_json(grant_path, grant)
+            return None
+
+        with mock.patch.object(self.ctx, "process_ticks", side_effect=finish_ask):
+            self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
+        self.assertTrue((self.path / "pins" / name / sha(data)).exists())
+
 
     def test_a_marker_that_cannot_be_looked_at_or_a_writer_without_its_start_keeps_the_pins(self):
         def unreadable():

@@ -790,15 +790,17 @@ def _dead(ctx, record):
             and record.get("op") != getattr(_taken, "op", None):
         return True
     if record.get("kind") == "ask":
+        asker = record.get("asker_pid")
+        # A successful ask publishes under the grant lock, independently of this scan's store lock.
+        asker_gone = asker is not None and not writer_may_live(ctx, asker, record.get("asker_start_ticks"))
         grant_path = record.get("grant_path")
         grant = imagestore.read_json(grant_path) if isinstance(grant_path, str) else None
         if isinstance(grant, dict):
             if _grant_over(ctx, grant):
                 return True
-            asker = record.get("asker_pid")
             current = grant.get("source_op")
             published = isinstance(current, dict) and current.get("id") == record["op"]
-            if asker is not None and not published and not writer_may_live(ctx, asker, record.get("asker_start_ticks")):
+            if asker_gone and not published:
                 return True
     return False
 
