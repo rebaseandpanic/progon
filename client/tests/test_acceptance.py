@@ -1271,6 +1271,22 @@ class KeptEvidenceTest(HistoryCase):
         with self.assertRaises(ValueError):
             self.keep("run", broken)
 
+    def test_a_group_with_a_malformed_report_keeps_its_cache_entry(self):
+        for independent in (False, True):
+            with self.subTest(independent=independent):
+                group_id = "demo-independent" if independent else "demo-split"
+                directory = self.runs.group(group_id, [("finished", [numbered(1, "Killed")], "full"),
+                                                        ("finished", [], "full")], independent=independent)
+                path = self.runs.config.runs_dir / (group_id + "-p2") / "report.json"
+                report = model.read_report(path)
+                report["mutation"]["mutants"] = [{}]
+                model.write_report(path, report)
+
+                with self.assertRaises(ValueError):
+                    self.keep("group", directory)
+
+                self.assertFalse(self.evidence_file().exists())
+
     def test_a_run_the_cleanup_removes_while_it_is_read_is_left_to_what_was_kept(self):
         accepted = dated(1, T0)
         bare = self.finished_run("demo-o", T0 + 20, [dict(numbered(1, "Survived"), fingerprint=None)])
