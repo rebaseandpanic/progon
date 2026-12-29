@@ -41,7 +41,7 @@ OPEN_RE = re.compile(r"^(?P<desc>\S.*?) \.\.\. ?(?P<noise>.*)$")
 # The result alone on a line: the test wrote to the stream between its name and its result.
 BARE_RESULT_RE = re.compile(r"^(?P<result>ok|FAIL|ERROR|skipped (?P<reason>'.*'|\".*\")|expected failure|unexpected success)$")
 # A test with a docstring is printed as two lines: `test_x (mod.Class.test_x)`, then `First docstring line ... ok`.
-HEADER_RE = re.compile(r"^\S+ \([\w.]+\)$")
+HEADER_RE = re.compile(r"^\S+ \((?:[\w.]|<locals>)+\)$")
 # So is a subtest of such a test, its header indented: `  test_x (mod.Class.test_x) [b] (i=2)`, then the docstring's
 # first line with the result, not indented.
 SUB_HEADER_RE = re.compile(r"^\s+(\S+ \([\w.]+\)(?: .*)?)$")
@@ -657,6 +657,17 @@ def _with_capture(message, body):
     return message
 
 
+def _qualified_header(desc):
+    """A test or fixture description that can start a new test while another is open."""
+    if not desc or not HEADER_RE.fullmatch(desc):
+        return False
+    name, _, target = desc.partition(" (")
+    if name in FIXTURE_NAMES or name == "unittest.case.FunctionTestCase":
+        return True
+    parts = target[:-1].split(".")
+    return len(parts) > 1 and all(part.isidentifier() or part == "<locals>" for part in parts)
+
+
 def parse_stream(text, by_module=False, facts=None):
     """unittest verbose stream → tests. With `by_module` (discover mode) the suite is each test's module. `facts`
     (read_facts): a failure's message and place as unittest held them, where progon's runner recorded them; the
@@ -685,7 +696,6 @@ def parse_stream(text, by_module=False, facts=None):
             continue
         results = []  # (description, result, skip reason, indented, named by its own id)
         open_desc = None
-        open_sure = False
         header = None
         sub_header = None  # the indented header of a subtest of a test with a docstring
         sub_open = None  # such a subtest whose result follows its output
@@ -696,7 +706,7 @@ def parse_stream(text, by_module=False, facts=None):
             stripped = line.strip()
             match = RESULT_RE.match(stripped)
             bare = None if match else (BARE_RESULT_RE.match(stripped) if open_desc is not None
-                                       and not line.startswith(" ") else None)
+                                       and not line.startswith((" ", "\t")) else None)
             if match or bare:
                 indented = line.startswith(" ")
                 if match:
@@ -732,10 +742,17 @@ def parse_stream(text, by_module=False, facts=None):
                 continue
             if opened:
                 desc = opened.group("desc")
-                if header is not None and _test_id(desc) is None:
-                    desc = header
+                if not _qualified_header(desc):
+                    if _qualified_header(header):
+                        desc = header
+                    elif _qualified_header(open_desc) and open_desc not in sub_parents:
+                        # The ellipsis can be output of the open test. A parent with subtest
+                        # results can already be finished without a result line of its own.
+                        header = None
+                        continue
+                    elif header is not None and _test_id(desc) is None:
+                        desc = header
                 open_desc = desc
-                open_sure = header is None and _test_id(desc) is not None
                 header = None
                 continue
             if HEADER_RE.match(line):
@@ -762,7 +779,7 @@ def parse_stream(text, by_module=False, facts=None):
                 status = model.PASSED
             elif result.startswith("skipped"):
                 status = model.SKIPPED
-                message = (reason or "").strip("'\"") or None
+                message = reason[1:-1] or None  # remove the enclosing quotes from unittest's display
             else:
                 status = model.FAILED
                 kind, body = details.get(_detail_key(desc), details.get(name, (None, [])))

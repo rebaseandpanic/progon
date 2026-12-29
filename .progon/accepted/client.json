@@ -1489,15 +1489,59 @@
       "run": "client-mutation-20261229-031254-33e3"
     },
     {
-      "date": "2026-12-29T05:14:38Z",
-      "digest": "sha256:0290f0969dfe9b02182777d50fb1d63305fcd1cb3f7862aeae41dba80303f5f9",
+      "date": "2026-12-29T06:55:32Z",
+      "digest": "sha256:5e09b7a83302790e095061bd6f7c948ca39bb3f74a6810d490ac45db59153f4a",
       "fingerprint": {
         "file": "progon/adapters/python.py",
         "format": 1,
         "kind": "mutation",
         "place": {
           "area": {
-            "digest": "sha256:3f198b12bfe2a19437a20b4a09f35d88505d39b74255f5131a899e129c5b529c",
+            "digest": "sha256:1f19b77e74fc33bff35602a50a947cdebae052a1a9b14d1f797893aaca9648fb",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    name, _, target = desc.partition(\" (\")",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 4,
+            "whole_lines": true
+          },
+          "replacement": "    name, _, target = desc.rpartition(\" (\")",
+          "scope": "progon.adapters.python.x__qualified_header",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r5e09b7a83302790e095061bd6f7c948ca39bb3f74a6810d490ac45db59153f4a",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 664,
+        "mutator": "mutmut",
+        "replacement": "    name, _, target = desc.rpartition(\" (\")",
+        "source": "    name, _, target = desc.partition(\" (\")"
+      },
+      "reason": "The anchored header pattern allows exactly one space followed by an opening parenthesis, so partition and rpartition return the same components for every accepted description.",
+      "run": "client-mutation-20261229-055412-895e"
+    },
+    {
+      "date": "2026-12-29T06:55:33Z",
+      "digest": "sha256:d2f27e600ec26ab33aade524609bc87240a5227c2ba16d617e5fd9af0e6c589d",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:e504e35840b04b404f24638c5e20f4b21fd229da753c7be787feff1d7c0c219e",
             "kind": "function",
             "path": []
           },
@@ -1521,115 +1565,27 @@
         "tool": "mutmut",
         "workdir": "."
       },
-      "id": "r0290f0969dfe9b02182777d50fb1d63305fcd1cb3f7862aeae41dba80303f5f9",
+      "id": "rd2f27e600ec26ab33aade524609bc87240a5227c2ba16d617e5fd9af0e6c589d",
       "readable": {
         "file": "progon/adapters/python.py",
-        "line": 684,
+        "line": 695,
         "mutator": "mutmut",
         "replacement": "                       executed=sum(2 for t in from_records if t[\"status\"] != model.SKIPPED), by_module=by_module)",
         "source": "                       executed=sum(1 for t in from_records if t[\"status\"] != model.SKIPPED), by_module=by_module)"
       },
-      "reason": "The adapter only tests whether the executed count is zero. This change still yields zero exactly when no test executed.",
-      "run": "client-mutation-20261229-044014-da25"
+      "reason": "Block finalization only checks whether the executed count equals zero. Each change preserves that predicate for all combinations of skipped and executed outcomes.",
+      "run": "client-mutation-20261229-055412-895e"
     },
     {
-      "date": "2026-12-29T05:14:39Z",
-      "digest": "sha256:7fc152d3cbf27961a8674e2a2a3d6979086ef1afa00a0b847bda433a3f178ae0",
+      "date": "2026-12-29T06:55:34Z",
+      "digest": "sha256:17c1de9c7b2135164658f2b9177f7755186c5d4d52f736b45a039f180e30e4c3",
       "fingerprint": {
         "file": "progon/adapters/python.py",
         "format": 1,
         "kind": "mutation",
         "place": {
           "area": {
-            "digest": "sha256:3f198b12bfe2a19437a20b4a09f35d88505d39b74255f5131a899e129c5b529c",
-            "kind": "function",
-            "path": []
-          },
-          "format": 1,
-          "fragment": "        open_sure = False",
-          "gaps": [],
-          "mutator": "mutmut",
-          "position": {
-            "line": 28,
-            "whole_lines": true
-          },
-          "replacement": "        open_sure = None",
-          "scope": "progon.adapters.python.x_parse_stream",
-          "tree": "progon/adapters/python.py"
-        },
-        "source": {
-          "dest": ".",
-          "name": "progon/adapters/python.py",
-          "repo": "../client"
-        },
-        "tool": "mutmut",
-        "workdir": "."
-      },
-      "id": "r7fc152d3cbf27961a8674e2a2a3d6979086ef1afa00a0b847bda433a3f178ae0",
-      "readable": {
-        "file": "progon/adapters/python.py",
-        "line": 688,
-        "mutator": "mutmut",
-        "replacement": "        open_sure = None",
-        "source": "        open_sure = False"
-      },
-      "reason": "The parser assigns open_sure but never reads it. This change cannot affect the reported results or timeout context.",
-      "run": "client-mutation-20261229-044014-da25"
-    },
-    {
-      "date": "2026-12-29T05:14:39Z",
-      "digest": "sha256:b8344443aaa9e29c91385fea8369ae519614fabdd5c94d12c1253bd879d38fe2",
-      "fingerprint": {
-        "file": "progon/adapters/python.py",
-        "format": 1,
-        "kind": "mutation",
-        "place": {
-          "area": {
-            "digest": "sha256:3f198b12bfe2a19437a20b4a09f35d88505d39b74255f5131a899e129c5b529c",
-            "kind": "function",
-            "path": []
-          },
-          "format": 1,
-          "fragment": "        open_sure = False",
-          "gaps": [],
-          "mutator": "mutmut",
-          "position": {
-            "line": 28,
-            "whole_lines": true
-          },
-          "replacement": "        open_sure = True",
-          "scope": "progon.adapters.python.x_parse_stream",
-          "tree": "progon/adapters/python.py"
-        },
-        "source": {
-          "dest": ".",
-          "name": "progon/adapters/python.py",
-          "repo": "../client"
-        },
-        "tool": "mutmut",
-        "workdir": "."
-      },
-      "id": "rb8344443aaa9e29c91385fea8369ae519614fabdd5c94d12c1253bd879d38fe2",
-      "readable": {
-        "file": "progon/adapters/python.py",
-        "line": 688,
-        "mutator": "mutmut",
-        "replacement": "        open_sure = True",
-        "source": "        open_sure = False"
-      },
-      "reason": "The parser assigns open_sure but never reads it. This change cannot affect the reported results or timeout context.",
-      "run": "client-mutation-20261229-044014-da25"
-    },
-    {
-      "date": "2026-12-29T05:14:41Z",
-      "digest": "sha256:793b0e144cec647385720397e9d44030a7f0cc659f22dfd24c3b410a45f78970",
-      "fingerprint": {
-        "file": "progon/adapters/python.py",
-        "format": 1,
-        "kind": "mutation",
-        "place": {
-          "area": {
-            "digest": "sha256:3f198b12bfe2a19437a20b4a09f35d88505d39b74255f5131a899e129c5b529c",
+            "digest": "sha256:e504e35840b04b404f24638c5e20f4b21fd229da753c7be787feff1d7c0c219e",
             "kind": "function",
             "path": []
           },
@@ -1638,7 +1594,7 @@
           "gaps": [],
           "mutator": "mutmut",
           "position": {
-            "line": 38,
+            "line": 37,
             "whole_lines": true
           },
           "replacement": "            bare = None if (match) and False else (BARE_RESULT_RE.match(stripped) if open_desc is not None",
@@ -1653,27 +1609,27 @@
         "tool": "mutmut",
         "workdir": "."
       },
-      "id": "r793b0e144cec647385720397e9d44030a7f0cc659f22dfd24c3b410a45f78970",
+      "id": "r17c1de9c7b2135164658f2b9177f7755186c5d4d52f736b45a039f180e30e4c3",
       "readable": {
         "file": "progon/adapters/python.py",
-        "line": 698,
+        "line": 708,
         "mutator": "mutmut",
         "replacement": "            bare = None if (match) and False else (BARE_RESULT_RE.match(stripped) if open_desc is not None",
         "source": "            bare = None if match else (BARE_RESULT_RE.match(stripped) if open_desc is not None"
       },
-      "reason": "The complete result match takes precedence when present. Evaluating the bare pattern then does not affect the result because its value is unused.",
-      "run": "client-mutation-20261229-044014-da25"
+      "reason": "The complete result match still takes precedence. Evaluating the bare expression as well does not change parsing when a complete match exists.",
+      "run": "client-mutation-20261229-055412-895e"
     },
     {
-      "date": "2026-12-29T05:14:42Z",
-      "digest": "sha256:662954e7136159616d5888d3cf22425bb26e86a479873e97b1f294a7874984ed",
+      "date": "2026-12-29T06:55:35Z",
+      "digest": "sha256:a6c773e2f718c4bee2331c430929cf2aee32792f6abbe5ba403fa30aa86fe748",
       "fingerprint": {
         "file": "progon/adapters/python.py",
         "format": 1,
         "kind": "mutation",
         "place": {
           "area": {
-            "digest": "sha256:3f198b12bfe2a19437a20b4a09f35d88505d39b74255f5131a899e129c5b529c",
+            "digest": "sha256:e504e35840b04b404f24638c5e20f4b21fd229da753c7be787feff1d7c0c219e",
             "kind": "function",
             "path": []
           },
@@ -1682,7 +1638,7 @@
           "gaps": [],
           "mutator": "mutmut",
           "position": {
-            "line": 54,
+            "line": 53,
             "whole_lines": true
           },
           "replacement": "                        sure = None",
@@ -1697,203 +1653,27 @@
         "tool": "mutmut",
         "workdir": "."
       },
-      "id": "r662954e7136159616d5888d3cf22425bb26e86a479873e97b1f294a7874984ed",
+      "id": "ra6c773e2f718c4bee2331c430929cf2aee32792f6abbe5ba403fa30aa86fe748",
       "readable": {
         "file": "progon/adapters/python.py",
-        "line": 714,
+        "line": 724,
         "mutator": "mutmut",
         "replacement": "                        sure = None",
         "source": "                        sure = False"
       },
-      "reason": "The parser uses sure only as a truth value when matching a failure fact or deciding whether the result has a certain ID. None and False take the same paths.",
-      "run": "client-mutation-20261229-044014-da25"
+      "reason": "The certainty value is used only for truth tests when attaching a failure fact or normalized ID. None and False take the same paths.",
+      "run": "client-mutation-20261229-055412-895e"
     },
     {
-      "date": "2026-12-29T05:14:39Z",
-      "digest": "sha256:11e223833f4f1537af19e74242daad986b6f8c5cb583f4595a3c6f437fb6cd3d",
+      "date": "2026-12-29T06:55:37Z",
+      "digest": "sha256:91986907da1f26519f5cca98742a0a58daf3b88e618933caac461e47b695e357",
       "fingerprint": {
         "file": "progon/adapters/python.py",
         "format": 1,
         "kind": "mutation",
         "place": {
           "area": {
-            "digest": "sha256:3f198b12bfe2a19437a20b4a09f35d88505d39b74255f5131a899e129c5b529c",
-            "kind": "function",
-            "path": []
-          },
-          "format": 1,
-          "fragment": "                open_sure = header is None and _test_id(desc) is not None",
-          "gaps": [],
-          "mutator": "mutmut",
-          "position": {
-            "line": 78,
-            "whole_lines": true
-          },
-          "replacement": "                open_sure = header is not None and _test_id(desc) is not None",
-          "scope": "progon.adapters.python.x_parse_stream",
-          "tree": "progon/adapters/python.py"
-        },
-        "source": {
-          "dest": ".",
-          "name": "progon/adapters/python.py",
-          "repo": "../client"
-        },
-        "tool": "mutmut",
-        "workdir": "."
-      },
-      "id": "r11e223833f4f1537af19e74242daad986b6f8c5cb583f4595a3c6f437fb6cd3d",
-      "readable": {
-        "file": "progon/adapters/python.py",
-        "line": 738,
-        "mutator": "mutmut",
-        "replacement": "                open_sure = header is not None and _test_id(desc) is not None",
-        "source": "                open_sure = header is None and _test_id(desc) is not None"
-      },
-      "reason": "The parser assigns open_sure but never reads it. This change cannot affect the reported results or timeout context.",
-      "run": "client-mutation-20261229-044014-da25"
-    },
-    {
-      "date": "2026-12-29T05:14:39Z",
-      "digest": "sha256:1fa8204dc97264b0e3d5bfcb80a432274719957b0af12c2fcae0aba4622a046c",
-      "fingerprint": {
-        "file": "progon/adapters/python.py",
-        "format": 1,
-        "kind": "mutation",
-        "place": {
-          "area": {
-            "digest": "sha256:3f198b12bfe2a19437a20b4a09f35d88505d39b74255f5131a899e129c5b529c",
-            "kind": "function",
-            "path": []
-          },
-          "format": 1,
-          "fragment": "                open_sure = header is None and _test_id(desc) is not None",
-          "gaps": [],
-          "mutator": "mutmut",
-          "position": {
-            "line": 78,
-            "whole_lines": true
-          },
-          "replacement": "                open_sure = None",
-          "scope": "progon.adapters.python.x_parse_stream",
-          "tree": "progon/adapters/python.py"
-        },
-        "source": {
-          "dest": ".",
-          "name": "progon/adapters/python.py",
-          "repo": "../client"
-        },
-        "tool": "mutmut",
-        "workdir": "."
-      },
-      "id": "r1fa8204dc97264b0e3d5bfcb80a432274719957b0af12c2fcae0aba4622a046c",
-      "readable": {
-        "file": "progon/adapters/python.py",
-        "line": 738,
-        "mutator": "mutmut",
-        "replacement": "                open_sure = None",
-        "source": "                open_sure = header is None and _test_id(desc) is not None"
-      },
-      "reason": "The parser assigns open_sure but never reads it. This change cannot affect the reported results or timeout context.",
-      "run": "client-mutation-20261229-044014-da25"
-    },
-    {
-      "date": "2026-12-29T05:14:39Z",
-      "digest": "sha256:aabaae3813217fe6fe3ff9283fa519563b05480c687798ba1df3dd88d91aa9d5",
-      "fingerprint": {
-        "file": "progon/adapters/python.py",
-        "format": 1,
-        "kind": "mutation",
-        "place": {
-          "area": {
-            "digest": "sha256:3f198b12bfe2a19437a20b4a09f35d88505d39b74255f5131a899e129c5b529c",
-            "kind": "function",
-            "path": []
-          },
-          "format": 1,
-          "fragment": "                open_sure = header is None and _test_id(desc) is not None",
-          "gaps": [],
-          "mutator": "mutmut",
-          "position": {
-            "line": 78,
-            "whole_lines": true
-          },
-          "replacement": "                open_sure = header is None and _test_id(desc) is None",
-          "scope": "progon.adapters.python.x_parse_stream",
-          "tree": "progon/adapters/python.py"
-        },
-        "source": {
-          "dest": ".",
-          "name": "progon/adapters/python.py",
-          "repo": "../client"
-        },
-        "tool": "mutmut",
-        "workdir": "."
-      },
-      "id": "raabaae3813217fe6fe3ff9283fa519563b05480c687798ba1df3dd88d91aa9d5",
-      "readable": {
-        "file": "progon/adapters/python.py",
-        "line": 738,
-        "mutator": "mutmut",
-        "replacement": "                open_sure = header is None and _test_id(desc) is None",
-        "source": "                open_sure = header is None and _test_id(desc) is not None"
-      },
-      "reason": "The parser assigns open_sure but never reads it. This change cannot affect the reported results or timeout context.",
-      "run": "client-mutation-20261229-044014-da25"
-    },
-    {
-      "date": "2026-12-29T05:14:39Z",
-      "digest": "sha256:fe9aa26e1c654a9012d5bf17be1a128d7e1905b7f8858e25054e5fd1278708e4",
-      "fingerprint": {
-        "file": "progon/adapters/python.py",
-        "format": 1,
-        "kind": "mutation",
-        "place": {
-          "area": {
-            "digest": "sha256:3f198b12bfe2a19437a20b4a09f35d88505d39b74255f5131a899e129c5b529c",
-            "kind": "function",
-            "path": []
-          },
-          "format": 1,
-          "fragment": "                open_sure = header is None and _test_id(desc) is not None",
-          "gaps": [],
-          "mutator": "mutmut",
-          "position": {
-            "line": 78,
-            "whole_lines": true
-          },
-          "replacement": "                open_sure = header is None or _test_id(desc) is not None",
-          "scope": "progon.adapters.python.x_parse_stream",
-          "tree": "progon/adapters/python.py"
-        },
-        "source": {
-          "dest": ".",
-          "name": "progon/adapters/python.py",
-          "repo": "../client"
-        },
-        "tool": "mutmut",
-        "workdir": "."
-      },
-      "id": "rfe9aa26e1c654a9012d5bf17be1a128d7e1905b7f8858e25054e5fd1278708e4",
-      "readable": {
-        "file": "progon/adapters/python.py",
-        "line": 738,
-        "mutator": "mutmut",
-        "replacement": "                open_sure = header is None or _test_id(desc) is not None",
-        "source": "                open_sure = header is None and _test_id(desc) is not None"
-      },
-      "reason": "The parser assigns open_sure but never reads it. This change cannot affect the reported results or timeout context.",
-      "run": "client-mutation-20261229-044014-da25"
-    },
-    {
-      "date": "2026-12-29T05:14:43Z",
-      "digest": "sha256:315ffdc2d0932a48909b2e88869ad57a33f03d0a48fcb99222333fb5e26e13a5",
-      "fingerprint": {
-        "file": "progon/adapters/python.py",
-        "format": 1,
-        "kind": "mutation",
-        "place": {
-          "area": {
-            "digest": "sha256:3f198b12bfe2a19437a20b4a09f35d88505d39b74255f5131a899e129c5b529c",
+            "digest": "sha256:e504e35840b04b404f24638c5e20f4b21fd229da753c7be787feff1d7c0c219e",
             "kind": "function",
             "path": []
           },
@@ -1902,7 +1682,7 @@
           "gaps": [],
           "mutator": "mutmut",
           "position": {
-            "line": 100,
+            "line": 106,
             "whole_lines": true
           },
           "replacement": "            message = trace = file_path = line_no = \"\"",
@@ -1917,39 +1697,39 @@
         "tool": "mutmut",
         "workdir": "."
       },
-      "id": "r315ffdc2d0932a48909b2e88869ad57a33f03d0a48fcb99222333fb5e26e13a5",
+      "id": "r91986907da1f26519f5cca98742a0a58daf3b88e618933caac461e47b695e357",
       "readable": {
         "file": "progon/adapters/python.py",
-        "line": 760,
+        "line": 777,
         "mutator": "mutmut",
         "replacement": "            message = trace = file_path = line_no = \"\"",
         "source": "            message = trace = file_path = line_no = None"
       },
-      "reason": "The normalized record omits fields initialized to either None or an empty string. Actual test messages, traces and locations are assigned by the same paths.",
-      "run": "client-mutation-20261229-044014-da25"
+      "reason": "The test record omits fields initialized to either None or an empty string, while actual messages, traces and locations are assigned by the same paths.",
+      "run": "client-mutation-20261229-055412-895e"
     },
     {
-      "date": "2026-12-29T05:14:44Z",
-      "digest": "sha256:5af37db6f5fd9d1de5201c9e6c39ff2e6c625d992f3fe02ad5e3098b367b1982",
+      "date": "2026-12-29T06:55:38Z",
+      "digest": "sha256:5ccfb6360ea92c67c60ca70245d67620467f5e2d6baa2bd7ea16484c5d0e8e29",
       "fingerprint": {
         "file": "progon/adapters/python.py",
         "format": 1,
         "kind": "mutation",
         "place": {
           "area": {
-            "digest": "sha256:3f198b12bfe2a19437a20b4a09f35d88505d39b74255f5131a899e129c5b529c",
+            "digest": "sha256:e504e35840b04b404f24638c5e20f4b21fd229da753c7be787feff1d7c0c219e",
             "kind": "function",
             "path": []
           },
           "format": 1,
-          "fragment": "                message = (reason or \"\").strip(\"'\\\"\") or None",
+          "fragment": "                    message = \"unexpected success\"",
           "gaps": [],
           "mutator": "mutmut",
           "position": {
-            "line": 105,
+            "line": 121,
             "whole_lines": true
           },
-          "replacement": "                message = (reason or \"XXXX\").strip(\"'\\\"\") or None",
+          "replacement": "                    message = \"UNEXPECTED SUCCESS\"",
           "scope": "progon.adapters.python.x_parse_stream",
           "tree": "progon/adapters/python.py"
         },
@@ -1961,27 +1741,71 @@
         "tool": "mutmut",
         "workdir": "."
       },
-      "id": "r5af37db6f5fd9d1de5201c9e6c39ff2e6c625d992f3fe02ad5e3098b367b1982",
+      "id": "r5ccfb6360ea92c67c60ca70245d67620467f5e2d6baa2bd7ea16484c5d0e8e29",
       "readable": {
         "file": "progon/adapters/python.py",
-        "line": 765,
+        "line": 792,
         "mutator": "mutmut",
-        "replacement": "                message = (reason or \"XXXX\").strip(\"'\\\"\") or None",
-        "source": "                message = (reason or \"\").strip(\"'\\\"\") or None"
+        "replacement": "                    message = \"UNEXPECTED SUCCESS\"",
+        "source": "                    message = \"unexpected success\""
       },
-      "reason": "The only result classified as skipped includes a captured reason with both quote delimiters, so the captured string is truthy even for an empty reason.",
-      "run": "client-mutation-20261229-044014-da25"
+      "reason": "Only the capitalization or decoration of the unexpected-success explanation changes. Its failure status and raw outcome remain available and the diagnostic is still present.",
+      "run": "client-mutation-20261229-055412-895e"
     },
     {
-      "date": "2026-12-29T05:14:38Z",
-      "digest": "sha256:42b55d2e0a8a1670a0bca6d301f7ab497007f195a3d5da82ee7a57022fcf603b",
+      "date": "2026-12-29T06:55:38Z",
+      "digest": "sha256:7f6b551e40c083b85aa70ad23f3f335750bc5dfbfbbbbf5c6ee85c55ff6eac21",
       "fingerprint": {
         "file": "progon/adapters/python.py",
         "format": 1,
         "kind": "mutation",
         "place": {
           "area": {
-            "digest": "sha256:3f198b12bfe2a19437a20b4a09f35d88505d39b74255f5131a899e129c5b529c",
+            "digest": "sha256:e504e35840b04b404f24638c5e20f4b21fd229da753c7be787feff1d7c0c219e",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    message = \"unexpected success\"",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 121,
+            "whole_lines": true
+          },
+          "replacement": "                    message = \"XXunexpected successXX\"",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r7f6b551e40c083b85aa70ad23f3f335750bc5dfbfbbbbf5c6ee85c55ff6eac21",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 792,
+        "mutator": "mutmut",
+        "replacement": "                    message = \"XXunexpected successXX\"",
+        "source": "                    message = \"unexpected success\""
+      },
+      "reason": "Only the capitalization or decoration of the unexpected-success explanation changes. Its failure status and raw outcome remain available and the diagnostic is still present.",
+      "run": "client-mutation-20261229-055412-895e"
+    },
+    {
+      "date": "2026-12-29T06:55:33Z",
+      "digest": "sha256:414a1fe5cef6c8638d7e87b0a080b8d524f407de5ae275a53032931ceb103cb8",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:e504e35840b04b404f24638c5e20f4b21fd229da753c7be787feff1d7c0c219e",
             "kind": "function",
             "path": []
           },
@@ -1990,7 +1814,7 @@
           "gaps": [],
           "mutator": "mutmut",
           "position": {
-            "line": 117,
+            "line": 123,
             "whole_lines": true
           },
           "replacement": "                executed -= 1",
@@ -2005,27 +1829,27 @@
         "tool": "mutmut",
         "workdir": "."
       },
-      "id": "r42b55d2e0a8a1670a0bca6d301f7ab497007f195a3d5da82ee7a57022fcf603b",
+      "id": "r414a1fe5cef6c8638d7e87b0a080b8d524f407de5ae275a53032931ceb103cb8",
       "readable": {
         "file": "progon/adapters/python.py",
-        "line": 777,
+        "line": 794,
         "mutator": "mutmut",
         "replacement": "                executed -= 1",
         "source": "                executed += 1"
       },
-      "reason": "The adapter only tests whether the executed count is zero. This change still yields zero exactly when no test executed.",
-      "run": "client-mutation-20261229-044014-da25"
+      "reason": "Block finalization only checks whether the executed count equals zero. Each change preserves that predicate for all combinations of skipped and executed outcomes.",
+      "run": "client-mutation-20261229-055412-895e"
     },
     {
-      "date": "2026-12-29T05:14:38Z",
-      "digest": "sha256:5498ac7f2ff26abfc5bbc17e069484aba1020565881010c77453676ffa819465",
+      "date": "2026-12-29T06:55:33Z",
+      "digest": "sha256:5996e11934ea62a64bc5a346274b9638ebe1be9a446243a68d265a295a2b0128",
       "fingerprint": {
         "file": "progon/adapters/python.py",
         "format": 1,
         "kind": "mutation",
         "place": {
           "area": {
-            "digest": "sha256:3f198b12bfe2a19437a20b4a09f35d88505d39b74255f5131a899e129c5b529c",
+            "digest": "sha256:e504e35840b04b404f24638c5e20f4b21fd229da753c7be787feff1d7c0c219e",
             "kind": "function",
             "path": []
           },
@@ -2034,51 +1858,7 @@
           "gaps": [],
           "mutator": "mutmut",
           "position": {
-            "line": 117,
-            "whole_lines": true
-          },
-          "replacement": "                executed = 1",
-          "scope": "progon.adapters.python.x_parse_stream",
-          "tree": "progon/adapters/python.py"
-        },
-        "source": {
-          "dest": ".",
-          "name": "progon/adapters/python.py",
-          "repo": "../client"
-        },
-        "tool": "mutmut",
-        "workdir": "."
-      },
-      "id": "r5498ac7f2ff26abfc5bbc17e069484aba1020565881010c77453676ffa819465",
-      "readable": {
-        "file": "progon/adapters/python.py",
-        "line": 777,
-        "mutator": "mutmut",
-        "replacement": "                executed = 1",
-        "source": "                executed += 1"
-      },
-      "reason": "The adapter only tests whether the executed count is zero. This change still yields zero exactly when no test executed.",
-      "run": "client-mutation-20261229-044014-da25"
-    },
-    {
-      "date": "2026-12-29T05:14:38Z",
-      "digest": "sha256:8e75a52f844d7fb2445995fdfe19dcd0a32204dd80c98580b83700c74383f0ba",
-      "fingerprint": {
-        "file": "progon/adapters/python.py",
-        "format": 1,
-        "kind": "mutation",
-        "place": {
-          "area": {
-            "digest": "sha256:3f198b12bfe2a19437a20b4a09f35d88505d39b74255f5131a899e129c5b529c",
-            "kind": "function",
-            "path": []
-          },
-          "format": 1,
-          "fragment": "                executed += 1",
-          "gaps": [],
-          "mutator": "mutmut",
-          "position": {
-            "line": 117,
+            "line": 123,
             "whole_lines": true
           },
           "replacement": "                executed += 2",
@@ -2093,39 +1873,39 @@
         "tool": "mutmut",
         "workdir": "."
       },
-      "id": "r8e75a52f844d7fb2445995fdfe19dcd0a32204dd80c98580b83700c74383f0ba",
+      "id": "r5996e11934ea62a64bc5a346274b9638ebe1be9a446243a68d265a295a2b0128",
       "readable": {
         "file": "progon/adapters/python.py",
-        "line": 777,
+        "line": 794,
         "mutator": "mutmut",
         "replacement": "                executed += 2",
         "source": "                executed += 1"
       },
-      "reason": "The adapter only tests whether the executed count is zero. This change still yields zero exactly when no test executed.",
-      "run": "client-mutation-20261229-044014-da25"
+      "reason": "Block finalization only checks whether the executed count equals zero. Each change preserves that predicate for all combinations of skipped and executed outcomes.",
+      "run": "client-mutation-20261229-055412-895e"
     },
     {
-      "date": "2026-12-29T05:14:45Z",
-      "digest": "sha256:1b564aa0441b008ba7b614a28eee4bbe093b64a69024766268536682b0ec8484",
+      "date": "2026-12-29T06:55:33Z",
+      "digest": "sha256:d2be5f2ca6f9a894c196ef86ed3939cdc592db890f8972c85d085127cb06bfaf",
       "fingerprint": {
         "file": "progon/adapters/python.py",
         "format": 1,
         "kind": "mutation",
         "place": {
           "area": {
-            "digest": "sha256:3f198b12bfe2a19437a20b4a09f35d88505d39b74255f5131a899e129c5b529c",
+            "digest": "sha256:e504e35840b04b404f24638c5e20f4b21fd229da753c7be787feff1d7c0c219e",
             "kind": "function",
             "path": []
           },
           "format": 1,
-          "fragment": "                                        line=line_no, rawStatus=result.split(\" \", 1)[0], extra=extra or None))",
+          "fragment": "                executed += 1",
           "gaps": [],
           "mutator": "mutmut",
           "position": {
-            "line": 126,
+            "line": 123,
             "whole_lines": true
           },
-          "replacement": "                                        line=line_no, rawStatus=result.split(\" \", )[0], extra=extra or None))",
+          "replacement": "                executed = 1",
           "scope": "progon.adapters.python.x_parse_stream",
           "tree": "progon/adapters/python.py"
         },
@@ -2137,40 +1917,40 @@
         "tool": "mutmut",
         "workdir": "."
       },
-      "id": "r1b564aa0441b008ba7b614a28eee4bbe093b64a69024766268536682b0ec8484",
+      "id": "rd2be5f2ca6f9a894c196ef86ed3939cdc592db890f8972c85d085127cb06bfaf",
       "readable": {
         "file": "progon/adapters/python.py",
-        "line": 786,
+        "line": 794,
         "mutator": "mutmut",
-        "replacement": "                                        line=line_no, rawStatus=result.split(\" \", )[0], extra=extra or None))",
-        "source": "                                        line=line_no, rawStatus=result.split(\" \", 1)[0], extra=extra or None))"
+        "replacement": "                executed = 1",
+        "source": "                executed += 1"
       },
-      "reason": "The parser reports the first token of a matched unittest result. These split variants all return the same first token because the result starts at a non-whitespace character and any following text starts after an ASCII space.",
-      "run": "client-mutation-20261229-044014-da25"
+      "reason": "Block finalization only checks whether the executed count equals zero. Each change preserves that predicate for all combinations of skipped and executed outcomes.",
+      "run": "client-mutation-20261229-055412-895e"
     },
     {
-      "date": "2026-12-29T05:14:45Z",
-      "digest": "sha256:5cf7d2bdb1fedcd6605b0f552ce63c03aee6e537c8d9786a8ab3aa83e11cc79c",
+      "date": "2026-12-29T05:44:06Z",
+      "digest": "sha256:eb6a6e44d6b7e58515389dfcad282a1683242cf6fa215bee7818fe0127402ead",
       "fingerprint": {
         "file": "progon/adapters/python.py",
         "format": 1,
         "kind": "mutation",
         "place": {
           "area": {
-            "digest": "sha256:3f198b12bfe2a19437a20b4a09f35d88505d39b74255f5131a899e129c5b529c",
+            "digest": "sha256:04a13b892edfdb8ba7641034a267d2847e122148c389146d778bcc2a02323866",
             "kind": "function",
             "path": []
           },
           "format": 1,
-          "fragment": "                                        line=line_no, rawStatus=result.split(\" \", 1)[0], extra=extra or None))",
+          "fragment": "                                    message=\"unittest ran %d tests, progon read the result of %d: %d lost (the \"",
           "gaps": [],
           "mutator": "mutmut",
           "position": {
-            "line": 126,
+            "line": 6,
             "whole_lines": true
           },
-          "replacement": "                                        line=line_no, rawStatus=result.split(None, 1)[0], extra=extra or None))",
-          "scope": "progon.adapters.python.x_parse_stream",
+          "replacement": "                                    message=\"XXunittest ran %d tests, progon read the result of %d: %d lost (the XX\"",
+          "scope": "progon.adapters.python.x__block_end",
           "tree": "progon/adapters/python.py"
         },
         "source": {
@@ -2181,27 +1961,71 @@
         "tool": "mutmut",
         "workdir": "."
       },
-      "id": "r5cf7d2bdb1fedcd6605b0f552ce63c03aee6e537c8d9786a8ab3aa83e11cc79c",
+      "id": "reb6a6e44d6b7e58515389dfcad282a1683242cf6fa215bee7818fe0127402ead",
       "readable": {
         "file": "progon/adapters/python.py",
-        "line": 786,
+        "line": 798,
         "mutator": "mutmut",
-        "replacement": "                                        line=line_no, rawStatus=result.split(None, 1)[0], extra=extra or None))",
-        "source": "                                        line=line_no, rawStatus=result.split(\" \", 1)[0], extra=extra or None))"
+        "replacement": "                                    message=\"XXunittest ran %d tests, progon read the result of %d: %d lost (the XX\"",
+        "source": "                                    message=\"unittest ran %d tests, progon read the result of %d: %d lost (the \""
       },
-      "reason": "The parser reports the first token of a matched unittest result. These split variants all return the same first token because the result starts at a non-whitespace character and any following text starts after an ASCII space.",
-      "run": "client-mutation-20261229-044014-da25"
+      "reason": "The change decorates the count-mismatch explanation. The reported counts, the -b option, diagnostic output and machine status keep their meaning.",
+      "run": "client-mutation-20261229-052436-82a7"
     },
     {
-      "date": "2026-12-29T05:14:45Z",
-      "digest": "sha256:e6d3196b1d291cd02b979efb52961194ee2c9a5d023bb3a0bad9e64c3ceca256",
+      "date": "2026-12-29T05:44:06Z",
+      "digest": "sha256:837b366940cd663b2e045f78ab877cb937e7ffc964da2b2194472a8285d7d721",
       "fingerprint": {
         "file": "progon/adapters/python.py",
         "format": 1,
         "kind": "mutation",
         "place": {
           "area": {
-            "digest": "sha256:3f198b12bfe2a19437a20b4a09f35d88505d39b74255f5131a899e129c5b529c",
+            "digest": "sha256:04a13b892edfdb8ba7641034a267d2847e122148c389146d778bcc2a02323866",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                                    \"output of tests mixes into the result lines; run with args = [\\\"-b\\\"])\"",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 7,
+            "whole_lines": true
+          },
+          "replacement": "                                    \"XXoutput of tests mixes into the result lines; run with args = [\\\"-b\\\"])XX\"",
+          "scope": "progon.adapters.python.x__block_end",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r837b366940cd663b2e045f78ab877cb937e7ffc964da2b2194472a8285d7d721",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 799,
+        "mutator": "mutmut",
+        "replacement": "                                    \"XXoutput of tests mixes into the result lines; run with args = [\\\"-b\\\"])XX\"",
+        "source": "                                    \"output of tests mixes into the result lines; run with args = [\\\"-b\\\"])\""
+      },
+      "reason": "The change decorates the count-mismatch explanation. The reported counts, the -b option, diagnostic output and machine status keep their meaning.",
+      "run": "client-mutation-20261229-052436-82a7"
+    },
+    {
+      "date": "2026-12-29T06:55:39Z",
+      "digest": "sha256:10beb04429439229682d56da139e9f3c480d33d45dcced28c00bd8dc36e383d5",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:e504e35840b04b404f24638c5e20f4b21fd229da753c7be787feff1d7c0c219e",
             "kind": "function",
             "path": []
           },
@@ -2210,7 +2034,7 @@
           "gaps": [],
           "mutator": "mutmut",
           "position": {
-            "line": 126,
+            "line": 132,
             "whole_lines": true
           },
           "replacement": "                                        line=line_no, rawStatus=result.split(\" \", 2)[0], extra=extra or None))",
@@ -2225,16 +2049,544 @@
         "tool": "mutmut",
         "workdir": "."
       },
-      "id": "re6d3196b1d291cd02b979efb52961194ee2c9a5d023bb3a0bad9e64c3ceca256",
+      "id": "r10beb04429439229682d56da139e9f3c480d33d45dcced28c00bd8dc36e383d5",
       "readable": {
         "file": "progon/adapters/python.py",
-        "line": 786,
+        "line": 803,
         "mutator": "mutmut",
         "replacement": "                                        line=line_no, rawStatus=result.split(\" \", 2)[0], extra=extra or None))",
         "source": "                                        line=line_no, rawStatus=result.split(\" \", 1)[0], extra=extra or None))"
       },
-      "reason": "The parser reports the first token of a matched unittest result. These split variants all return the same first token because the result starts at a non-whitespace character and any following text starts after an ASCII space.",
-      "run": "client-mutation-20261229-044014-da25"
+      "reason": "The normalized raw status is the first token of the matched text. A matched result starts with its outcome word and separates any further text with an ASCII space, so these variants return the same token.",
+      "run": "client-mutation-20261229-055412-895e"
+    },
+    {
+      "date": "2026-12-29T06:55:39Z",
+      "digest": "sha256:12d2e9057c292aad6e9ad4c6f42c1a6e09314e3328483dd264dc8dab5d834e6e",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:e504e35840b04b404f24638c5e20f4b21fd229da753c7be787feff1d7c0c219e",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                                        line=line_no, rawStatus=result.split(\" \", 1)[0], extra=extra or None))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 132,
+            "whole_lines": true
+          },
+          "replacement": "                                        line=line_no, rawStatus=result.split(\" \", )[0], extra=extra or None))",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r12d2e9057c292aad6e9ad4c6f42c1a6e09314e3328483dd264dc8dab5d834e6e",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 803,
+        "mutator": "mutmut",
+        "replacement": "                                        line=line_no, rawStatus=result.split(\" \", )[0], extra=extra or None))",
+        "source": "                                        line=line_no, rawStatus=result.split(\" \", 1)[0], extra=extra or None))"
+      },
+      "reason": "The normalized raw status is the first token of the matched text. A matched result starts with its outcome word and separates any further text with an ASCII space, so these variants return the same token.",
+      "run": "client-mutation-20261229-055412-895e"
+    },
+    {
+      "date": "2026-12-29T06:55:39Z",
+      "digest": "sha256:65ffa69f06596db2cd31dad1af79cf9d597272aad587c1cb7f617ed08d80ac25",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:e504e35840b04b404f24638c5e20f4b21fd229da753c7be787feff1d7c0c219e",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                                        line=line_no, rawStatus=result.split(\" \", 1)[0], extra=extra or None))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 132,
+            "whole_lines": true
+          },
+          "replacement": "                                        line=line_no, rawStatus=result.split(None, 1)[0], extra=extra or None))",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r65ffa69f06596db2cd31dad1af79cf9d597272aad587c1cb7f617ed08d80ac25",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 803,
+        "mutator": "mutmut",
+        "replacement": "                                        line=line_no, rawStatus=result.split(None, 1)[0], extra=extra or None))",
+        "source": "                                        line=line_no, rawStatus=result.split(\" \", 1)[0], extra=extra or None))"
+      },
+      "reason": "The normalized raw status is the first token of the matched text. A matched result starts with its outcome word and separates any further text with an ASCII space, so these variants return the same token.",
+      "run": "client-mutation-20261229-055412-895e"
+    },
+    {
+      "date": "2026-12-29T05:44:09Z",
+      "digest": "sha256:30c8aa9f74028fdce71876ea0b4bc0869e64666a9082550300ad2a64edae87be",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:04a13b892edfdb8ba7641034a267d2847e122148c389146d778bcc2a02323866",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            name, message = \"(suite)\", \"the unittest suite exceeded its timeout\"",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 14,
+            "whole_lines": true
+          },
+          "replacement": "            name, message = \"(suite)\", \"THE UNITTEST SUITE EXCEEDED ITS TIMEOUT\"",
+          "scope": "progon.adapters.python.x__block_end",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r30c8aa9f74028fdce71876ea0b4bc0869e64666a9082550300ad2a64edae87be",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 806,
+        "mutator": "mutmut",
+        "replacement": "            name, message = \"(suite)\", \"THE UNITTEST SUITE EXCEEDED ITS TIMEOUT\"",
+        "source": "            name, message = \"(suite)\", \"the unittest suite exceeded its timeout\""
+      },
+      "reason": "The change is limited to timeout message presentation. It preserves the failure kind, timeout scope, test identity, active test when available and captured output.",
+      "run": "client-mutation-20261229-052436-82a7"
+    },
+    {
+      "date": "2026-12-29T05:44:09Z",
+      "digest": "sha256:82ba0da3fff09b1da03f25ba006343c1c504a85e22c880b209ad1570b1779554",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:04a13b892edfdb8ba7641034a267d2847e122148c389146d778bcc2a02323866",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            name, message = \"(suite)\", \"the unittest suite exceeded its timeout\"",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 14,
+            "whole_lines": true
+          },
+          "replacement": "            name, message = \"(suite)\", \"XXthe unittest suite exceeded its timeoutXX\"",
+          "scope": "progon.adapters.python.x__block_end",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r82ba0da3fff09b1da03f25ba006343c1c504a85e22c880b209ad1570b1779554",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 806,
+        "mutator": "mutmut",
+        "replacement": "            name, message = \"(suite)\", \"XXthe unittest suite exceeded its timeoutXX\"",
+        "source": "            name, message = \"(suite)\", \"the unittest suite exceeded its timeout\""
+      },
+      "reason": "The change is limited to timeout message presentation. It preserves the failure kind, timeout scope, test identity, active test when available and captured output.",
+      "run": "client-mutation-20261229-052436-82a7"
+    },
+    {
+      "date": "2026-12-29T05:44:09Z",
+      "digest": "sha256:a5c918dfb4e20f3ca58995e47a1298f27464d8e7c8c5459bad72cc6c5123908b",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:04a13b892edfdb8ba7641034a267d2847e122148c389146d778bcc2a02323866",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                message += \" (last active test: %s)\" % active",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 18,
+            "whole_lines": true
+          },
+          "replacement": "                message += \"XX (last active test: %s)XX\" % active",
+          "scope": "progon.adapters.python.x__block_end",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra5c918dfb4e20f3ca58995e47a1298f27464d8e7c8c5459bad72cc6c5123908b",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 810,
+        "mutator": "mutmut",
+        "replacement": "                message += \"XX (last active test: %s)XX\" % active",
+        "source": "                message += \" (last active test: %s)\" % active"
+      },
+      "reason": "The change is limited to timeout message presentation. It preserves the failure kind, timeout scope, test identity, active test when available and captured output.",
+      "run": "client-mutation-20261229-052436-82a7"
+    },
+    {
+      "date": "2026-12-29T05:44:09Z",
+      "digest": "sha256:15b754e22b25c12576af32e6ae9f190a93b37a7b2cb7a4a06d592812186f6407",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:04a13b892edfdb8ba7641034a267d2847e122148c389146d778bcc2a02323866",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            message = \"the file exceeded the per-file timeout\"",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 21,
+            "whole_lines": true
+          },
+          "replacement": "            message = \"XXthe file exceeded the per-file timeoutXX\"",
+          "scope": "progon.adapters.python.x__block_end",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r15b754e22b25c12576af32e6ae9f190a93b37a7b2cb7a4a06d592812186f6407",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 813,
+        "mutator": "mutmut",
+        "replacement": "            message = \"XXthe file exceeded the per-file timeoutXX\"",
+        "source": "            message = \"the file exceeded the per-file timeout\""
+      },
+      "reason": "The change is limited to timeout message presentation. It preserves the failure kind, timeout scope, test identity, active test when available and captured output.",
+      "run": "client-mutation-20261229-052436-82a7"
+    },
+    {
+      "date": "2026-12-29T05:44:09Z",
+      "digest": "sha256:28c47a006ab9a89c99db38c1331c88e5d7df19f487cb8bd905c66aa36b5c64a2",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:04a13b892edfdb8ba7641034a267d2847e122148c389146d778bcc2a02323866",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            message = \"the file exceeded the per-file timeout\"",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 21,
+            "whole_lines": true
+          },
+          "replacement": "            message = \"THE FILE EXCEEDED THE PER-FILE TIMEOUT\"",
+          "scope": "progon.adapters.python.x__block_end",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r28c47a006ab9a89c99db38c1331c88e5d7df19f487cb8bd905c66aa36b5c64a2",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 813,
+        "mutator": "mutmut",
+        "replacement": "            message = \"THE FILE EXCEEDED THE PER-FILE TIMEOUT\"",
+        "source": "            message = \"the file exceeded the per-file timeout\""
+      },
+      "reason": "The change is limited to timeout message presentation. It preserves the failure kind, timeout scope, test identity, active test when available and captured output.",
+      "run": "client-mutation-20261229-052436-82a7"
+    },
+    {
+      "date": "2026-12-29T05:44:09Z",
+      "digest": "sha256:58b7aca5e3d841f11127ca35622c6989cf7f6b4b7936ef7ba41d2acbf771cbf6",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:04a13b892edfdb8ba7641034a267d2847e122148c389146d778bcc2a02323866",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                message += \" while this test was running\"",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 23,
+            "whole_lines": true
+          },
+          "replacement": "                message += \" WHILE THIS TEST WAS RUNNING\"",
+          "scope": "progon.adapters.python.x__block_end",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r58b7aca5e3d841f11127ca35622c6989cf7f6b4b7936ef7ba41d2acbf771cbf6",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 815,
+        "mutator": "mutmut",
+        "replacement": "                message += \" WHILE THIS TEST WAS RUNNING\"",
+        "source": "                message += \" while this test was running\""
+      },
+      "reason": "The change is limited to timeout message presentation. It preserves the failure kind, timeout scope, test identity, active test when available and captured output.",
+      "run": "client-mutation-20261229-052436-82a7"
+    },
+    {
+      "date": "2026-12-29T05:44:09Z",
+      "digest": "sha256:f2355af856830e4d4e343cb5b763ad9de93fdf6e3678b27502225b14d63ced51",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:04a13b892edfdb8ba7641034a267d2847e122148c389146d778bcc2a02323866",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                message += \" while this test was running\"",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 23,
+            "whole_lines": true
+          },
+          "replacement": "                message += \"XX while this test was runningXX\"",
+          "scope": "progon.adapters.python.x__block_end",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rf2355af856830e4d4e343cb5b763ad9de93fdf6e3678b27502225b14d63ced51",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 815,
+        "mutator": "mutmut",
+        "replacement": "                message += \"XX while this test was runningXX\"",
+        "source": "                message += \" while this test was running\""
+      },
+      "reason": "The change is limited to timeout message presentation. It preserves the failure kind, timeout scope, test identity, active test when available and captured output.",
+      "run": "client-mutation-20261229-052436-82a7"
+    },
+    {
+      "date": "2026-12-29T05:44:10Z",
+      "digest": "sha256:fb2048fe01b435eb022575812402bcdff1d7db408d7d95c82b4299c036e75e24",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:04a13b892edfdb8ba7641034a267d2847e122148c389146d778bcc2a02323866",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        tests.append(model.new_test(\"(file)\", model.FAILED, [file], message=\"exit %d without a failed test\"",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 33,
+            "whole_lines": true
+          },
+          "replacement": "        tests.append(model.new_test(\"(file)\", model.FAILED, [file], message=\"XXexit %d without a failed testXX\"",
+          "scope": "progon.adapters.python.x__block_end",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rfb2048fe01b435eb022575812402bcdff1d7db408d7d95c82b4299c036e75e24",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 825,
+        "mutator": "mutmut",
+        "replacement": "        tests.append(model.new_test(\"(file)\", model.FAILED, [file], message=\"XXexit %d without a failed testXX\"",
+        "source": "        tests.append(model.new_test(\"(file)\", model.FAILED, [file], message=\"exit %d without a failed test\""
+      },
+      "reason": "Only the after-run explanation is decorated. Its exit number and the synthetic failure's status, owner and output remain available.",
+      "run": "client-mutation-20261229-052436-82a7"
+    },
+    {
+      "date": "2026-12-29T05:44:13Z",
+      "digest": "sha256:1f1fef325b1d02641214fd8d3eecd949063c87f5740f6d171cacfc3f54a15963",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:04a13b892edfdb8ba7641034a267d2847e122148c389146d778bcc2a02323866",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        tests.append(model.new_test(\"(file)\", model.SKIPPED, [file], message=\"no test executed in this file\",",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 36,
+            "whole_lines": true
+          },
+          "replacement": "        tests.append(model.new_test(\"(file)\", model.SKIPPED, [file], message=\"XXno test executed in this fileXX\",",
+          "scope": "progon.adapters.python.x__block_end",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r1f1fef325b1d02641214fd8d3eecd949063c87f5740f6d171cacfc3f54a15963",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 828,
+        "mutator": "mutmut",
+        "replacement": "        tests.append(model.new_test(\"(file)\", model.SKIPPED, [file], message=\"XXno test executed in this fileXX\",",
+        "source": "        tests.append(model.new_test(\"(file)\", model.SKIPPED, [file], message=\"no test executed in this file\","
+      },
+      "reason": "Only the no-tests explanation changes in casing or decoration. The skipped record retains its owner, name and no-tests status.",
+      "run": "client-mutation-20261229-052436-82a7"
+    },
+    {
+      "date": "2026-12-29T05:44:13Z",
+      "digest": "sha256:e1c8d6f63e44954239dcbdffd0943af461baf9957f16439d09f37bc75578020c",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:04a13b892edfdb8ba7641034a267d2847e122148c389146d778bcc2a02323866",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        tests.append(model.new_test(\"(file)\", model.SKIPPED, [file], message=\"no test executed in this file\",",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 36,
+            "whole_lines": true
+          },
+          "replacement": "        tests.append(model.new_test(\"(file)\", model.SKIPPED, [file], message=\"NO TEST EXECUTED IN THIS FILE\",",
+          "scope": "progon.adapters.python.x__block_end",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "re1c8d6f63e44954239dcbdffd0943af461baf9957f16439d09f37bc75578020c",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 828,
+        "mutator": "mutmut",
+        "replacement": "        tests.append(model.new_test(\"(file)\", model.SKIPPED, [file], message=\"NO TEST EXECUTED IN THIS FILE\",",
+        "source": "        tests.append(model.new_test(\"(file)\", model.SKIPPED, [file], message=\"no test executed in this file\","
+      },
+      "reason": "Only the no-tests explanation changes in casing or decoration. The skipped record retains its owner, name and no-tests status.",
+      "run": "client-mutation-20261229-052436-82a7"
     },
     {
       "date": "2026-12-29T04:11:33Z",

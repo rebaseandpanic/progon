@@ -345,6 +345,21 @@ never who a result is. A test the text names only by where its line stands (a do
 a result after output, a name that is no unittest header) is marked `extra.unsure`, and a baseline with such a test on
 either side cannot tell (see [model.md](model.md)).
 
+When a named test is open and has not printed a subtest result, ordinary
+ellipsis output such as `Connecting ... done` keeps it open, even after
+output like `worker (ready)`. A qualified unittest header can open the next
+test with or without a docstring. After subtest results the previous test
+may already be finished, so the text fallback also permits custom test
+descriptions. If an earlier result is missing, an unqualified custom
+description can be indistinguishable from output of that earlier test.
+Likewise, a dotted label can resemble an older unittest header, and
+`Connecting ... ok` can resemble a result appended to unterminated output.
+A bare result can finish an open test only if it starts at the left margin,
+and its identity after output remains unsure.
+
+For a skipped test read from the text, the message retains unittest's
+display of the reason, with just its enclosing quotes removed.
+
 The text is read back (`_traceback`): from the left, a section is a
 traceback header (or none, for an exception CPython prints without frames), its frames (the indented lines after
 it), its exception line and that exception's message. A chain line between empty lines (`raise ... from`, an
