@@ -2137,7 +2137,8 @@ timings that include setup as a fallback. With partial separate timings, a legac
 share of its plan and more mutants than any separate sample can estimate the unmeasured share. Among qualifying
 legacy runs, the planner prefers the one that measured the most mutants, then the larger share of its plan. The planner
 subtracts the latest measured setup from the legacy run's whole duration, which includes preparation, and caps
-the result at the test-stage duration when available.
+the result at the test-stage duration when available. With only legacy timings, the planner also prefers
+the sample that measured the most mutants, then the larger share of its plan.
 The planner looks for both types of timing in up to 50 recent entries for the same project, kind and runner options.
 It can keep looking for legacy timings when all five separate samples are partial. It reads further back when it
 still needs a complete plan for a selected range or has fewer than five comparable timing samples.

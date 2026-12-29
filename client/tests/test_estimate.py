@@ -514,6 +514,16 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(plan.grouped)
         self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
 
+    def test_stryker_legacy_only_reference_prefers_the_run_that_measured_more_mutants(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-broad-legacy", source, ["Killed"] * 10 + ["Pending"] * 90, 350)
+        self.stryker_history("b-narrow-legacy", source, ["Killed"] * 2, 2, target="large.ts:1-2")
+
+        plan = self.stryker_plan(source, 1800)
+
+        self.assertEqual([work["weight"] for work in plan.works], [25, 25, 25, 25])
+
     def test_stryker_separate_reference_uses_sample_size_including_projected_mutants(self):
         source = self.root / "large.ts"
         cases = (

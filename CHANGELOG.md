@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: with only legacy StrykerJS timings, split estimates use the sample that measured the most mutants as the reference. (progon-778)
 - Fixed: StrykerJS split estimates rank budget projections by the mutants whose tests informed the projection and retain all mutant locations for splitting. (progon-777)
 - Fixed: StrykerJS split estimates prefer separate phase timings that cover more mutants, including projections for the full historical plan. (progon-765)
 - Fixed: when older StrykerJS timings qualify to estimate the unmeasured share of a run, the planner prefers the timing that measured the most mutants. (progon-748)
