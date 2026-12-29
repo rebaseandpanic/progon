@@ -705,7 +705,7 @@ class AdmissionEvictionTest(unittest.TestCase):
         self.required = preparation.DISK_FLOOR_BYTES + preparation.Grant.from_record(self.grant).disk_bytes
         untag = self.docker.untag_image
 
-        def freeing(tag):  # the daemon's filesystem gets the image's bytes back
+        def freeing(tag, stop=None):  # the daemon's filesystem gets the image's bytes back
             size = (self.docker.images.get(tag) or {}).get("Size", 0)
             done = untag(tag)
             if done:

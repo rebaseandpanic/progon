@@ -30,6 +30,7 @@ from .errors import ProgonError, from_component
 from .sourceroom import with_room
 
 SECRET_LIMIT = 64 * 1024
+UPLOAD_SECONDS = 900  # protocol 1 clients give their SSH upload 900 seconds
 WAIT_LIMIT_SECONDS = 300
 STOP_TIMEOUT_SECONDS = 10
 LIVE_MAX_FILES = 32
@@ -167,26 +168,62 @@ def upload(ctx, gid, token, stream):
             sourceops.finish_op(ctx, grant)
         grants.refresh_activation(ctx, grant)
         snapshot = dict(grant)
-    room = _source_room(ctx, snapshot)
+    deadline = started + UPLOAD_SECONDS
+
+    def stop():
+        if snapshot.get("open_file"):
+            closed = not store.marker_may_be_there(store.open_path(ctx.root, gid))
+        else:
+            current = store.read_grant(ctx.root, gid)
+            closed = current is None or grants.is_terminal(current) or store.is_closing(ctx.root, current)
+        if closed:
+            return "grant_released"
+        if ctx.monotonic() >= deadline:
+            return "upload_timeout"
+        return None
+
+    try:
+        return _upload_archive(ctx, snapshot, stream, started, stop)
+    except imagestore.Stopped as exc:
+        message = ("the grant was released during upload" if exc.reason == "grant_released"
+                   else "the upload reached its time limit")
+        raise ProgonError(exc.reason, message, {"grant_id": gid}) from None
+
+
+def _upload_archive(ctx, snapshot, stream, started, stop):
+    gid = snapshot["grant_id"]
+    imagestore.check_stop(stop)
+    room = _source_room(ctx, snapshot, stop=stop)
+    imagestore.check_stop(stop)
     limit = upload_limit(ctx, snapshot)
     # With the store enabled, the files are copied into it as they are unpacked (sourceops.Fill); nothing of the
     # fill outlives the command, and no refusal of the store changes the upload.
-    fill = sourceops.Fill(ctx, gid, started) if ctx.config.source_store_enabled else None
+    fill = sourceops.Fill(ctx, gid, started, stop=stop) if ctx.config.source_store_enabled else None
     try:
         if fill is not None:
             fill.begin()
             if room is None:  # the fill made the store just now: the tree may evict its copies when the disk is full
-                room = _late_room(ctx, snapshot)
-        staging, files, size = _extract_repo(ctx, gid, stream, limit, room, fill)
+                room = _late_room(ctx, snapshot, stop=stop)
+        staging, files, size = _extract_repo(ctx, gid, _UploadReader(stream, stop), limit, room, fill)
         if fill is not None:
             fill.end()  # before the publication: the store is filled before repo/ is there
         via = sourceops.VIA_ARCHIVE if ctx.config.source_store_enabled or snapshot.get("source_op") is not None \
             else None
         return repotree.publish(ctx, snapshot, staging, (files, size), room, via=via,
+                                before=lambda _: imagestore.check_stop(stop),
                                 after=None if fill is None else fill.event)
     finally:
         if fill is not None:
             fill.end()
+
+
+class _UploadReader:
+    def __init__(self, stream, stop):
+        self.stream, self.stop = stream, stop
+
+    def read(self, size):
+        imagestore.check_stop(self.stop)
+        return self.stream.read(size)
 
 
 def upload_limit(ctx, grant):
@@ -198,29 +235,29 @@ def upload_limit(ctx, grant):
     return grant["disk_mib"] * MIB - used
 
 
-def _source_room(ctx, grant):
+def _source_room(ctx, grant, *, stop=imagestore.never):
     """With the source store on the root's filesystem, or a claim of the grant on it (protocol §4 "Source store
     room"): what the grant was promised is made free before its sources are written, and the writer evicts when the
     disk is full (sourceroom.Room). Otherwise None: the upload is as without the source store."""
     from . import sourceroom  # sourceroom imports the image modules, some of which import grants
     try:
-        if not sourceroom.entry_applies(ctx, grant):
+        if not sourceroom.entry_applies(ctx, grant, stop=stop):
             return None
     except OSError:
         return None
     try:
-        sourceroom.ensure(ctx, grant)
+        sourceroom.ensure(ctx, grant, stop=stop)
     except OSError:
         pass  # what is not freed now is freed by the writer when it runs out of room
-    return sourceroom.Room(ctx, grant)
+    return sourceroom.Room(ctx, grant, stop=stop)
 
 
-def _late_room(ctx, grant):
+def _late_room(ctx, grant, *, stop=imagestore.never):
     """The writer's room once the fill made the store on the root's filesystem (none before the upload): the grant had
     nothing promised of it, so nothing is made free first; only the eviction when the disk is full applies."""
     from . import sourceroom
     try:
-        return sourceroom.Room(ctx, grant) if sourceroom.entry_applies(ctx, grant) else None
+        return sourceroom.Room(ctx, grant, stop=stop) if sourceroom.entry_applies(ctx, grant, stop=stop) else None
     except OSError:
         return None
 

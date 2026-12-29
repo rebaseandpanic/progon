@@ -771,6 +771,26 @@ class ProtectionTest(DiskCase):
                 self.assertEqual(stopped.exception.reason, "cancelled")
                 self.assertEqual(self.keys_left(), [key])
 
+    def test_another_ledger_writer_can_enter_during_docker_inventory_and_removal(self):
+        self.key(1, 4000, 100)
+        writers = []
+
+        def while_docker_waits(operation, *args, **kwargs):
+            with imagestore.attempt(self.bound.path / "ledger.lock", shared=False) as entered:
+                writers.append(entered)
+            return operation(*args, **kwargs)
+
+        inventory, remove = self.docker.image_disk_usage, self.docker.untag_image
+        with mock.patch.object(self.docker, "image_disk_usage",
+                               side_effect=lambda *a, **kw: while_docker_waits(inventory, *a, **kw)), \
+                mock.patch.object(self.docker, "untag_image",
+                                  side_effect=lambda *a, **kw: while_docker_waits(remove, *a, **kw)):
+            report = self.evict(DOCKER_FS, CAPACITY)
+
+        self.assertTrue(report["enough"])
+        self.assertEqual(self.keys_left(), [])
+        self.assertEqual(writers, [True, True])
+
     def test_eviction_waits_for_an_oci_writer_at_removal(self):
         digest = self.external("pending", 0)
         free = self.free(STORE_FS)
@@ -785,13 +805,16 @@ class ProtectionTest(DiskCase):
                 return sizes
 
             def stop():
-                clock.advance(0.1)
                 if clock.now >= imagedisk.WATCH_SECONDS:
                     return "fixture_deadline"
 
+            def wait(seconds):
+                clock.advance(seconds)
+                writer.close()
+
             with mock.patch.object(imageoci, "unique_sizes", side_effect=inventory):
                 report = imagedisk.evict(self.bound, self.docker, self.device, STORE_FS, free, target, PROJECT,
-                                         stop=stop, sleep=lambda _: writer.close())
+                                         stop=stop, sleep=wait)
 
         self.assertTrue(report["enough"])
         self.assertEqual(report["count"], 1)
@@ -908,7 +931,7 @@ class SourceRoomEvictionTest(DiskCase):
         self.bound.path.chmod(0o700)
         imagestore.bind(config, self.docker)
         return SimpleNamespace(config=config, root=self.roots[0], docker=self.docker,
-                               device=lambda _path: STORE_FS, statvfs=statvfs, sleep=quick)
+                               device=lambda _path: STORE_FS, statvfs=statvfs, sleep=quick, monotonic=FakeClock())
 
     def test_source_room_retries_after_an_oci_removal_and_a_transient_docker_lookup_failure(self):
         def statvfs(_path):

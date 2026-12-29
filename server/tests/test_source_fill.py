@@ -316,11 +316,11 @@ class PortionTest(FillCase):
         portions, seen = [], []
         real_reserve, real_open = sourceroom.reserve_write, sourcestore.fill_open
 
-        def reserve(ctx, gid, op, need_bytes, need_inodes, *place):
+        def reserve(ctx, gid, op, need_bytes, need_inodes, *place, **kwargs):
             if op.startswith("fill-") and (need_bytes, need_inodes) not in (
                     (sourceops.RECORD_BYTES + sourceroom.BLOCK, 2),):
                 portions.append((need_bytes, need_inodes))
-            return real_reserve(ctx, gid, op, need_bytes, need_inodes, *place)
+            return real_reserve(ctx, gid, op, need_bytes, need_inodes, *place, **kwargs)
 
         def fill_open(*arguments):
             seen.append(self.leftovers()[2])
@@ -540,7 +540,7 @@ class WorkTest(FillCase):
             ("a long unpacking, below 30 %", 10.0, 2.9, 10),
             ("a long unpacking, past 30 %", 10.0, 3.1, 1),  # 3.1 s of copy past 30 % of 10 s
             ("600 s from the entry exactly", 60.0, 0.0, 10),
-            ("past 600 s from the entry", 601.0, 0.0, 0),
+            ("past 600 s from the entry", 75.0, 0.0, 8),
         ]
         for label, unpack, copy, stored in cases:
             with self.subTest(label):

@@ -258,9 +258,9 @@ class EvictableAdmissionTest(unittest.TestCase):
         self.samples = 0
         untag = self.docker.untag_image
 
-        def freeing(tag):
+        def freeing(tag, stop=None):
             size = self.fact.get(tag, (self.docker.images.get(tag) or {}).get("Size", 0))
-            done = untag(tag)
+            done = untag(tag, stop=stop)
             if done:
                 self.free += size
             return done
@@ -366,6 +366,42 @@ class EvictableAdmissionTest(unittest.TestCase):
         self.assertIsNone(self.inventory())
         self.assertIn(image, self.docker.images)
         self.assertEqual(self.claims(), {})
+
+    def test_acquire_rechecks_shortage_after_measuring_images_with_the_ledger_available(self):
+        from progon_server import imagestore
+
+        self.a.spawned = self.b.spawned = []
+        self.key(1, 1024)
+        inventory = self.docker.image_disk_usage
+        admitted = []
+
+        def during_inventory(stop=None):
+            with imagestore.attempt(self.bound.path / "ledger.lock", shared=False) as entered:
+                self.assertTrue(entered)
+            admitted.append(self.acquire(self.b, 1024))
+            return inventory(stop=stop)
+
+        with mock.patch.object(self.docker, "image_disk_usage", side_effect=during_inventory):
+            code, refusal = self.acquire(self.a, 2048)
+
+        self.assertEqual(len(admitted), 1)
+        self.assertEqual(admitted[0][0], 0, admitted[0][1])
+        self.assertEqual((code, refusal["error"]["code"]), (10, "insufficient_capacity"))
+        self.assertEqual(self.claims(), {})
+
+    def test_only_acquire_that_needs_an_image_claim_waits_for_eviction(self):
+        self.a.spawned = self.b.spawned = []
+        self.a.control_time()
+        self.key(1, 4096)
+
+        with self.bound.evict_lock(shared=False):
+            code, refused = self.acquire(self.a, 2048)
+            self.assertEqual((code, refused["error"]["details"]["cause"]), (10, "disk_ledger_busy"))
+            code, free_only = self.acquire(self.b, 1024)
+            self.assertEqual(code, 0, free_only)
+
+        self.assertEqual(self.claims(), {})
+        self.assertTrue(self.a.sleeps)
 
     def test_acquire_excludes_a_foreign_store_and_leaves_its_ledger_untouched(self):
         self.key(1, 8192)

@@ -39,7 +39,8 @@ FEATURES = ("export_paths", "token_stdin", "report", "stats", "repository", "poo
 MIB = admission.MIB
 MIN_MEMORY_MIB = 6
 MIN_DISK_MIB = 1
-ADMISSION_LEDGER_WAIT_SECONDS = 2  # an eviction can hold the ledger much longer than an acquire can wait
+ADMISSION_LEDGER_WAIT_SECONDS = 2
+ADMISSION_INVENTORY_SECONDS = 30
 ADMISSION_LEDGER_RETRY_SECONDS = 10  # total time to get the lock, including the first attempt
 ADMISSION_RECLAIM_SECONDS = 20  # the build cache an acquire gives back: no removal starts later (its client waits 120 s)
 NETWORK_IPV6 = "network_ipv6"  # named only while grant networks get IPv6 (`run_network_ipv6` on a host with a route)
@@ -294,7 +295,7 @@ def _evictable_mib(ctx, now, fs, source, path):
 
 
 def _reclaim_cache(ctx, fs, target_bytes, target_inodes):
-    """Under ledger.lock, short of `target_bytes` or `target_inodes` free: the root's build cache on its filesystem goes,
+    """Short of `target_bytes` or `target_inodes` free: the root's build cache on its filesystem goes,
     least recently used first, until both are free or nothing more can go (preparation.reclaim_build_cache: the preparation
     flock taken without waiting, a daemon on another filesystem leaves it), starting no removal after
     ADMISSION_RECLAIM_SECONDS so an acquire answers within its client's wait. Whether anything was tried, so the
@@ -497,93 +498,111 @@ def _make(ctx, gid, owner, project, task, requested, key_hash, fingerprint, imag
 
 
 def _secure(ctx, gid, requested, sample, grants, path, bound, ledger_deadline):
-    """The grant's reserve, with the claims of the evictable space its admission counted on (protocol §4), under
-    `ledger.lock`: the free bytes and inodes and the source store's estimate are measured again there, and the image
-    store's evictable space too when the free bytes do not hold the budget (with Docker, writing its snapshot), so two
-    roots admitting at once, or a write into the source store, never count on the same bytes; short of free bytes or inodes,
-    the root's build cache goes first and the free space is measured again (_reclaim_cache), so a grant is never
-    admitted on the cache's estimate; the live writes into
-    the source store its net does not cover are taken off the free space first, short or not. The part of the budget
-    the free bytes do not hold is claimed from the image store's data first (`claims/`), the rest from the source
-    store (`source-claims/`), with the inodes short of the floor. Short of them now, the acquire is refused
-    (`insufficient_capacity`, `transient_shortage`, `disk_mib` and/or `inodes`, with these numbers) before the grant's
-    record. The ledger's directories are made with the reserve, from the first grant on."""
-    reserve, floor = ctx.config.reserve, ctx.config.cpu_floor
+    """Reserve disk and, where needed, claim evictable space. A shared eviction lock protects the image estimate
+    through claim publication. The ledger is free during Docker inventory and build cache reclaim."""
+    fs = ctx.device(ctx.root)
+    reclaim = True
+    evictable = None
     with contextlib.ExitStack() as stack:
         if path is not None:
-            store.make_private_dirs(path)  # as the reserve would make it: its lock is in it
-            until = min(ledger_deadline, ctx.monotonic() + ADMISSION_LEDGER_WAIT_SECONDS)
-
-            def wait_left():
-                return max(0, until - ctx.monotonic())
-
+            store.make_private_dirs(path)
+        while True:
+            until = ctx.monotonic() + ADMISSION_LEDGER_WAIT_SECONDS
+            if reclaim and evictable is None:
+                until = min(until, ledger_deadline)
+            lock = contextlib.nullcontext() if path is None else _admission_lock(
+                ctx, path / "ledger.lock", False, until)
             try:
-                stack.enter_context(imagestore.hold(path / "ledger.lock", shared=False,
-                                                    stop=lambda: "disk_ledger_busy" if not wait_left() else None,
-                                                    sleep=lambda seconds: ctx.sleep(min(seconds, wait_left()))))
+                with lock:
+                    shortage = _reserve_disk(ctx, gid, requested, sample, grants, path, fs, evictable,
+                                             can_measure=bound is not None, reclaim=reclaim)
+                if shortage is None:
+                    return
+                need, need_inodes, use_cache = shortage
+                if use_cache:
+                    reclaim_started = ctx.monotonic()
+                    _reclaim_cache(ctx, fs, need, need_inodes)
+                    ledger_deadline += max(0, ctx.monotonic() - reclaim_started)
+                    reclaim = False
+                else:
+                    stack.enter_context(_admission_lock(ctx, bound.path / "evict.lock", True, ledger_deadline))
+                    evictable = _measured_evictable(ctx, bound, fs, ctx.now())
+                    reclaim = False
             except imagestore.Stopped as exc:
                 raise _disk_admission_refusal(ctx, sample, grants, requested, exc.reason,
                                               "the disk ledger is busy; retry admission") from None
-        fs = ctx.device(ctx.root)
-        # The live writes before the free space: a write ends without ledger.lock, so one that lands between the two is
-        # counted by both, never by neither.
-        unreadable = set()
-        held = diskledger.NO_POOLS
-        if path is not None:
-            held = diskledger.pools(path, fs, ctx.root, _lives(ctx), unreadable=unreadable)
-        counted = path is not None and not unreadable
-        info = ctx.statvfs(ctx.root)
-        fresh = dataclasses.replace(sample, disk_free_mib=info.f_bavail * info.f_frsize / MIB,
-                                    inodes_free=info.f_favail)
-        now = ctx.now()
-        _, source = _source_estimate(ctx, enabled=counted)
 
-        def shortfall(evictable):
-            """(the nets, the free space less the live writes those nets do not cover, bytes and inodes short)."""
-            net = admission.nets(evictable, held, source)
-            here = dataclasses.replace(fresh, disk_free_mib=fresh.disk_free_mib - net.writes_left / MIB,
-                                       inodes_free=fresh.inodes_free - net.writes_left_inodes)
-            return (net, here, admission.claim_bytes(here, grants, reserve, requested["disk_mib"]),
-                    max(0, admission.MIN_FREE_INODES - here.inodes_free))
-        net, here, need, need_inodes = shortfall(0)
-        # admitted on the free space measured after the cache went; its target is that measure's free space plus what
-        # was short of it, so a writer that takes some meanwhile does not end the reclaim early
-        if (need > 0 or need_inodes > 0) and _reclaim_cache(
-                ctx, fs, info.f_bavail * info.f_frsize + need if need > 0 else 0,
-                info.f_favail + need_inodes if need_inodes > 0 else 0):
-            info = ctx.statvfs(ctx.root)
-            fresh = dataclasses.replace(fresh, disk_free_mib=info.f_bavail * info.f_frsize / MIB,
-                                        inodes_free=info.f_favail)
-            net, here, need, need_inodes = shortfall(0)
-        if need > 0 and counted and bound is not None:
-            evictable = _measured_evictable(ctx, bound, fs, now)
-            if evictable > 0:
-                net, here, need, need_inodes = shortfall(evictable)
-        if need > 0 or need_inodes > 0:
-            short = (["disk_mib"] if need > net.image + net.source else []) \
-                + (["inodes"] if need_inodes > net.source_inodes else [])
-            if short:
-                raise admission.refusal(
-                    admission.TRANSIENT_SHORTAGE, "not enough room on this host for %s now" % ", ".join(short), short,
-                    admission.room(here, grants, reserve, now, floor, (net.image + net.source) / MIB),
-                    admission.static_capacity(fresh, reserve), requested, grants)
-            image_part = min(need, net.image)
-            if image_part > 0:
-                diskledger.claim(path, ctx.root, gid, fs, image_part)
-            if need - image_part > 0 or need_inodes > 0:
-                diskledger.ensure_directories(path)
-                diskledger.source_claim(path, ctx.root, gid, fs, need - image_part, need_inodes)
-        diskledger.publish(path, ctx.root, gid, requested["disk_mib"] * MIB, now=now, fs=fs)
+
+@contextlib.contextmanager
+def _admission_lock(ctx, path, shared, until):
+    def wait_left():
+        return max(0, until - ctx.monotonic())
+
+    def stop():
+        return "disk_ledger_busy" if not wait_left() else None
+
+    imagestore.check_stop(stop)
+    with imagestore.hold(path, shared=shared, stop=stop, sleep=lambda seconds: ctx.sleep(min(seconds, wait_left()))):
+        imagestore.check_stop(stop)
+        yield
+
+
+def _reserve_disk(ctx, gid, requested, sample, grants, path, fs, evictable, *, can_measure, reclaim):
+    """Decide on the current ledger and free space, or return the targets for one reclaim or inventory."""
+    reserve = ctx.config.reserve
+    # A write can end without the lock. Read the write records before measuring so a write that lands
+    # between the two is counted at least once.
+    unreadable = set()
+    held = diskledger.NO_POOLS if path is None else diskledger.pools(path, fs, ctx.root, _lives(ctx),
+                                                                  unreadable=unreadable)
+    counted = path is not None and not unreadable
+    info = ctx.statvfs(ctx.root)
+    free_bytes = info.f_bavail * info.f_frsize
+    fresh = dataclasses.replace(sample, disk_free_mib=free_bytes / MIB, inodes_free=info.f_favail)
+    now = ctx.now()
+    _, source = _source_estimate(ctx, enabled=counted)
+    net = admission.nets((evictable or 0) if counted else 0, held, source)
+    here = dataclasses.replace(fresh, disk_free_mib=fresh.disk_free_mib - net.writes_left / MIB,
+                               inodes_free=fresh.inodes_free - net.writes_left_inodes)
+    need = admission.claim_bytes(here, grants, reserve, requested["disk_mib"])
+    need_inodes = max(0, admission.MIN_FREE_INODES - here.inodes_free)
+    if need > 0 or need_inodes > 0:
+        if reclaim and ctx.docker is not None and buildcache.present(ctx.root, fs):
+            return free_bytes + need if need > 0 else 0, info.f_favail + need_inodes if need_inodes > 0 else 0, True
+        if need > 0 and counted and can_measure and evictable is None:
+            return need, need_inodes, False
+        short = []
+        if need > net.image + net.source:
+            short.append("disk_mib")
+        if need_inodes > net.source_inodes:
+            short.append("inodes")
+        if short:
+            raise admission.refusal(
+                admission.TRANSIENT_SHORTAGE, "not enough room on this host for %s now" % ", ".join(short), short,
+                admission.room(here, grants, reserve, now, ctx.config.cpu_floor, (net.image + net.source) / MIB),
+                admission.static_capacity(fresh, reserve), requested, grants)
+        image_part = min(need, net.image)
+        if image_part > 0:
+            diskledger.claim(path, ctx.root, gid, fs, image_part)
+        if need - image_part > 0 or need_inodes > 0:
+            diskledger.ensure_directories(path)
+            diskledger.source_claim(path, ctx.root, gid, fs, need - image_part, need_inodes)
+    diskledger.publish(path, ctx.root, gid, requested["disk_mib"] * MIB, now=now, fs=fs)
 
 
 def _measured_evictable(ctx, bound, fs, now):
-    """The evictable bytes on `fs` measured now (imagedisk.snapshot, which writes `inventory.json`); 0 when the store
-    daemon does not answer. `bound` was verified before taking the ledger lock."""
+    """The evictable bytes on `fs` measured now (imagedisk.snapshot, which writes `inventory.json`); 0 when the
+    daemon does not answer in time. `bound` was verified before taking any store lock."""
     from . import imagedisk  # imagedisk imports the image modules, some of which import this one
+    until = ctx.monotonic() + ADMISSION_INVENTORY_SECONDS
+
+    def stop():
+        return "inventory_timeout" if ctx.monotonic() >= until else None
+
     try:
-        document = imagedisk.snapshot(bound, ctx.docker, ctx.device, now,
+        document = imagedisk.snapshot(bound, ctx.docker, ctx.device, now, stop=stop, sleep=ctx.sleep,
                                       image_directory=ctx.config.docker_image_dir)
-    except (imagestore.Unusable, OSError, ValueError, ProgonError):
+    except (imagestore.Unusable, imagestore.Stopped, OSError, ValueError, ProgonError):
         return 0
     return sum(entry["evictable_bytes"] for entry in document["filesystems"] if entry["st_dev"] == fs)
 

@@ -589,18 +589,33 @@ def _evict_for(root, grant, native, required, locked=False):
     from progon_server import config as config_module, diskledger, imagedisk, imagestore, sourceroom, store as core
     from progon_server.errors import ProgonError
     image_directory = configured_image_directory(root)
+    until = time.monotonic() + imagedisk.EVICTION_SECONDS
+
+    def stop():
+        try:
+            _require_active(root, grant)
+        except PreparationError as exc:
+            return exc.code
+        return imagedisk.EVICTION_TIMEOUT if time.monotonic() >= until else None
+
     reclaim_build_cache(root, grant.gid, native.store_docker(), os.stat(root).st_dev, lambda: native.disk_free(root),
-                        required, locked=locked, wait_seconds=RECLAIM_WAIT_SECONDS, image_directory=image_directory)
+                        required, locked=locked, wait_seconds=RECLAIM_WAIT_SECONDS, image_directory=image_directory,
+                        stop=stop)
     if native.disk_free(root) >= required:
         return 0
-    source = sourceroom.free_for_preparation(root, grant.gid, native, required)
+    source = 0
+    try:
+        source = sourceroom.free_for_preparation(root, grant.gid, native, required, stop=stop)
+    except imagestore.Stopped:
+        _require_active(root, grant)
+        return source
     if native.disk_free(root) >= required:
         return source
     docker = native.store_docker()
     if docker is None:
         return source
     try:
-        _, bound = diskledger.verified_store(config_module.load(root), docker)
+        _, bound = diskledger.verified_store(config_module.load(root), docker, stop=stop)
         if bound is None:
             return source
         fs = imagedisk.device(root)
@@ -608,13 +623,17 @@ def _evict_for(root, grant, native, required, locked=False):
         report = imagedisk.empty_report()
         try:
             imagedisk.evict(bound, docker, imagedisk.device, fs, lambda: native.disk_free(root), required,
-                            project, image_directory=image_directory, gid=grant.gid, report=report)
+                            project, stop=stop, image_directory=image_directory, gid=grant.gid, report=report)
         finally:
             if report["count"]:
                 record_event(root, grant.gid, "image_evicted", None, None,
                              "evicted %d of the image store's entries for the preparation" % report["count"],
                              details=imagedisk.event(report))
-        return source + imagedisk.evictable(bound, docker, imagedisk.device, fs, image_directory=image_directory)
+        return source + imagedisk.evictable(bound, docker, imagedisk.device, fs, stop=stop,
+                                            image_directory=image_directory)
+    except imagestore.Stopped:
+        _require_active(root, grant)
+        return source
     except (imagestore.Unusable, OSError, ValueError, ProgonError):
         return source
 

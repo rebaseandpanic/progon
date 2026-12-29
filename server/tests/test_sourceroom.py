@@ -223,8 +223,8 @@ class ReserveWriteTest(SourceRoomCase):
         lock = sourceroom._ledger_lock
 
         @contextlib.contextmanager
-        def lock_after_switch(*args):
-            with lock(*args):
+        def lock_after_switch(*args, **kwargs):
+            with lock(*args, **kwargs):
                 self.path.unlink()
                 self.path.symlink_to(second)
                 yield
@@ -252,8 +252,8 @@ class ReserveWriteTest(SourceRoomCase):
                 acquire_lock = sourceroom._ledger_lock
 
                 @contextlib.contextmanager
-                def lock_after_creation(*args):
-                    with acquire_lock(*args):
+                def lock_after_creation(*args, **kwargs):
+                    with acquire_lock(*args, **kwargs):
                         if create_store:
                             self.assertEqual(sourcestore.create(ctx), configured)
                         else:
@@ -450,9 +450,9 @@ class UploadEntryTest(SourceRoomCase):
         self.fact = {}  # tag -> the bytes its removal really frees (default: its Size)
         untag = site.docker.untag_image
 
-        def freeing(tag):
+        def freeing(tag, stop=None):
             size = self.fact.get(tag, (site.docker.images.get(tag) or {}).get("Size", 0))
-            done = untag(tag)
+            done = untag(tag, stop=stop)
             if done:
                 site.filesystem.added_bytes += size
             return done
@@ -473,6 +473,43 @@ class UploadEntryTest(SourceRoomCase):
     def images(self):
         return sorted(tag for tag in self.site.docker.images if tag.startswith("progon-image:"))
 
+    def test_upload_stops_during_docker_eviction_when_the_call_expires_or_the_grant_closes(self):
+        for interruption in ("deadline", "release"):
+            with self.subTest(interruption=interruption):
+                self.prepare()
+                site = self.site
+                tags = [self.key(n, MIB) for n in (1, 2)]
+                grant = site.grant(key="mine", disk="2")
+                self.leave(site, FLOOR + MIB)
+                inventory = site.docker.image_disk_usage
+                interrupted = False
+
+                def slow_inventory(stop=None):
+                    nonlocal interrupted
+                    if not interrupted:
+                        interrupted = True
+                        if interruption == "release":
+                            self.assertEqual(site.ok(site.call("release", *site.cred(grant)))["state"], "released")
+                        else:
+                            site.clock.advance(900)
+                    if stop is not None:
+                        imagestore.check_stop(stop)
+                    return inventory(stop=stop)
+
+                with mock.patch.object(site.docker, "image_disk_usage", side_effect=slow_inventory):
+                    code, response, _ = self.upload(site, grant)
+
+                self.assertTrue(interrupted)
+                expected = (4, "grant_released") if interruption == "release" else (12, "upload_timeout")
+                self.assertEqual((code, response.get("error", {}).get("code")), expected, response)
+                self.assertEqual(self.images(), tags)
+                if interruption == "deadline":
+                    repo = site.root / "runs" / grant["grant_id"] / "repo"
+                    self.assertFalse((repo / "main.py").exists())
+                for lock in ("evict.lock", "ledger.lock"):
+                    with imagestore.attempt(self.bound.path / lock, shared=False) as acquired:
+                        self.assertTrue(acquired)
+
     def upload_watched(self, grant):
         """`upload` of `grant`, with what was free at the moment its first member is written into the staging
         directory, measured there (not by `ensure`), plus what the writer itself made on the filesystem from the end
@@ -481,8 +518,8 @@ class UploadEntryTest(SourceRoomCase):
         baseline, seen = [], []
         real_ensure, real_write = sourceroom.ensure, repotree._write_file_with_room
 
-        def ensure(ctx, record):
-            done = real_ensure(ctx, record)
+        def ensure(ctx, record, **kwargs):
+            done = real_ensure(ctx, record, **kwargs)
             baseline.append(filesystem.occupied())
             return done
 
@@ -521,7 +558,7 @@ class UploadEntryTest(SourceRoomCase):
         record = site.stored(granted)
         asked = []
 
-        def free_up(ctx, gid, fs, target_bytes, target_inodes, project=None, images=True):
+        def free_up(ctx, gid, fs, target_bytes, target_inodes, project=None, images=True, **_):
             asked.append((gid, fs, target_bytes, target_inodes, project, images))
             return True
         entries = diskledger.silent_entries(site.image_store, sourceroom.lives(ctx))
@@ -804,7 +841,8 @@ class StoreOnItsOwnFilesystemTest(SourceRoomCase):
         room = sourceroom.Room(ctx, record)
         with mock.patch.object(sourceroom, "evict_step", return_value=True) as step:
             self.assertTrue(room.step())
-        step.assert_called_once_with(ctx, record["grant_id"], self.ROOT_FS, sourceroom.BLOCK, 0, record["project"])
+        step.assert_called_once_with(ctx, record["grant_id"], self.ROOT_FS, sourceroom.BLOCK, 0, record["project"],
+                                     stop=imagestore.never)
 
     def test_the_line_the_measure_and_the_record_are_those_of_the_stores_filesystem(self):
         # no reserve lies on the store's filesystem: its line is the floor (the root's reserve) and the inode floor
@@ -872,11 +910,11 @@ class ImageStepSourceTest(SourceRoomCase):
         def run(source, want_bytes, want_inodes):
             calls = []
 
-            def evict_source(*arguments):
+            def evict_source(*arguments, **_):
                 calls.append(("source",) + arguments)
                 return source
 
-            def evict_images(*arguments):
+            def evict_images(*arguments, **_):
                 calls.append(("images",) + arguments)
                 return True
             with mock.patch.object(sourceroom, "_evict_source", evict_source), \
@@ -888,7 +926,7 @@ class ImageStepSourceTest(SourceRoomCase):
         self.assertEqual(run(False, 1, 0), (True, [("source", ctx, "g", 7, 1, 0), ("images", ctx, "g", 7, 1001, "proj")]))
 
     def test_the_image_store_is_evicted_with_the_grants_project_and_the_contexts_sleep(self):
-        ctx = SimpleNamespace(docker="docker", device="device", sleep="sleep",
+        ctx = SimpleNamespace(docker="docker", device="device", sleep="sleep", monotonic="clock",
                               config=SimpleNamespace(docker_image_dir="/custom-images"))
         bound = object()
 
@@ -1034,11 +1072,11 @@ class ImageStepSourceTest(SourceRoomCase):
         def run(free, source, image, images=True):
             measures, calls = iter(free), []
 
-            def evict_source(*arguments):
+            def evict_source(*arguments, **_):
                 calls.append(("source",) + arguments)
                 return source
 
-            def evict_images(*arguments):
+            def evict_images(*arguments, **_):
                 calls.append(("images",) + arguments)
                 return image
             with mock.patch.object(sourceroom, "measure", lambda *arguments: next(measures)), \
@@ -1618,8 +1656,8 @@ class FullDiskTest(SourceRoomCase):
                 with FullDisk(kind, places, path / "objects") as disk:
                     real = sourceroom.ensure
 
-                    def ensure(ctx, record):
-                        done = real(ctx, record)
+                    def ensure(ctx, record, **kwargs):
+                        done = real(ctx, record, **kwargs)
                         disk.full = True  # from here every new allocation fails until a content is removed
                         return done
                     with mock.patch.object(sourceroom, "ensure", ensure):

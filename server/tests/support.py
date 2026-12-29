@@ -417,7 +417,7 @@ class FakeDocker:
     def list_volumes(self, label):
         return [name for name, info in self.volumes.items() if _labels_match(info["Labels"], label)]
 
-    def inspect_volume(self, ref):
+    def inspect_volume(self, ref, stop=None):
         info = self.volumes.get(ref)
         return dict(info) if info else None
 

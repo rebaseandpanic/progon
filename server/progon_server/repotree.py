@@ -25,7 +25,7 @@ import secrets
 import stat
 from pathlib import Path, PurePosixPath
 
-from . import grants, store, tree
+from . import grants, imagestore, store, tree
 from .errors import ProgonError
 from .sourceroom import BLOCK, blocks, with_room
 
@@ -231,11 +231,13 @@ def publish(ctx, grant, staging, counters, room=None, via=None, extra=None, befo
                     after(current)
                 grants.record(ctx, current, "uploaded", "%d files, %d bytes" % (files, size))
                 current.pop(REPLACING, None)  # recorded with the upload, in the write as the lock is left
-            except BaseException:
+            except BaseException as exc:
                 if old is not None:
                     aside, restored = _put_back(ctx, gid, workdir, old)
                     if restored:
                         old = None  # repo/ again; the record on disk still holds the replacement: reconcile drops it
+                elif isinstance(exc, imagestore.Stopped):
+                    os.rename(workdir / "repo", staging)
                 raise
         recorded = True
     finally:
@@ -264,7 +266,7 @@ def _publish_repo(ctx, grant, workdir, staging, directory_mode, room=None):
             with_room(room, lambda: os.rename(repo, old))
         try:
             with_room(room, lambda: os.rename(staging, repo))
-        except OSError:
+        except (OSError, imagestore.Stopped):
             if old is not None:
                 os.rename(old, repo)  # the previous sources stay published
             raise

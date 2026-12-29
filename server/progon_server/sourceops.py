@@ -34,7 +34,7 @@ import zlib
 from collections import Counter, namedtuple
 from pathlib import Path, PurePosixPath
 
-from . import diskledger, grants, repotree, sourceroom, sourcestore, store, tree
+from . import diskledger, grants, imagestore, repotree, sourceroom, sourcestore, store, tree
 from .errors import ProgonError
 
 FEATURE = "source_store"
@@ -574,8 +574,9 @@ class Portions:
     as reserve_write raises it. `path`: the store the writes go into. A context manager: its end releases the portion
     held."""
 
-    def __init__(self, ctx, gid, op, size, path=None):
+    def __init__(self, ctx, gid, op, size, path=None, *, stop=imagestore.never):
         self.ctx, self.gid, self.op, self.size, self.path = ctx, gid, op, size, path
+        self.stop = stop
         self.held = None  # the reservation now held (an ExitStack)
         self.left = (0, 0)
 
@@ -591,7 +592,7 @@ class Portions:
             want_inodes = min(want_inodes, need_inodes + left_inodes)
         claim = (max(want_bytes, need_bytes), max(want_inodes, need_inodes))
         held = contextlib.ExitStack()
-        held.enter_context(sourceroom.reserve_write(self.ctx, self.gid, self.op, *claim, self.path))
+        held.enter_context(sourceroom.reserve_write(self.ctx, self.gid, self.op, *claim, self.path, stop=self.stop))
         self.held, self.left = held, (claim[0] - need_bytes, claim[1] - need_inodes)
 
     def close(self):
@@ -678,8 +679,9 @@ class Fill:
     (`code`: `unusable`, `ledger`, `line`, `time`, `io`); the upload goes on as without the store. `end` removes all of
     it, whatever happened."""
 
-    def __init__(self, ctx, gid, started):
+    def __init__(self, ctx, gid, started, *, stop=imagestore.never):
         self.ctx, self.gid, self.started = ctx, gid, started
+        self.cancelled = stop
         self.op = "fill-" + secrets.token_hex(8)
         self.name = sourcestore.op_name(ctx.root, gid, self.op)
         self.code = None
@@ -688,7 +690,7 @@ class Fill:
         self.extra = 0.0  # seconds the copy took during the unpacking
         self.unpacking = None  # when the unpacking began (Context.monotonic)
         self.skipped_files = self.skipped_bytes = 0
-        self.portions = Portions(ctx, gid, self.op, (FILL_PORTION_BYTES, FILL_PORTION_INODES))
+        self.portions = Portions(ctx, gid, self.op, (FILL_PORTION_BYTES, FILL_PORTION_INODES), stop=stop)
         self.path = None  # the store, once `begin` found or made it
 
     def begin(self):
@@ -701,7 +703,7 @@ class Fill:
             if isinstance(found, sourcestore.Absent):
                 with sourceroom.reserve_write(self.ctx, self.gid, self.op,
                                               (CREATE_DIRECTORIES + CREATE_FILES) * sourceroom.BLOCK,
-                                              CREATE_DIRECTORIES + CREATE_FILES):
+                                              CREATE_DIRECTORIES + CREATE_FILES, stop=self.cancelled):
                     found = sourcestore.create(self.ctx)
                 if not isinstance(found, Path):
                     return self.stop("unusable" if isinstance(found, sourcestore.Unusable) else "io")
@@ -713,7 +715,8 @@ class Fill:
                 grant = store.read_grant(root, self.gid)
                 if grant is None or grants.is_terminal(grant) or store.is_closing(root, grant):
                     return self.stop("io")
-                with sourceroom.reserve_write(self.ctx, self.gid, self.op, RECORD_BYTES + sourceroom.BLOCK, 2):
+                with sourceroom.reserve_write(self.ctx, self.gid, self.op, RECORD_BYTES + sourceroom.BLOCK, 2,
+                                              stop=self.cancelled):
                     self.begun = True  # from here on `end` removes what of it was made
                     sourcestore.fill_begin(self.ctx, root, self.gid, self.op, store.open_path(root, self.gid),
                                            store.grant_path(root, self.gid), pid,
@@ -777,6 +780,7 @@ class Fill:
             try:
                 with open(path, "rb") as source:
                     while True:
+                        imagestore.check_stop(self.cancelled)
                         block = source.read(READ_CHUNK)
                         if not block:
                             break

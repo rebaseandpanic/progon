@@ -1088,7 +1088,7 @@ class SlowPutTest(SourceOpsCase):
         process.wait()
         made = []
 
-        def ensure(ctx, grant):
+        def ensure(ctx, grant, **kwargs):
             made.append(grant["grant_id"])
             making_room(ctx)
         with mock.patch.object(sourceroom, "ensure", side_effect=ensure), \
@@ -1798,8 +1798,8 @@ class PutEntryTest(SourceRoomCase):
         real_ensure, real_write = sourceroom.ensure, repotree._write_file_with_room
         payload = b"print(1)\n"
 
-        def ensure(ctx, record):
-            done = real_ensure(ctx, record)
+        def ensure(ctx, record, **kwargs):
+            done = real_ensure(ctx, record, **kwargs)
             if room_for_put:
                 place = sourceroom.store_place(ctx)
                 entries = diskledger.strict_entries(diskledger.store_path(ctx.config), ctx.root, sourceroom.lives(ctx))
@@ -1961,10 +1961,10 @@ class IdleRootTest(SourceRoomCase):
                 seen, real = [], sourcestore.receive if how == "source-put" else repotree._write_file_with_room
                 around, real_ensure = [], sourceroom.ensure
 
-                def ensure(ctx, record):  # the promise and the free space measured on both sides of it
+                def ensure(ctx, record, **kwargs):  # the promise and the free space measured on both sides of it
                     claim = self.records(site, diskledger.SOURCE_CLAIMS).get(grant["grant_id"], (0, 0))[0]
                     free = site.filesystem.free()[0]
-                    done = real_ensure(ctx, record)
+                    done = real_ensure(ctx, record, **kwargs)
                     around.append((claim, site.filesystem.free()[0] - free))
                     return done
 

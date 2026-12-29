@@ -732,6 +732,10 @@ operation, records `via: "archive"`. The client records the way on its side as t
 (`progon show <run>` and its `--json`); after a `source-put` or a publishing `source-ask` without an answer and a
 failed `upload` it takes the way from this `uploaded.via`.
 
+An `upload` checks its 900 s server deadline while making room, unpacking the archive and before publication.
+Expiry stops its eviction and returns `upload_timeout` (exit 12). Release closes the grant's open marker and stops
+the upload's eviction and writes with `grant_released` (exit 4). An interrupted upload keeps the previous sources.
+
 The fill: on a root that enables the store, `upload` takes the sha256 of each regular file of the archive as it
 writes it; once the file is written whole, a content the store holds is used (nothing written) and one it lacks is
 copied from the written file into the store (its own copy, never a link to `repo/`); the store is made first when it
@@ -1207,7 +1211,7 @@ filesystem in the image store's snapshot `inventory.json` (at most 300 s old; an
 entry or no snapshot adds nothing), less every live image claim on that filesystem and the unclaimed unused part of
 every live reserve there of another root's grant (below), never less than 0, and the root's build cache on its filesystem as its
 entries estimate it (§2 "Build cache"; an estimate only, read from `state/build-cache.json` without Docker). A grant
-that the free space does not hold gets the build cache back first: under `ledger.lock`, before anything is claimed,
+that the free space does not hold gets the build cache back first: before anything is claimed,
 the cache goes least recently used first until the missing bytes are free or nothing more can go (the preparation
 flock taken without waiting; a daemon on another filesystem keeps it; no removal starts later than 20 s after it
 began, so the acquire answers within its client's wait), and the free space is measured again; the grant is
@@ -1218,9 +1222,10 @@ while the root's build cache holds entries on its filesystem is
 decided again so, the cache given back first. When the measured inodes are already below the admission floor,
 the cache is tried before the workdir and markers are made, then the regular ledger check measures again.
 `status` names the room as provisional meanwhile
-(`room_provisional`, §3), so a client asks. A grant that fits only with the rest gets a claim: under the image
-store's `ledger.lock`, before its record, the root's free space and the evictable space are measured again (the
-latter with Docker, writing a new snapshot), and the part of its budget the free space does not hold is written as
+(`room_provisional`, §3), so a client asks. To claim image space, admission holds `evict.lock` shared while Docker
+measures the evictable space and a fresh snapshot is written. The inventory gets up to 30 s. Admission then
+reads the ledger and measures the free space again under `ledger.lock` before it publishes the grant. The
+part of its budget the free space does not hold is written as
 its claim `claims/<r>-<gid>.json`; when that part is more than the evictable space less the claims and other
 roots' unclaimed unused reserves now, the acquire is refused as `insufficient_capacity` (`transient_shortage`, `disk_mib`)
 and no grant is made, so two acquires of any roots never count on the same bytes. A grant that fits without it
@@ -1237,8 +1242,8 @@ runs) and answers at once with the room it has: on a VM no `acquire` reaches bec
 evictable (clients choose VMs by `status`), the pass measures the evictable space and a later `status` (the client's
 quota wait polls again) counts it. A fresh snapshot, or a store not bound or not usable, starts none. An `acquire` refused only for disk (`transient_shortage`,
 `resources` `[disk_mib]`) while the snapshot of a bound image store is missing or older than 300 s is decided again
-on fresh measures: under `ledger.lock`, as for a grant that claims, the root's free space is measured and, when it
-does not hold the budget, the evictable space too (with Docker, writing a new snapshot); a grant that fits then
+on fresh measures as for a grant that claims. Docker measures the evictable space if the free space cannot hold
+the budget. A grant that fits then
 gets its claim, and otherwise the refusal stands with the room of those measures. Only that refusal asks Docker;
 without the source store on the root's filesystem a fresh snapshot is never measured again. So a VM left idle with
 its disk full of evictable images admits again.
@@ -1251,6 +1256,7 @@ budget_bytes, used_bytes, updated_at, marker_path}, `fs` the `st_dev` of its roo
 its workdir holds, as admission counts it) is rewritten after each preparation step, and the cleanup removes the
 record (an acquire that fails before its record removes it too; a replay writes none). A new acquire waits up to 2 s
 per attempt for `ledger.lock` and retries within a 10 s budget, releasing the root's state lock between attempts.
+An acquire that needs to measure image backing uses the same wait budget for `evict.lock`.
 The budget starts after the root's state lock and preliminary admission checks on the first attempt.
 Each attempt checks for a replay and rechecks draining and capacity. If the lock stays busy, the answer is
 `insufficient_capacity` (`transient_shortage`, empty `resources`,
@@ -1290,12 +1296,14 @@ importing the built image (the daemon's, before the load). The final preflight r
 4 MiB when files fit inside it, or one larger file. Each file checks available blocks and spends part of the window.
 When the window runs out or free space falls below its line, the server checks the backing again and reserves a
 new window. The reservation counts for competing grants until the upload ends or its writer exits.
+The inventory used to verify backing is measured before the final ledger check, under a shared eviction lock.
 When the free bytes cannot meet even the discounted line, source eviction may begin before taking the lock.
 The final check always follows source eviction. Short of the line, it evicts there
 (§4 "Eviction") up to the line and no further. Grant-driven image
-eviction takes `evict.lock` then `ledger.lock`, recomputes an image step's line there and settles the grant's own
-image claim before releasing the locks. This order also applies to ordinary preparation and to a source upload
-that evicts images. A candidate is skipped if its removal would leave fewer estimated eligible bytes on that
+eviction takes `evict.lock` exclusive for up to 120 s per attempt, including the wait. It takes `ledger.lock` to
+read the other grants' claims and to settle the requesting grant's own claim by the measured space freed.
+Candidate scans, Docker calls and removals run with the ledger available. Ordinary preparation and source
+uploads follow the same order. A candidate is skipped if its removal would leave fewer estimated eligible bytes on that
 filesystem than other grants' live image claims. An indivisible candidate can therefore leave the step short
 even when the total estimate looks large enough. An image step still short returns `image_insufficient_disk`
 with `details{fs: docker|image_store, available_bytes, required_bytes, evictable_bytes}`. Only once that check
@@ -1355,8 +1363,8 @@ The ledger of the image store (§4 "Disk reserves") has two more directories, wh
 does not read: `source-claims/<r>-<gid>.json` {grant_id, fs, bytes, inodes, marker_path} and
 `source-writes/<r>-<gid>-<op>.json` {grant_id, fs, bytes, inodes, marker_path, pid, start_ticks}. A root of this
 version makes all four directories (mode 0700) with every reserve it writes. Its `acquire` writes every reserve under
-`ledger.lock`: there the free bytes and inodes and `src_ev` are measured again (and `img_ev` with Docker when the free
-bytes do not hold the budget), the room is checked again, and the part of the budget the free bytes do not hold is
+`ledger.lock`: there the free bytes and inodes and `src_ev` are measured again. When the free bytes do not hold
+the budget, Docker measures `img_ev` before the ledger check. The part of the budget the free bytes do not hold is
 claimed: `min(short, img_net)` in `claims/`, the rest in `source-claims/` (`bytes`), with the inodes short of the
 floor (`inodes`), the free bytes and inodes taken less the uncovered live writes whether the budget is short or not (the writes read before the free space, so one that ends meanwhile is never missed by both); when that cannot be covered, the acquire is refused as `insufficient_capacity`
 (`transient_shortage`, `resources` `disk_mib`, `inodes` or both) and no grant is made. An admission refusal for those
@@ -1376,8 +1384,9 @@ the preparation floor (5 GiB) and the root's `reserve.disk_mib`, plus the unused
 filesystem and every live claim of either pool there; `P` is the largest threshold of the ordinary preparation
 steps of a live grant there (the floor plus its whole budget, a grant of the previous version's root too), and
 `W` is the sum of the live source write reservations there. The free inodes must stay at the inode floor
-plus the live claims and writes in inodes. Short, the store's unpinned contents are evicted once and the line checked
-again; still short, nothing is written. A reservation refuses a source store that was replaced while it waited for
+plus the live claims and writes in inodes. Short, the store's unpinned contents are evicted once with the ledger
+available. The reservation checks the line again under the ledger lock. If the space is still short, nothing is
+written. A reservation refuses a source store that was replaced while it waited for
 the ledger lock. For a store that was absent, it accepts creation at the same configured location on the same
 filesystem, including creation of an intervening directory. An eviction operates in the directory whose store lock it holds. The write's record is in
 `source-writes/` until the write is made; one whose

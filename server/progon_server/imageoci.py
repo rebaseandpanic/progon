@@ -250,16 +250,18 @@ def remove_roots(bound, roots, protected=(), stop=imagestore.never, sleep=time.s
     with bound.oci_lock(stop=stop, sleep=sleep):
         imagestore.check_stop(stop)
         index = _read_index(oci)  # read whole before anything is recovered
-        _recover(oci)
+        _recover(oci, stop=stop)
         going = {root for root in roots if root not in set(protected)}
         kept, removed = [], []
         for descriptor in index["manifests"]:
+            imagestore.check_stop(stop)
             name = (descriptor.get("annotations") or {}).get(ROOT_ANNOTATION)
             (removed if name in going else kept).append(descriptor)
+        imagestore.check_stop(stop)
         if removed:
             index["manifests"] = kept
             _write_index(oci, index)
-        _sweep(oci, index)
+        _sweep(oci, index, stop=stop)
     return [(descriptor.get("annotations") or {}).get(ROOT_ANNOTATION) for descriptor in removed]
 
 
@@ -289,14 +291,15 @@ def unique_sizes(bound, stop=imagestore.never, sleep=time.sleep):
     oci = layout_path(bound)
     with bound.oci_lock(stop=stop, sleep=sleep):
         imagestore.check_stop(stop)
-        reached = {name: _reachable(oci, descriptor) for name, descriptor in roots(bound).items()}
-        claimed = _claimed(oci)
+        reached = {name: _reachable(oci, descriptor, stop=stop) for name, descriptor in roots(bound).items()}
+        claimed = _claimed(oci, stop=stop)
         sizes = {}
         for name, digests in reached.items():
             imagestore.check_stop(stop)
             others = claimed.union(*(found for other, found in reached.items() if other != name))
             total = 0
             for digest in digests - others:
+                imagestore.check_stop(stop)
                 with contextlib.suppress(OSError, LayoutError):
                     total += _blob_path(oci, digest).stat().st_size
             sizes[name] = total
@@ -333,30 +336,34 @@ def unique_size(bound, root):
         return total
 
 
-def _sweep(oci, index, candidates=None):
-    reachable = set(_claimed(oci))
+def _sweep(oci, index, candidates=None, *, stop=imagestore.never):
+    reachable = set(_claimed(oci, stop=stop))
     for descriptor in index["manifests"]:
-        reachable.update(_reachable(oci, descriptor))
+        reachable.update(_reachable(oci, descriptor, stop=stop))
     directory = oci / "blobs" / "sha256"
     try:
         names = os.listdir(directory) if candidates is None else [digest[7:] for digest in candidates]
     except FileNotFoundError:
         return
     removed = False
-    for name in names:
-        if "sha256:" + name not in reachable:
-            try:
-                os.unlink(directory / name)
-            except FileNotFoundError:
-                continue
-            removed = True
-    if removed:
-        store.sync_directory(directory)
+    try:
+        for name in names:
+            imagestore.check_stop(stop)
+            if "sha256:" + name not in reachable:
+                try:
+                    os.unlink(directory / name)
+                except FileNotFoundError:
+                    continue
+                removed = True
+    finally:
+        if removed:
+            store.sync_directory(directory)
 
 
-def _recover(oci, keep=None):
+def _recover(oci, keep=None, *, stop=imagestore.never):
     """Under `oci.lock`: remove the files of writers that are gone (their flock is free) and a temporary index."""
     for name in os.listdir(oci):
+        imagestore.check_stop(stop)
         if name.startswith("index.json.tmp-"):
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(oci / name)
@@ -367,10 +374,12 @@ def _recover(oci, keep=None):
         return
     writers = {name.split(".", 1)[0] for name in names if WRITER_PATTERN.fullmatch(name.split(".", 1)[0])}
     for writer in writers - {keep}:
+        imagestore.check_stop(stop)
         if _alive(incoming / (writer + ".lock")):
             continue
         shutil.rmtree(incoming / writer, ignore_errors=True)
         for name in names:  # its claim (and a temporary one), its lock
+            imagestore.check_stop(stop)
             if name.startswith(writer + "."):
                 with contextlib.suppress(FileNotFoundError):
                     os.unlink(incoming / name)
@@ -391,7 +400,7 @@ def _alive(lock_path):
         os.close(fd)
 
 
-def _claimed(oci):
+def _claimed(oci, *, stop=imagestore.never):
     """The digests living writers claimed."""
     digests = set()
     incoming = oci / "incoming"
@@ -400,6 +409,7 @@ def _claimed(oci):
     except FileNotFoundError:
         return digests
     for name in names:
+        imagestore.check_stop(stop)
         if name.endswith(".json") and _alive(incoming / (name[:-5] + ".lock")):
             document = _read_document(incoming / name)
             if isinstance(document, dict):
@@ -407,10 +417,11 @@ def _claimed(oci):
     return digests
 
 
-def _reachable(oci, descriptor):
+def _reachable(oci, descriptor, *, stop=imagestore.never):
     """The digests a descriptor reaches in the layout: itself, and for an index or manifest what it names."""
     found, pending = set(), [descriptor]
     while pending:
+        imagestore.check_stop(stop)
         current = pending.pop()
         digest = current.get("digest")
         if not isinstance(digest, str) or digest in found:
