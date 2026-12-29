@@ -1290,7 +1290,9 @@ class KeptEvidenceTest(HistoryCase):
     def test_history_keeps_a_healthy_group_parts_kill_with_a_malformed_sibling(self):
         group_id = "demo-split"
         self.runs.group(group_id, [("finished", [numbered(1, "Killed")], "full"), ("finished", [], "full")])
-        sibling = self.runs.config.runs_dir / (group_id + "-p2") / "report.json"
+        runs_dir = self.runs.config.runs_dir
+        self.finished(runs_dir / (group_id + "-p1"), T0 + 1)
+        sibling = self.finished(runs_dir / (group_id + "-p2"), T0 + 2) / "report.json"
         report = model.read_report(sibling)
         report["mutation"]["mutants"] = [{}]
         model.write_report(sibling, report)
