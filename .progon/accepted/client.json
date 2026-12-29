@@ -741,6 +741,358 @@
       "run": "client-mutation-20261228-093728-9fb1-p1"
     },
     {
+      "date": "2026-12-29T02:53:28Z",
+      "digest": "sha256:3a4364f69625fb51b026067266a4bdd139115f351fb56e060374b14d86961abf",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d8454189fab16144c35fd3c6dcda511451dd0be35e9fae34c03c00231e250428",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            \"the kept cache holds %d result(s) the run was given and gomutants says it reused %s: which are this \"",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 39,
+            "whole_lines": true
+          },
+          "replacement": "            \"XXthe kept cache holds %d result(s) the run was given and gomutants says it reused %s: which are this XX\"",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r3a4364f69625fb51b026067266a4bdd139115f351fb56e060374b14d86961abf",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 676,
+        "mutator": "mutmut",
+        "replacement": "            \"XXthe kept cache holds %d result(s) the run was given and gomutants says it reused %s: which are this XX\"",
+        "source": "            \"the kept cache holds %d result(s) the run was given and gomutants says it reused %s: which are this \""
+      },
+      "reason": "The mutation changes capitalization or adds markers in the human-readable cache-refusal explanation. The structured cache_reuse_error and refusal still report the same outcome (progon-692).",
+      "run": "client-mutation-20261229-021229-104b-p1"
+    },
+    {
+      "date": "2026-12-29T02:53:28Z",
+      "digest": "sha256:3cc1acf65584dc1574910fc30699819f7d40f1b15099d66b9812b74aad6f5916",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d8454189fab16144c35fd3c6dcda511451dd0be35e9fae34c03c00231e250428",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if error == \"count_missing\" else reused)))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 40,
+            "whole_lines": true
+          },
+          "replacement": "            \"RUN'S IS NOT KNOWN\" % (len(candidates), \"an unknown number\" if error == \"count_missing\" else reused)))",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r3cc1acf65584dc1574910fc30699819f7d40f1b15099d66b9812b74aad6f5916",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 677,
+        "mutator": "mutmut",
+        "replacement": "            \"RUN'S IS NOT KNOWN\" % (len(candidates), \"an unknown number\" if error == \"count_missing\" else reused)))",
+        "source": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if error == \"count_missing\" else reused)))"
+      },
+      "reason": "The mutation changes capitalization or adds markers in the human-readable cache-refusal explanation. The structured cache_reuse_error and refusal still report the same outcome (progon-692).",
+      "run": "client-mutation-20261229-021229-104b-p1"
+    },
+    {
+      "date": "2026-12-29T02:53:33Z",
+      "digest": "sha256:61c3af2fb5bf348dc75200aa3341cd8e8627d872f478439799b9b89e584dc4a5",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d8454189fab16144c35fd3c6dcda511451dd0be35e9fae34c03c00231e250428",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if error == \"count_missing\" else reused)))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 40,
+            "whole_lines": true
+          },
+          "replacement": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if error == \"COUNT_MISSING\" else reused)))",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r61c3af2fb5bf348dc75200aa3341cd8e8627d872f478439799b9b89e584dc4a5",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 677,
+        "mutator": "mutmut",
+        "replacement": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if error == \"COUNT_MISSING\" else reused)))",
+        "source": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if error == \"count_missing\" else reused)))"
+      },
+      "reason": "The mutation can render None in the explanatory sentence for a missing count. The refusal verdict and the structured count_missing and count_mismatch codes preserve that distinction (progon-692).",
+      "run": "client-mutation-20261229-021229-104b-p1"
+    },
+    {
+      "date": "2026-12-29T02:53:28Z",
+      "digest": "sha256:68421b0ea7ac70e4feba6a857644738a5d315963d3e09ef2d9f3338b7a571414",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d8454189fab16144c35fd3c6dcda511451dd0be35e9fae34c03c00231e250428",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if error == \"count_missing\" else reused)))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 40,
+            "whole_lines": true
+          },
+          "replacement": "            \"XXrun's is not knownXX\" % (len(candidates), \"an unknown number\" if error == \"count_missing\" else reused)))",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r68421b0ea7ac70e4feba6a857644738a5d315963d3e09ef2d9f3338b7a571414",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 677,
+        "mutator": "mutmut",
+        "replacement": "            \"XXrun's is not knownXX\" % (len(candidates), \"an unknown number\" if error == \"count_missing\" else reused)))",
+        "source": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if error == \"count_missing\" else reused)))"
+      },
+      "reason": "The mutation changes capitalization or adds markers in the human-readable cache-refusal explanation. The structured cache_reuse_error and refusal still report the same outcome (progon-692).",
+      "run": "client-mutation-20261229-021229-104b-p1"
+    },
+    {
+      "date": "2026-12-29T02:53:28Z",
+      "digest": "sha256:86745a43e6d43055b00def9f6323719d7c9543750728802cfa3235dfd39e9a84",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d8454189fab16144c35fd3c6dcda511451dd0be35e9fae34c03c00231e250428",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if error == \"count_missing\" else reused)))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 40,
+            "whole_lines": true
+          },
+          "replacement": "            \"run's is not known\" % (len(candidates), \"XXan unknown numberXX\" if error == \"count_missing\" else reused)))",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r86745a43e6d43055b00def9f6323719d7c9543750728802cfa3235dfd39e9a84",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 677,
+        "mutator": "mutmut",
+        "replacement": "            \"run's is not known\" % (len(candidates), \"XXan unknown numberXX\" if error == \"count_missing\" else reused)))",
+        "source": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if error == \"count_missing\" else reused)))"
+      },
+      "reason": "The mutation changes capitalization or adds markers in the human-readable cache-refusal explanation. The structured cache_reuse_error and refusal still report the same outcome (progon-692).",
+      "run": "client-mutation-20261229-021229-104b-p1"
+    },
+    {
+      "date": "2026-12-29T02:53:33Z",
+      "digest": "sha256:d1a6249a60433928be2ce1b2c5cd7b6a203e9d2bd937af8fd205960cda117c36",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d8454189fab16144c35fd3c6dcda511451dd0be35e9fae34c03c00231e250428",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if error == \"count_missing\" else reused)))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 40,
+            "whole_lines": true
+          },
+          "replacement": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if (error == \"count_missing\") and False else reused)))",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rd1a6249a60433928be2ce1b2c5cd7b6a203e9d2bd937af8fd205960cda117c36",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 677,
+        "mutator": "mutmut",
+        "replacement": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if (error == \"count_missing\") and False else reused)))",
+        "source": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if error == \"count_missing\" else reused)))"
+      },
+      "reason": "The mutation can render None in the explanatory sentence for a missing count. The refusal verdict and the structured count_missing and count_mismatch codes preserve that distinction (progon-692).",
+      "run": "client-mutation-20261229-021229-104b-p1"
+    },
+    {
+      "date": "2026-12-29T02:53:33Z",
+      "digest": "sha256:dc24da28a1c9f9234ada2d77724c9ad1d56173ea38874b7d15b08d327dbbce7f",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d8454189fab16144c35fd3c6dcda511451dd0be35e9fae34c03c00231e250428",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if error == \"count_missing\" else reused)))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 40,
+            "whole_lines": true
+          },
+          "replacement": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if error == \"XXcount_missingXX\" else reused)))",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rdc24da28a1c9f9234ada2d77724c9ad1d56173ea38874b7d15b08d327dbbce7f",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 677,
+        "mutator": "mutmut",
+        "replacement": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if error == \"XXcount_missingXX\" else reused)))",
+        "source": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if error == \"count_missing\" else reused)))"
+      },
+      "reason": "The mutation can render None in the explanatory sentence for a missing count. The refusal verdict and the structured count_missing and count_mismatch codes preserve that distinction (progon-692).",
+      "run": "client-mutation-20261229-021229-104b-p1"
+    },
+    {
+      "date": "2026-12-29T02:53:28Z",
+      "digest": "sha256:ed3d680535d45136ca663e7e6f88474b4d7e8b2e59b1d7b0845578b3c54841c5",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d8454189fab16144c35fd3c6dcda511451dd0be35e9fae34c03c00231e250428",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if error == \"count_missing\" else reused)))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 40,
+            "whole_lines": true
+          },
+          "replacement": "            \"run's is not known\" % (len(candidates), \"AN UNKNOWN NUMBER\" if error == \"count_missing\" else reused)))",
+          "scope": "progon.adapters.gomutants.x_read_cache",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "red3d680535d45136ca663e7e6f88474b4d7e8b2e59b1d7b0845578b3c54841c5",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 677,
+        "mutator": "mutmut",
+        "replacement": "            \"run's is not known\" % (len(candidates), \"AN UNKNOWN NUMBER\" if error == \"count_missing\" else reused)))",
+        "source": "            \"run's is not known\" % (len(candidates), \"an unknown number\" if error == \"count_missing\" else reused)))"
+      },
+      "reason": "The mutation changes capitalization or adds markers in the human-readable cache-refusal explanation. The structured cache_reuse_error and refusal still report the same outcome (progon-692).",
+      "run": "client-mutation-20261229-021229-104b-p1"
+    },
+    {
       "date": "2026-12-28T08:05:17Z",
       "digest": "sha256:2061f0b651e69b854a857a7d6ad0caff1d2368b3a597db7795922106f21355df",
       "fingerprint": {

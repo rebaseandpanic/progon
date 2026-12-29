@@ -663,6 +663,13 @@ def read_cache(path, stream, restored=None, reused=None, *, exact_resume=False):
     tested, complete_groups, uncertain_edits, lost, possible_reuses, surplus = _console_entries(
         entries, matches, unchanged, reused_indexes, reused)
     candidates = unchanged - tested
+    found = FOUND_RE.search(stream)
+    if (reused and reused > len(candidates) + possible_reuses
+            and (not found or reused + len(matches) <= int(found.group(1)))):
+        # A completion that never made the cache can occupy a slot otherwise matched to an unchanged entry.
+        tested, complete_groups, uncertain_edits, lost, possible_reuses, surplus = _console_entries(
+            entries, matches, unchanged, reused_indexes, reused, allow_uncheckpointed=True)
+        candidates = unchanged - tested
     if not len(candidates) <= (reused or 0) <= len(candidates) + possible_reuses:
         error = "count_missing" if reused is None else "count_mismatch"
         result = model.new_mutation("gomutants", [], model.NONE, "per-mutant", incomplete_reason=(
@@ -763,7 +770,7 @@ def _console_place(match):
     return match.group(4), int(match.group(5)), int(match.group(6))
 
 
-def _console_entries(entries, matches, unchanged, reused_indexes, reused):
+def _console_entries(entries, matches, unchanged, reused_indexes, reused, *, allow_uncheckpointed=False):
     """Matched cache indexes, resolved groups, ambiguous old edits, contradicted outcomes, optional reuses and
     uncheckpointed observations of resolved groups."""
     at_place = defaultdict(list)
@@ -784,6 +791,7 @@ def _console_entries(entries, matches, unchanged, reused_indexes, reused):
     ordinals = Counter(int(match.group(1)) for match in matches)
 
     taken, complete, exact, surplus = set(), {}, set(), set()
+    mixed, possible_reuses = {}, 0
     for key, group in observations.items():
         indexes = fits[key]
         if not indexes:
@@ -796,6 +804,18 @@ def _console_entries(entries, matches, unchanged, reused_indexes, reused):
         if arrow and all(entries[i].get("original") == original and entries[i].get("replacement") == replacement
                          for i in indexes):
             exact.add(key)
+        if allow_uncheckpointed and key in exact:
+            old = [i for i in indexes if i in unchanged]
+            fresh = [i for i in indexes if i not in unchanged]
+            spare = len(group) - len(fresh)
+            if old and fresh and spare > 0 and _completions_agree(entries, fresh, group, ordinals):
+                # The fresh outcomes explain part of the console. The other completions could come from old
+                # entries or from uncheckpointed mutants sharing the edit. The count cannot bind their identities.
+                most_retested = min(spare, len(old))
+                taken.update(old[:most_retested])
+                possible_reuses += most_retested
+                mixed[key] = set(old)
+                continue
         if reused and key in exact and len(indexes) > len(group):
             # Fresh checkpoints prove work on this exact edit. If they account for every completion, leave the
             # unchanged entries as reuse candidates. read_cache still checks the total against the reported reuse.
@@ -804,13 +824,11 @@ def _console_entries(entries, matches, unchanged, reused_indexes, reused):
                        and not unchanged.intersection(fits[key]))
         if (len(fits[key]) < 2 or len(indexes) != len(group)) and not extra_fresh:
             continue
-        if any(not (0 < int(m.group(1)) <= int(m.group(2))) or ordinals[int(m.group(1))] != 1 for m in group):
-            continue
-        checkpointed = Counter(entries[i].get("status") for i in indexes)
-        if checkpointed - Counter(m.group(3) for m in group):
+        if not _completions_agree(entries, indexes, group, ordinals):
             continue
         if extra_fresh:
             # Each cached status accounts for one completion of this edit, whichever order the console used.
+            checkpointed = Counter(entries[i].get("status") for i in indexes)
             for match in group:
                 status = match.group(3)
                 if checkpointed[status]:
@@ -820,8 +838,7 @@ def _console_entries(entries, matches, unchanged, reused_indexes, reused):
         complete[key] = indexes
         taken.update(indexes)
 
-    mixed, possible_reuses = {}, 0
-    for key in exact - complete.keys():
+    for key in exact - complete.keys() - mixed.keys():
         indexes = fits[key]
         old = [i for i in indexes if i in unchanged]
         fresh_count = len(indexes) - len(old)
@@ -861,6 +878,14 @@ def _console_entries(entries, matches, unchanged, reused_indexes, reused):
         elif index in unchanged and entries[index].get("status") != match.group(3):
             lost[index] = match.group(3)
     return taken, complete, uncertain | mixed, lost, possible_reuses, surplus
+
+
+def _completions_agree(entries, indexes, group, ordinals):
+    """Whether distinct console completions account for the supplied checkpointed outcomes."""
+    if any(not (0 < int(m.group(1)) <= int(m.group(2))) or ordinals[int(m.group(1))] != 1 for m in group):
+        return False
+    checkpointed = Counter(entries[i].get("status") for i in indexes)
+    return not checkpointed - Counter(m.group(3) for m in group)
 
 
 def _change_fits(change, original, replacement):

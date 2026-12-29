@@ -778,6 +778,81 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
                 self.assertEqual((mutation["reused"], mutation["unlisted"], mutation["ambiguous_console_results"]),
                                  (len(given), len(given), len(given)))
 
+    def test_identical_edit_with_a_missing_checkpoint_can_explain_a_reuse(self):
+        old = gm_entry(5, 7, "<", "<=", type_="A")
+        fresh = gm_entry(5, 7, "<", "<=", type_="B")
+        for entries in ([old, fresh], [fresh, old]):
+            for outcomes in (("KILLED", "LIVED"), ("LIVED", "KILLED"), ("KILLED", "KILLED")):
+                with self.subTest(first=entries[0]["type"], outcomes=outcomes):
+                    console = ["Discovering mutants... 3 found", "Cache: 1 mutant outcomes reused"]
+                    console.extend(gm_line(number, 2, status, "calc.go:5:7", "<" + GM_ARROW + "<=")
+                                   for number, status in enumerate(outcomes, 1))
+
+                    mutation = self.collect(entries, console, given=[old])
+
+                    self.assertEqual([(m["mutatorName"], m["status"]) for m in mutation["mutants"]],
+                                     [("B", "Killed")])
+                    self.assertEqual((mutation["completeness"], mutation["reused"], mutation["unlisted"]),
+                                     ("partial", 1, 2))
+
+    def test_a_missing_checkpoint_requires_room_and_distinct_matching_completions(self):
+        old = gm_entry(5, 7, "<", "<=", type_="A")
+        fresh = gm_entry(5, 7, "<", "<=", type_="B")
+        edit = "<" + GM_ARROW + "<="
+        for found, numbers, outcomes in ((2, (1, 2), ("KILLED", "LIVED")),
+                                         (3, (1, 2), ("LIVED", "LIVED")),
+                                         (3, (1, 1), ("KILLED", "LIVED")),
+                                         (3, (1, 3), ("KILLED", "LIVED")),
+                                         (3, (0, 1), ("KILLED", "LIVED"))):
+            with self.subTest(found=found, numbers=numbers, outcomes=outcomes):
+                console = [f"Discovering mutants... {found} found", "Cache: 1 mutant outcomes reused"]
+                console.extend(gm_line(number, 2, status, "calc.go:5:7", edit)
+                               for number, status in zip(numbers, outcomes))
+
+                mutation = self.collect([old, fresh], console, given=[old])
+
+                self.assertEqual((mutation["completeness"], mutation["mutants"]), ("none", []))
+                self.assertEqual(mutation["cache_reuse_error"], "count_mismatch")
+
+    def test_a_missing_checkpoint_can_account_for_one_of_several_old_entries(self):
+        old = gm_entry(5, 7, "<", "<=", type_="A")
+        fresh = gm_entry(5, 7, "<", "<=", type_="B")
+        other_old = gm_entry(5, 7, "<", "<=", type_="C")
+        reused_elsewhere = gm_entry(8, 1, ">", ">=", type_="D")
+        console = ["Discovering mutants... 5 found", "Cache: 3 mutant outcomes reused",
+                   gm_line(1, 2, "KILLED", "calc.go:5:7", "<" + GM_ARROW + "<="),
+                   gm_line(2, 2, "LIVED", "calc.go:5:7", "<" + GM_ARROW + "<=")]
+
+        given = [old, other_old, reused_elsewhere]
+        mutation = self.collect([fresh, *given], console, given=given)
+
+        self.assertEqual([(m["mutatorName"], m["status"]) for m in mutation["mutants"]], [("B", "Killed")])
+        self.assertEqual((mutation["completeness"], mutation["reused"], mutation["unlisted"]), ("partial", 3, 4))
+
+    def test_distinct_edits_keep_their_own_reuse_evidence(self):
+        old_a = gm_entry(5, 7, "<", "<=", type_="A")
+        fresh_b = gm_entry(5, 7, "<", "<=", type_="B")
+        old_c = gm_entry(8, 7, ">", ">=", type_="C")
+        fresh_d = gm_entry(8, 7, ">", ">=", type_="D")
+        for found, reused, first, second, ambiguous, unlisted in (
+                (5, 2, ("KILLED", "LIVED"), ("KILLED",), 2, 3),
+                (6, 2, ("KILLED", "LIVED"), ("KILLED", "LIVED"), 4, 4),
+                (5, 1, ("LIVED",), ("KILLED", "KILLED"), 1, 3)):
+            with self.subTest(reused=reused, first=first, second=second):
+                console = [f"Discovering mutants... {found} found", f"Cache: {reused} mutant outcomes reused"]
+                completions = [(5, "<" + GM_ARROW + "<=", status) for status in first]
+                completions.extend((8, ">" + GM_ARROW + ">=", status) for status in second)
+                console.extend(gm_line(number, found - reused, status, f"calc.go:{line}:7", edit)
+                               for number, (line, edit, status) in enumerate(completions, 1))
+
+                mutation = self.collect([old_a, fresh_b, old_c, fresh_d], console, given=[old_a, old_c])
+
+                self.assertEqual([(m["mutatorName"], m["status"]) for m in mutation["mutants"]],
+                                 [("B", "Killed"), ("D", "Killed")])
+                self.assertEqual(mutation["reused"], reused)
+                self.assertEqual(mutation["unlisted"], unlisted)
+                self.assertEqual(mutation["ambiguous_console_results"], ambiguous)
+
     def test_a_mixed_group_cannot_explain_more_reuses_than_given_entries(self):
         old = gm_entry(5, 7, "<", "<=", status="TIMED OUT", type_="A")
         fresh = gm_entry(5, 7, "<", "<=", type_="B")
