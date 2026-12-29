@@ -685,7 +685,6 @@ def parse_stream(text, by_module=False, facts=None):
             continue
         results = []  # (description, result, skip reason, indented, named by its own id)
         open_desc = None
-        open_sure = False
         header = None
         sub_header = None  # the indented header of a subtest of a test with a docstring
         sub_open = None  # such a subtest whose result follows its output
@@ -696,7 +695,7 @@ def parse_stream(text, by_module=False, facts=None):
             stripped = line.strip()
             match = RESULT_RE.match(stripped)
             bare = None if match else (BARE_RESULT_RE.match(stripped) if open_desc is not None
-                                       and not line.startswith(" ") else None)
+                                       and not line.startswith((" ", "\t")) else None)
             if match or bare:
                 indented = line.startswith(" ")
                 if match:
@@ -742,7 +741,6 @@ def parse_stream(text, by_module=False, facts=None):
                     if header is not None:
                         desc = header
                 open_desc = desc
-                open_sure = header is None and _test_id(desc) is not None
                 header = None
                 continue
             if HEADER_RE.match(line):

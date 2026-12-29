@@ -350,7 +350,8 @@ test open, even after output like `worker (ready)`. A qualified unittest
 header and a docstring line can open the next test even if the previous test
 printed only subtest results or its own result is missing. Output that
 imitates a qualified header and its docstring line is ambiguous in the text
-alone. A bare result after output remains unsure.
+alone. A bare result after output remains unsure. Only a bare result at the
+start of a line can finish an open test.
 
 For a skipped test read from the text, the message retains unittest's
 display of the reason, with just its enclosing quotes removed.

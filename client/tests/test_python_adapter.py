@@ -95,6 +95,36 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                 self.assertEqual(timeout["rawStatus"], "timeout")
                 self.assertEqual(timeout["extra"].get("lastActiveTest"), "m.C.test_b")
 
+    def test_indented_bare_outcomes_are_output(self):
+        for indent in ("  ", "\t"):
+            with self.subTest(indent=indent):
+                text = (f"PROGON-FILE tests\ntest_a (m.C.test_a) ... \n{indent}FAIL\nok\n"
+                        "Ran 1 test in 0.0s\nOK\nPROGON-EXIT 0\n")
+
+                passed, = parse_stream(text, by_module=True)
+
+                self.assertEqual((passed["name"], passed["status"]), ("C.test_a", model.PASSED))
+
+    def test_next_outcomes_keep_their_own_ids_after_result_and_summary(self):
+        text = ("PROGON-FILE tests\n"
+                "test_a (m.C.test_a)\nFirst case ... ok\nFAIL\n"
+                "test_b (m.C.test_b) ... ok\n"
+                "worker (ready)\nRan 2 tests in 0.0s\nOK\nFAIL\n"
+                "test_c (m.C.test_c) ... ok\nRan 1 test in 0.0s\nOK\n"
+                "Finishing ... \n")
+
+        first, second, third = parse_stream(text, by_module=True)
+
+        self.assertEqual((first["name"], first["status"]), ("C.test_a", model.PASSED))
+        self.assertTrue(first["extra"]["unsure"])
+        self.assertNotIn("key", first["extra"])
+        for result, name, key in ((second, "C.test_b", "m.C.test_b"), (third, "C.test_c", "m.C.test_c")):
+            with self.subTest(name=name):
+                self.assertEqual((result["name"], result["status"]), (name, model.PASSED))
+                self.assertEqual(result["extra"]["key"], key)
+                self.assertNotIn("subtestOf", result["extra"])
+                self.assertNotIn("unsure", result["extra"])
+
     def test_failing_subtests_are_not_counted_as_lost(self):
         text = ("PROGON-FILE t\ntest_x (m.C.test_x) ... \n  test_x (m.C.test_x) (i=1) ... FAIL\n"
                 "\n" + "-" * 70 + "\nRan 1 test in 0.0s\n\nFAILED (failures=1)\n\nPROGON-EXIT 1\n")
@@ -1029,6 +1059,23 @@ class UnittestRunnerTest(unittest.TestCase):
                     result = self.compare(with_patch, without)
                     self.assertFalse(result["holds"], result["line"])
                     self.assertEqual(result["fail_to_pass"], [])
+
+    def test_only_named_text_outcomes_can_confirm_a_baseline(self):
+        header = "PROGON-FILE tests\ntest_a (m.C.test_a) ... "
+        passed = parse_stream(header + "ok\nRan 1 test in 0.0s\nPROGON-EXIT 0\n", by_module=True)
+        for outcome, matches, undecided in (
+                ("FAIL", ["m C.test_a"], False),
+                ("\n  test_a (m.C.test_a) (i=1) ... FAIL", ["m C.test_a"], False),
+                ("worker printed\nFAIL", [], True)):
+            with self.subTest(outcome=outcome):
+                failed = parse_stream(header + outcome + "\nRan 1 test in 0.0s\nPROGON-EXIT 1\n",
+                                      by_module=True)
+
+                report = self.compare(passed, failed)
+
+                self.assertEqual(report["holds"], bool(matches))
+                self.assertEqual(report.get("undecided", False), undecided)
+                self.assertEqual(report["fail_to_pass"], matches)
 
     def test_two_tests_of_one_short_name_are_two_in_files_mode(self):
         # load_tests picks left.T.test_same with the patch, right.T.test_same without: one short name, two tests
