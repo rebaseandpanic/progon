@@ -7,6 +7,7 @@ real builder runs with `docker exec buildctl` replaced (tests.test_imagebuilder)
 own; the clock is the test's: only the test moves it, and the executors' sleeps are short real ones."""
 
 import base64
+import contextlib
 import json
 import os
 import threading
@@ -21,6 +22,7 @@ from tests.test_imagebuilder import SUCCESS, Builder
 from tests.test_imagestage import ALPINE, CHAIN
 
 STOPS_WITHIN = 2  # seconds of real time from a stop to the end of the stage
+WAITER_HANG_GUARD = 60  # fail a stuck stage in the waiter scenario
 
 
 def app(n):
@@ -421,22 +423,49 @@ class StopTest(LeadCase):
 
 
 class WaiterTest(LeadCase):
+    def join_stage(self, thread, stage):
+        thread.join(WAITER_HANG_GUARD)
+        self.assertFalse(thread.is_alive(), "%s stage did not finish before the fixture hang guard" % stage)
+
     def test_a_waiter_observes_the_next_failure_after_a_successful_or_cancelled_attempt(self):
         self.image(ALPINE)
         for number, ending in enumerate(("succeeded", "cancelled"), 75):
-            with self.subTest(ending=ending):
+            with self.subTest(ending=ending), contextlib.ExitStack() as cleanup:
+                aborted = threading.Event()
+                sleep = self.sleep
+                workers = []
+
+                def interruptible_sleep(seconds):
+                    if aborted.is_set():
+                        raise imagestore.Stopped("cancelled")
+                    sleep(seconds)
+
+                def start(grant, site=None):
+                    thread = self.start(grant, site)
+                    workers.append(thread)
+                    return thread
+
+                def release_workers():
+                    aborted.set()
+                    self.gate.set()
+                    for thread in workers:
+                        if thread.is_alive():
+                            self.finish(thread)
+
+                cleanup.enter_context(mock.patch.object(self, "sleep", interruptible_sleep))
+                cleanup.callback(release_workers)
                 folders = app(number)
                 self.gate.clear()
                 self.exit_codes["app"] = 0
                 earlier = self.stage(self.site, folders)
                 before = len(self.building)
-                earlier_thread = self.start(earlier)
+                earlier_thread = start(earlier)
                 self.until(lambda: len(self.building) > before, "the earlier attempt runs")
                 if ending == "cancelled":
                     self.cancel(earlier)
                 else:
                     self.gate.set()
-                earlier_thread.join()
+                self.join_stage(earlier_thread, "earlier")
                 if ending == "succeeded":
                     key = self.outcome(earlier)["images"][0]["key"]
                     self.site.docker.untag_image(imagestore.image_reference(key))
@@ -457,16 +486,15 @@ class WaiterTest(LeadCase):
 
                 with mock.patch.object(imagebuilder, "_fence", hold_preparation):
                     try:
-                        replacement_thread = self.start(replacement)
+                        replacement_thread = start(replacement)
                         self.assertTrue(preparing.wait(10), "the replacement holds the key before publishing an attempt")
-                        waiter_thread = self.start(waiter, self.other)
+                        waiter_thread = start(waiter, self.other)
                         self.waiting(waiter, self.other)
                     finally:
                         resume.set()
                         self.gate.set()
-                    # The gates establish the ordering. The test checks the outcome after both stages finish.
-                    replacement_thread.join()
-                    waiter_thread.join()
+                    self.join_stage(replacement_thread, "replacement")
+                    self.join_stage(waiter_thread, "waiter")
                 self.assertEqual(self.outcome(waiter, self.other)["error"]["code"], "image_build_failed")
                 self.assertEqual(len(self.building) - before, 2)
 
