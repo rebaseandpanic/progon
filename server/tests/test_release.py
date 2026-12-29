@@ -393,6 +393,31 @@ class ReleaseTest(unittest.TestCase):
         for ref in (digest, tags[0], step):
             self.assertIsNotNone(docker.image_inspect(ref), ref)
 
+    def test_deferred_tag_plan_alone_protects_the_ancestor_of_a_named_image(self):
+        tags, step = self.stacked_builds()
+        site = self.site
+        docker = site.docker
+        base, child = (docker.images[tag]["Id"] for tag in tags)
+        independent = "pg-%s/load:1" % self.gid[:12]
+        docker.images[independent] = {"Id": "sha256:" + "4" * 64, "Config": {}}
+        with imagestore.hold(site.image_store / "builds.lock", shared=True):
+            site.ok(site.call("release", *self.cred))
+        external = "team/retained:1"
+        docker.images[external] = docker.images.pop(tags[1])
+        record = site.stored(self.grant)
+        record["images_left"] = {
+            "tags": [tags[0], independent],
+            "images": {step: base},
+            "tag_plan": [[tags[1], child, [base, step]]],
+        }
+        store.write_grant(site.root, record)
+
+        site.ok(site.call("gc"))
+
+        self.assertIsNone(docker.image_inspect(independent))
+        for ref, image_id in ((tags[0], base), (step, step), (external, child)):
+            self.assertEqual(docker.image_inspect(ref)["Id"], image_id)
+
     def test_interrupted_adoption_rechecks_a_digest_that_disappeared_between_passes(self):
         tags, step = self.stacked_builds()
         docker = self.site.docker
