@@ -686,6 +686,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: deferred image cleanup saves shared image ancestry before untagging so GC can recover it after an interruption. (progon-858)
 - Fixed: slow Docker image eviction leaves the disk ledger available, and an upload stops evicting when its grant is released or its server deadline passes. (progon-838)
 - Fixed: source transfers stop evicting on grant release or expiry of their server deadline. A busy source store no longer blocks the disk ledger while a source request tries to pin cached files. (progon-838)
 - Fixed: admission that needs image backing checks the disk ledger after Docker measures that backing. Admission that fits in free space can proceed during image eviction. (progon-838)
