@@ -1986,8 +1986,10 @@ class ReleaseTest(unittest.TestCase):
                     self.assertIsNone(docker.image_inspect(ref), ref)
 
     def test_interrupted_release_remembers_a_descendant_after_untagging_it(self):
-        for external, gc_before_peer in ((False, False), (True, False), (False, True), (True, True)):
-            with self.subTest(external=external, gc_before_peer=gc_before_peer):
+        for external, gc_before_peer, removed_with_tag in (
+                (False, False, False), (True, False, False), (False, True, False), (True, True, False),
+                (False, False, True)):
+            with self.subTest(external=external, gc_before_peer=gc_before_peer, removed_with_tag=removed_with_tag):
                 self.setUp()
                 tags, step = self.stacked_builds()
                 docker = self.site.docker
@@ -2027,10 +2029,12 @@ class ReleaseTest(unittest.TestCase):
                     self.assertIsNotNone(docker.image_inspect(peer_tag))
                     self.assertIsNotNone(docker.image_inspect(step))
 
-                # The daemon leaves the image addressable by ID despite taking off the peer tag.
                 peer.ok(peer.call("release", *peer.cred(offer)))
                 self.assertIsNone(docker.image_inspect(peer_tag))
-                self.assertIsNotNone(docker.image_inspect(child_id))
+                if removed_with_tag:
+                    # The last untag can also remove the image before discovery examines it again.
+                    docker.images.pop(child_id)
+                self.assertEqual(docker.image_inspect(child_id) is not None, not removed_with_tag)
                 for _ in range(3):
                     self.site.ok(self.site.call("gc"))
                 for ref in (child_id, lower, step, "team/retained:1"):
