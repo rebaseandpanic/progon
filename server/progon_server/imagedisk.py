@@ -146,7 +146,7 @@ def candidates(bound, docker, device, info=None, stop=imagestore.never, sleep=ti
         elif name.startswith("key:") and imagestore.valid_key(name[len("key:"):]):
             record = recorded.get(name[len("key:"):])  # the key's image, while there is one, protects its root
             found.append({"kind": NEIGHBOUR, "name": name, "fs": store_fs, "estimate_bytes": size,
-                          "used": _moment(record.get("used_at")) if record is not None else 0.0,
+                          "used": _moment(record.get("used_at")) if record is not None else None,
                           "image_id": record["image_id"] if record is not None else None, "projects": []})
     if records:
         options = _stop_options(stop)
@@ -177,7 +177,7 @@ def candidates(bound, docker, device, info=None, stop=imagestore.never, sleep=ti
             from .tree import directory_bytes
             found.append({"kind": CONTEXT, "name": tree, "fs": store_fs, "estimate_bytes": directory_bytes(entry),
                           "used": _mtime(imagecontext.meta_path(bound, tree)), "image_id": None, "projects": []})
-    found.sort(key=lambda item: (ORDER[item["kind"]], item["used"], item["name"]))
+    found.sort(key=lambda item: (ORDER[item["kind"]], item["used"] is not None, item["used"] or 0, item["name"]))
     return found
 
 

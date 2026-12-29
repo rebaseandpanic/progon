@@ -174,7 +174,8 @@ class Docker:
 
     def image_disk_usage(self, stop=None):
         """{tag: (image id, unique bytes)} from one disk-usage request. API v1.48 still returns Images with RepoTags,
-        Size and SharedSize. An unknown SharedSize counts as none shared."""
+        Size and SharedSize. An unknown SharedSize counts as none shared. An inventory deadline can interrupt a
+        read, but a complete response survives that local deadline. An external stop still takes precedence."""
         path = "/v1.48/system/df"
         try:
             client = DockerClient()
@@ -182,21 +183,28 @@ class Docker:
                 usage = client.json("GET", path)
             else:
                 imagestore.check_stop(stop)
-                with SocketWatch(stop) as watch:
-                    try:
+                watch = SocketWatch(stop)
+                complete = False
+                try:
+                    with watch:
                         usage = client.json("GET", path, opened=watch.attach)
-                    finally:
-                        if watch.reason:
-                            raise imagestore.Stopped(watch.reason)
-                        imagestore.check_stop(stop)
+                        complete = isinstance(usage, dict)
+                finally:
+                    reason = watch.reason
+                    if reason in (None, "inventory_timeout"):
+                        reason = stop() or reason
+                    if reason and (not complete or reason != "inventory_timeout"):
+                        raise imagestore.Stopped(reason)
         except OSError as exc:  # the connection failed or timed out
             raise ProgonError("docker_unavailable", "the daemon cannot be reached: %s" % exc,
                               {"command": "system/df"}) from None
         except DockerError as exc:
             raise ProgonError("docker_error", "the daemon refused its disk usage: %s" % exc,
                               {"command": "system/df"}) from None
+        if not isinstance(usage, dict):
+            raise ProgonError("docker_error", "the daemon returned no disk usage document", {"command": "system/df"})
         found = {}
-        for image in (usage or {}).get("Images") or []:
+        for image in usage.get("Images") or []:
             if isinstance(image, dict) and isinstance(image.get("Id"), str):
                 size, shared = image.get("Size") or 0, image.get("SharedSize") or 0
                 entry = image["Id"], max(0, int(size) - max(0, int(shared)))

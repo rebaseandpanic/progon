@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from progon_server import diskledger, imagecontext, imagedisk, imagekey, imageoci, imagestage, imagestore, store
+from progon_server.docker import Docker
 from progon_server.errors import ProgonError
 from progon_server.tree import directory_bytes
 
@@ -178,6 +179,12 @@ class InventoryTest(DiskCase):
         self.assertEqual(imagedisk.evictable(self.bound, self.docker, self.device, DOCKER_FS), 5000)
         self.assertGreater(imagedisk.evictable(self.bound, self.docker, self.device, STORE_FS), 0)
 
+    def test_inventory_counts_a_valid_neighbour_beside_an_invalid_oci_root_name(self):
+        image = self.neighbour(key_of(1), [b"valid neighbour layer"])
+        self.neighbour("invalid-key", [b"unrelated layer"])
+        document = imagedisk.snapshot(self.bound, self.docker, self.device, 0)
+        self.assertEqual(document["filesystems"], [{"st_dev": STORE_FS, "evictable_bytes": image.full_size()}])
+
     def test_inventory_and_eviction_ignore_a_mismatched_key_record(self):
         key, _ = self.key(1, 5000, 100)
         tag = imagestore.image_reference(key)
@@ -189,6 +196,32 @@ class InventoryTest(DiskCase):
         report = self.evict(DOCKER_FS, CAPACITY)
         self.assertEqual(report["count"], 0)
         self.assertEqual(self.docker.image_inspect(tag)["Id"], replacement_id)
+
+    def test_inventory_measures_a_context_when_the_docker_filesystem_is_unknown(self):
+        self.key(1, 5000, 100)
+        tree = self.context(2, 300, 70)
+        held = directory_bytes(imagecontext.content_path(self.bound, tree))
+
+        with mock.patch.object(self.docker, "image_disk_usage", side_effect=ProgonError("docker_unavailable", "")):
+            document = imagedisk.snapshot(self.bound, self.docker, imagedisk.device, 0, info={})
+        dev = imagedisk.device(self.bound.path)
+        self.assertEqual(document["filesystems"], [{"st_dev": dev, "evictable_bytes": held}])
+
+    def test_inventory_counts_a_healthy_key_after_a_record_with_no_matching_tag(self):
+        stale, _ = self.key(1, 6000, 100)
+        self.docker.images.pop(imagestore.image_reference(stale))
+        self.key(2, 5000, 100, shared=1000)
+
+        self.assertEqual(imagedisk.evictable(self.bound, self.docker, self.device, DOCKER_FS), 4000)
+
+    def test_eviction_reads_valid_projects_beside_malformed_entries(self):
+        key, _ = self.key(1, 4000, 100)
+        record = self.bound.read_record(key)
+        record["projects"] = [[], "unrelated", [PROJECT, "app"]]
+        self.bound.write_record(key, record)
+
+        report = self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)
+        self.assertEqual((report["count"], report["keys"]), (1, [key]))
 
     def test_inventory_excludes_blobs_claimed_by_a_live_writer(self):
         image = self.neighbour(key_of(1), [b"shared layer"])
@@ -240,6 +273,19 @@ class OrderTest(DiskCase):
         self.assertTrue(report["enough"])
         event = imagedisk.event(report)
         self.assertEqual((event["estimate_bytes"], event["freed_bytes"]), (1000, 4000))
+
+    def test_eviction_takes_the_unrecorded_neighbour_then_the_one_used_at_the_epoch(self):
+        recent, _ = self.key(1, 4000, 1)
+        epoch, _ = self.key(2, 4000, 0)
+        orphan = key_of(3)
+        self.neighbour(recent, [b"recent neighbour"])
+        self.neighbour(epoch, [b"neighbour last used at the epoch"])
+        self.neighbour(orphan, [b"neighbour without a key record"])
+
+        self.assertEqual(self.evict(STORE_FS, self.free(STORE_FS)() + 1)["count"], 1)
+        self.assertEqual(self.neighbour_roots(), ["key:" + recent, "key:" + epoch])
+        self.assertEqual(self.evict(STORE_FS, self.free(STORE_FS)() + 1)["count"], 1)
+        self.assertEqual(self.neighbour_roots(), ["key:" + recent])
 
     def test_only_key_images_oci_roots_and_contexts_go_never_other_images_of_the_daemon(self):
         self.docker.images["fixture:1"] = {"Id": "sha256:" + "c" * 64, "Size": 9000, "Config": {"Labels": {}}}
@@ -905,6 +951,68 @@ class StepsTest(DiskCase):
 
         with mock.patch.object(self.docker, "image_disk_usage", side_effect=cancelled_usage):
             self.assertEqual(watch(), "cancelled")
+
+    def test_watch_preserves_cancellation_before_the_backing_inventory_starts(self):
+        self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        have = self.free(DOCKER_FS)()
+        room = self.room(have - 3999)
+        reason = None
+
+        def free_on_cancelled_step():
+            nonlocal reason
+            reason = "cancelled"
+            return have
+
+        self.frees[DOCKER_FS] = free_on_cancelled_step
+        watch = room.watch(lambda: reason, [("docker", self.docker.info["DockerRootDir"])])
+        self.assertEqual(watch(), "cancelled")
+
+    def test_watch_requires_the_full_reserve_after_a_terminal_inventory_failure(self):
+        key, image = self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        have = self.free(DOCKER_FS)()
+        room = self.room(have - 3999)
+        recovered = {imagestore.image_reference(key): (image, 3000)}
+
+        for error in (ProgonError("image_store_invalid", "bad inventory"), OSError("unreadable inventory")):
+            with self.subTest(error=type(error).__name__):
+                with mock.patch.object(self.docker, "image_disk_usage", side_effect=[error, recovered]):
+                    watch = room.watch(imagestore.never, [("docker", self.docker.info["DockerRootDir"])])
+                    self.assertEqual(watch(), imagedisk.DISK_FULL)
+                self.assertEqual(room.disk_full("app").details["required_bytes"], have + 1)
+
+    def test_watch_counts_a_complete_docker_response_after_the_inventory_deadline(self):
+        key, image = self.key(1, 3000, 100)
+        peer = self.roots[1]
+        gid = "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        path = self.docker.info["DockerRootDir"]
+        room = self.room(self.free(DOCKER_FS)() - 2000)
+
+        for cancel, expected in ((None, None), ("cancelled", "cancelled")):
+            with self.subTest(cancel=cancel):
+                reason = None
+
+                def complete_usage(*args, **kwargs):
+                    nonlocal reason
+                    self.clock[0] += imagedisk.WATCH_SECONDS
+                    reason = cancel
+                    return {"Images": [{"Id": image, "RepoTags": [imagestore.image_reference(key)],
+                                        "Size": 3000, "SharedSize": 0}]}
+
+                with mock.patch.object(self.docker, "image_disk_usage", Docker().image_disk_usage), \
+                        mock.patch("progon_server.docker.DockerClient") as client:
+                    client.return_value.json.side_effect = complete_usage
+                    watch = room.watch(lambda: reason, [("docker", path)])
+                    self.assertEqual(watch(), expected)
 
     def test_preflight_can_use_free_space_to_back_only_the_unused_part_of_a_peers_reserve(self):
         key, image = self.key(1, 3000, 100)

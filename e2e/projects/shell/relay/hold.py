@@ -1,5 +1,5 @@
 # relay/parallel.sh's client: starts COUNT connects to HOST:PORT in one burst and holds the sockets until it has
-# checked every answer. Reports TCP connect and echo timings as seen by this client, including its scheduling.
+# checked every answer. Measures each first echo from that socket's connect completion, including client scheduling.
 import asyncio
 import socket
 import sys
@@ -36,22 +36,49 @@ if not ready:
     sys.exit(0)
 
 
-async def connect_burst(deadline):
+async def run_burst(deadline):
     loop = asyncio.get_running_loop()
+    sockets = []
 
-    async def connect():
+    async def exchange(index):
         sock = socket.socket()
+        sockets.append(sock)
         sock.setblocking(False)
         started = time.monotonic()
         try:
             async with asyncio.timeout(remaining(deadline)):
                 await loop.sock_connect(sock, (host, port))
+                connected = time.monotonic()
+        except TimeoutError:
+            return None, None, "connection %d: TCP connect timed out" % index
         except OSError as error:
-            sock.close()
-            return None, None, "connect: %s" % error
-        return sock, time.monotonic() - started, None
+            return None, None, "connection %d: TCP connect: %s" % (index, error)
 
-    return await asyncio.gather(*(connect() for _ in range(count)))
+        connect_delay = connected - started
+        message = b"%d\n" % index
+        try:
+            async with asyncio.timeout(remaining(deadline)):
+                await loop.sock_sendall(sock, message)
+                data = b""
+                while not data.endswith(b"\n"):
+                    part = await loop.sock_recv(sock, 64)
+                    if not part:
+                        break
+                    data += part
+                answered = time.monotonic()
+        except TimeoutError:
+            return connect_delay, None, "connection %d: first echo timed out" % index
+        except OSError as error:
+            return connect_delay, None, "connection %d: first echo: %s" % (index, error)
+        if data != b"ok " + message:
+            return connect_delay, None, "connection %d: unexpected first echo: %r" % (index, data)
+        return connect_delay, answered - connected, None
+
+    try:
+        return await asyncio.gather(*(exchange(index) for index in range(count)))
+    finally:
+        for sock in sockets:
+            sock.close()
 
 
 def report_delays(label, delays):
@@ -62,35 +89,12 @@ def report_delays(label, delays):
 
 
 deadline = time.monotonic() + LOAD_SECONDS
-connections = asyncio.run(connect_burst(deadline))
-socks = [sock for sock, _, _ in connections if sock is not None]
-connect_delays = [delay for _, delay, _ in connections if delay is not None]
+connections = asyncio.run(run_burst(deadline))
+connect_delays = [delay for delay, _, _ in connections if delay is not None]
+reply_delays = [delay for _, delay, _ in connections if delay is not None]
 errors = [error for _, _, error in connections if error is not None]
-reply_delays = []
-try:
-    for index, sock in enumerate(socks):
-        try:
-            sock.settimeout(remaining(deadline))
-            started = time.monotonic()
-            sock.sendall(b"%d\n" % index)
-            data = b""
-            while not data.endswith(b"\n"):
-                sock.settimeout(remaining(deadline))
-                part = sock.recv(64)
-                if not part:
-                    break
-                data += part
-            if data == b"ok %d\n" % index:
-                reply_delays.append(time.monotonic() - started)
-            else:
-                errors.append("connection %d: %r" % (index, data))
-        except OSError as error:
-            errors.append("connection %d: %s" % (index, error))
-finally:
-    for sock in socks:
-        sock.close()
-print("opened %d answered %d" % (len(socks), len(reply_delays)))
+print("opened %d answered %d" % (len(connect_delays), len(reply_delays)))
 report_delays("TCP connect", connect_delays)
-report_delays("echo response", reply_delays)
+report_delays("first echo from TCP connect completion", reply_delays)
 for line in errors[:5]:
     print("# " + line)

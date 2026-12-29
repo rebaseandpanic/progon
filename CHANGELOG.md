@@ -616,6 +616,8 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: image steps keep a complete Docker disk-usage response at the backing inventory deadline when no folder scan remains. (progon-645)
+- Fixed: neighbour image exports without a key record are evicted before recorded exports, including when a record is dated at the Unix epoch. (progon-674)
 - Fixed: grant image cleanup and classic build cache eviction defer when the shared build lock is unavailable. (progon-601)
 - Added: image GC reports otherwise eligible named pulls it retained because their tag timestamps could not prove ownership. (progon-631)
 - Fixed: a registry refresh that keeps the image ID can add a proven manifest digest to its image GC ownership record. (progon-632)

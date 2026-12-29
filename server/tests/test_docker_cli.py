@@ -134,10 +134,66 @@ class ImageRemovalTest(unittest.TestCase):
         unused_id = "sha256:" + "e" * 64
         usage = {"Images": [{"Id": used_id, "RepoTags": ["example:1", "alias:1"], "Size": 100, "SharedSize": 40},
                             {"Id": unused_id, "RepoTags": None, "Size": 200, "SharedSize": 0}]}
+        for stop in (None, lambda: None):
+            with self.subTest(watched=stop is not None), mock.patch("progon_server.docker.DockerClient") as client:
+                request = client.return_value.json
+                request.return_value = usage
+                found = Docker().image_disk_usage(stop=stop)
+                self.assertEqual(found, {"example:1": (used_id, 60), "alias:1": (used_id, 60)})
+                self.assertEqual(request.call_args.args, ("GET", "/v1.48/system/df"))
+
+    def test_inventory_deadline_interrupts_an_unfinished_disk_usage_read(self):
+        reading = threading.Event()
+        disconnected = threading.Event()
+        connection = mock.Mock()
+        connection.sock.shutdown.side_effect = lambda how: disconnected.set()
+
+        def unfinished_read(method, path, *, opened):
+            opened(connection)
+            reading.set()
+            self.assertTrue(disconnected.wait(5))
+            raise OSError("the disk usage read was interrupted")
+
         with mock.patch("progon_server.docker.DockerClient") as client:
-            client.return_value.json.return_value = usage
-            found = Docker().image_disk_usage()
-        self.assertEqual(found, {"example:1": (used_id, 60), "alias:1": (used_id, 60)})
+            client.return_value.json.side_effect = unfinished_read
+            with self.assertRaises(Stopped) as caught:
+                Docker().image_disk_usage(stop=lambda: "inventory_timeout" if reading.is_set() else None)
+        self.assertEqual(caught.exception.reason, "inventory_timeout")
+        self.assertTrue(disconnected.is_set())
+
+    def test_external_stop_wins_when_the_watcher_and_caller_observe_different_reasons(self):
+        for first, last in (("cancelled", "inventory_timeout"), ("inventory_timeout", "cancelled")):
+            with self.subTest(first=first, last=last):
+                reason = None
+                disconnected = threading.Event()
+                connection = mock.Mock()
+                connection.sock.shutdown.side_effect = lambda how: disconnected.set()
+
+                def complete_read(method, path, *, opened):
+                    nonlocal reason
+                    opened(connection)
+                    reason = first
+                    if not disconnected.wait(5):
+                        raise OSError("the watcher did not interrupt the connection")
+                    reason = last
+                    return {"Images": []}
+
+                with mock.patch("progon_server.docker.DockerClient") as client:
+                    client.return_value.json.side_effect = complete_read
+                    with self.assertRaises(Stopped) as caught:
+                        Docker().image_disk_usage(stop=lambda: reason)
+                self.assertEqual(caught.exception.reason, "cancelled")
+                self.assertTrue(disconnected.is_set())
+
+    def test_disk_usage_rejects_a_response_without_an_inventory_object(self):
+        for document in (None, "incomplete JSON"):
+            with self.subTest(document=document), mock.patch("progon_server.docker.DockerClient") as client:
+                client.return_value.json.return_value = document
+                with self.assertRaises(ProgonError) as caught:
+                    Docker().image_disk_usage()
+                self.assertEqual(caught.exception.code, "docker_error")
+                self.assertEqual(caught.exception.details["command"], "system/df")
+                self.assertIsInstance(caught.exception.message, str)
 
     def test_an_image_or_a_tag_is_removed_unforced_and_without_its_parents(self):
         # Forced, the daemon would take every reference of the image; without --no-prune also its untagged parents,
