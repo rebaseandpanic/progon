@@ -719,22 +719,53 @@ class PlanTest(unittest.TestCase):
 
     def test_stryker_uses_a_broader_complete_legacy_run_after_complete_phase_subranges(self):
         source = self.root / "large.ts"
-        for case, (phase_runs, partial_sample) in enumerate(((1, False), (1, True), (5, True))):
-            with self.subTest(phase_runs=phase_runs, partial_sample=partial_sample):
+        cases = ((1, 1, False), (10, 1, False), (10, 1, True), (10, 5, True))
+        for case, (size, phase_runs, partial_sample) in enumerate(cases):
+            with self.subTest(size=size, phase_runs=phase_runs, partial_sample=partial_sample):
                 source.write_text(f"x += {case};\n" * 100)
                 self.stryker_history(f"a-full-{case}", source, ["Killed"] * 100, 1130)
                 if partial_sample:
                     self.stryker_history(f"b-partial-{case}", source, ["Killed"] * 5 + ["Pending"] * 95,
                                          305, phase_timing=(130, 175))
                 for index in range(phase_runs):
-                    self.stryker_history(f"c-subrange-{case}-{index}", source, ["Killed"] * 10,
-                                         135, phase_timing=(130, 5), target="large.ts:1-10")
+                    self.stryker_history(f"c-subrange-{case}-{index}", source, ["Killed"] * size,
+                                         130 + size * 0.5, phase_timing=(130, size * 0.5), target=f"large.ts:1-{size}")
 
                 plan = self.stryker_plan(source, 1200)
 
                 # The larger complete sample measures 100 mutants in 1000 s after setup.
                 # That takes two parts at the 60% fill target with 1070 s available per part.
                 self.assertEqual([work["weight"] for work in plan.works], [50, 50])
+                if size == 10 and phase_runs == 1 and not partial_sample:
+                    # Including the ten measured mutants at 0.5 s puts execution at
+                    # 905 s, below the 942 s fill target. Legacy speed alone takes 1000 s.
+                    self.assertFalse(self.stryker_plan(source, 1700).grouped)
+
+    def test_stryker_uses_the_census_but_not_the_timing_of_a_sixth_phase_run(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-legacy", source, ["Killed"] * 100, 1130)
+        self.stryker_history("b-old-phase", source, ["Killed"] * 100, 3630, phase_timing=(130, 3500))
+        for index in range(5):
+            self.stryker_history(f"c-subrange-{index}", source, ["Killed"] * 10,
+                                 135, phase_timing=(130, 5), target="large.ts:1-10")
+
+        plan = self.stryker_plan(source, 1200)
+
+        self.assertEqual([work["weight"] for work in plan.works], [50, 50])
+
+    def test_stryker_full_plan_phase_does_not_take_a_legacy_rate_from_a_larger_selection(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 120)
+        target = "large.ts:1-100"
+        self.stryker_history("a-legacy", source, ["Killed"] * 120, 3730)
+        self.stryker_history("b-partial", source, ["Killed"] * 50 + ["Pending"] * 50,
+                             330, phase_timing=(130, 200), target=target)
+        self.stryker_history("c-full", source, ["Killed"] * 100, 330, phase_timing=(130, 200), target=target)
+
+        plan = self.stryker_plan(source, 1800, targets=[target])
+
+        self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
 
     def test_stryker_stops_opening_reports_when_timing_windows_are_sufficient(self):
         source = self.root / "large.ts"
