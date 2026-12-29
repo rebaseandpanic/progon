@@ -3787,6 +3787,50 @@
       "run": "client-mutation-20261228-104531-22dd-p2"
     },
     {
+      "date": "2026-12-29T04:50:53Z",
+      "digest": "sha256:a40ef623b753278d969c00e3b74b3e227bc435f94b7667c1007db86a9f459ae5",
+      "fingerprint": {
+        "file": "progon/resume.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:5d60f44f09149feca46caacd78d1f4c3aae75e82815483dc2288c8eb6573753b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    error = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 1,
+            "whole_lines": true
+          },
+          "replacement": "    error = \"\"",
+          "scope": "progon.resume.x__checkpoint",
+          "tree": "progon/resume.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/resume.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra40ef623b753278d969c00e3b74b3e227bc435f94b7667c1007db86a9f459ae5",
+      "readable": {
+        "file": "progon/resume.py",
+        "line": 98,
+        "mutator": "mutmut",
+        "replacement": "    error = \"\"",
+        "source": "    error = None"
+      },
+      "reason": "When neither location exists and there is no filesystem error, both production callers skip the candidate whether the probe returns None or raises TypeError by trying to raise the substituted string. A found directory returns before that value is used, and a real OS error replaces it.",
+      "run": "client-mutation-20261229-041414-7af4-p3"
+    },
+    {
       "date": "2026-12-29T03:51:13Z",
       "digest": "sha256:3503838908b132be5218ac27eab8cc4b5824149dc2db964e2a0b56d4ab74deb4",
       "fingerprint": {
