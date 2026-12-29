@@ -352,11 +352,15 @@ def validate_report_records(report, path):
     seconds = meta.get("seconds") if isinstance(meta, dict) else None
     if seconds is not None and (not isinstance(seconds, (int, float)) or not math.isfinite(seconds)):
         raise ValueError("%s: report elapsed time must be a finite number" % path)
-    validate_mutation_records(report.get("mutation"), path)
+    mutation = report.get("mutation")
+    validate_mutation_records(mutation, path)
+    if mutation is not None and any(not isinstance(mutant.get("mutatorName"), str) or not _valid_mutant_location(mutant)
+                                    for mutant in mutation["mutants"]):
+        raise ValueError("%s: report mutants must contain a mutator name and start line" % path)
 
 
 def validate_mutation_records(mutation, path):
-    """Reject damaged mutation records in a decoded cached report."""
+    """Check mutation data needed to count outcomes and read their historical evidence."""
     if mutation is None:
         return
     if any(not isinstance(mutant, dict) or not isinstance(mutant.get("id"), str)
@@ -365,9 +369,6 @@ def validate_mutation_records(mutation, path):
            or (mutant.get("pendingReason") is not None and not isinstance(mutant["pendingReason"], str))
            or mutant.get("status") not in MUTANT_STATUSES for mutant in mutation["mutants"]):
         raise ValueError("%s: report mutants must contain records with an id, file and valid status" % path)
-    if any(not isinstance(mutant.get("mutatorName"), str) or not _valid_mutant_location(mutant)
-           for mutant in mutation["mutants"]):
-        raise ValueError("%s: report mutants must contain a mutator name and start line" % path)
     if mutation.get("completeness") not in COMPLETENESS:
         raise ValueError("%s: report mutation has invalid completeness" % path)
     for key in ("plan_size", "reused", "done"):
