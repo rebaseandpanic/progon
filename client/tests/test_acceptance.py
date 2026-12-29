@@ -1275,6 +1275,9 @@ class KeptEvidenceTest(HistoryCase):
             self.keep("run", broken)
 
     def test_a_group_with_a_malformed_report_keeps_its_cache_entry(self):
+        prior = self.finished_run("demo-prior", T0 + 1, [numbered(3, "Timeout")])
+        self.assertTrue(self.keep("run", prior))
+        evidence = self.evidence_file().read_bytes()
         for independent in (False, True):
             with self.subTest(independent=independent):
                 group_id = "demo-independent" if independent else "demo-split"
@@ -1284,11 +1287,14 @@ class KeptEvidenceTest(HistoryCase):
                 report = model.read_report(path)
                 report["mutation"]["mutants"] = [{}]
                 model.write_report(path, report)
+                damaged = path.read_bytes()
 
                 with self.assertRaises(ValueError):
                     self.keep("group", directory)
 
-                self.assertFalse(self.evidence_file().exists())
+                self.assertTrue((directory / "group.json").is_file())
+                self.assertEqual(path.read_bytes(), damaged)
+                self.assertEqual(self.evidence_file().read_bytes(), evidence)
 
     def test_history_keeps_a_healthy_group_parts_kill_with_a_malformed_sibling(self):
         group_id = "demo-split"
