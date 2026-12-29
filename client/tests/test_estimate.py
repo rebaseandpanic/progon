@@ -449,19 +449,39 @@ class PlanTest(unittest.TestCase):
         source = self.root / "large.ts"
         half = ["Killed"] * 5 + ["Pending"] * 5
         cases = (
-            ("equally partial", half, {}),
-            ("projection without verified setup", ["Pending"] * 10, {"budget": (300, 1800)}),
+            ("equally partial with more legacy results", ["Killed"] * 10 + ["Pending"] * 10, {}),
+            ("projection without verified setup", ["Pending"] * 20, {"budget": (300, 1800)}),
         )
         for index, (case, legacy, options) in enumerate(cases):
             with self.subTest(case=case):
-                source.write_text(f"x += {index};\n" * 10)
+                source.write_text(f"x += {index};\n" * 20)
                 self.stryker_history(f"legacy-{index}", source, legacy, 3000, **options)
-                self.stryker_history(f"phase-{index}", source, half, 150, phase_timing=(100, 50))
+                self.stryker_history(f"phase-{index}", source, half, 150, phase_timing=(100, 50),
+                                     target="large.ts:1-10")
 
                 plan = self.stryker_plan(source, 1800)
 
-                self.assertEqual(plan.works, [{"weight": 10, "basis": "mutants"}])
+                self.assertEqual(plan.works, [{"weight": 20, "basis": "mutants"}])
                 self.assertFalse(plan.grouped)
+
+    def test_stryker_legacy_reference_must_measure_more_mutants_than_phase_history(self):
+        source = self.root / "large.ts"
+        for measured, elapsed, stage, weights in (
+            (2, 200, 110, [100]),
+            (50, 1880, 1750, [100]),
+            (51, 1915, 1785, [50, 50]),
+        ):
+            with self.subTest(measured=measured):
+                source.write_text(f"x += {measured};\n" * 100)
+                self.stryker_history(f"legacy-{measured}", source, ["Killed"] * measured, elapsed,
+                                     target=f"large.ts:1-{measured}", test_seconds=stage)
+                self.stryker_history(f"phase-{measured}", source, ["Killed"] * 50 + ["Pending"] * 50,
+                                     380, phase_timing=(130, 250))
+
+                plan = self.stryker_plan(source, 1800)
+
+                self.assertEqual([work["weight"] for work in plan.works], weights)
+                self.assertTrue(all(work["basis"] == "mutants" for work in plan.works))
 
     def test_stryker_legacy_reference_requires_valid_whole_run_seconds(self):
         source = self.root / "large.ts"
@@ -539,6 +559,30 @@ class PlanTest(unittest.TestCase):
         plan = self.stryker_plan(source, 1800)
 
         self.assertEqual([work["weight"] for work in plan.works], [5, 5])
+
+    def test_stryker_stops_opening_reports_when_timing_windows_are_sufficient(self):
+        source = self.root / "large.ts"
+        for complete_phase in (False, True):
+            with self.subTest(complete_phase=complete_phase):
+                source.write_text(f"x += {int(complete_phase)};\n" * 10)
+                self.stryker_history(f"{int(complete_phase)}-a-older", source, ["Killed"] * 10, 3000)
+                recent = []
+                for index in range(5):
+                    measured = 10 if complete_phase and index == 0 else 5
+                    recent.append(self.stryker_history(
+                        f"{int(complete_phase)}-c-phase-{index}", source,
+                        ["Killed"] * measured + ["Pending"] * (10 - measured),
+                        200, phase_timing=(100, 100)))
+                    if not complete_phase:
+                        recent.append(self.stryker_history(
+                            f"0-b-legacy-{index}", source, ["Killed"] * 10, 300))
+
+                with mock.patch.object(model, "read_report", wraps=model.read_report) as read_report:
+                    plan = self.stryker_plan(source, 1800)
+
+                self.assertEqual(plan.works, [{"weight": 10, "basis": "mutants"}])
+                self.assertCountEqual([call.args[0] for call in read_report.call_args_list],
+                                      [path / "report.json" for path in recent])
 
     def test_stryker_retry_looks_past_unrelated_runs_to_find_separate_timings(self):
         source = self.root / "large.ts"
@@ -757,6 +801,52 @@ class PlanTest(unittest.TestCase):
         plan = self.stryker_plan(source, 1800, split=2, targets=targets)
 
         self.assertEqual([work["weight"] for work in plan.works], [1, 1])
+
+    def test_stryker_auto_caps_refinement_by_the_number_of_selected_lines(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 6)
+        previous = self.stryker_history("previous", source, ["Killed"] * 6, 900)
+        report = model.read_report(previous / "report.json")
+        for mutant, line in zip(report["mutation"]["mutants"], (2, 3, 4, 4, 4, 4)):
+            mutant["location"] = {"start": {"line": line}, "end": {"line": line}}
+        model.write_report(previous / "report.json", report)
+
+        plan = self.stryker_plan(source, 100, targets=["large.ts:2-4"])
+
+        weights = {part["targets"][0]: work["weight"] for part, work in zip(plan.selections, plan.works)}
+        self.assertEqual(weights, {"large.ts:2-3": 2, "large.ts:4-4": 4})
+
+    def test_stryker_plan_uses_census_without_timing_only_when_split_is_requested(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("previous", source, ["Pending"] * 4, 0)
+
+        implicit = self.stryker_plan(source, 1800, split=None)
+        self.assertFalse(implicit.grouped)
+        self.assertEqual(implicit.works, [{"weight": 10, "basis": "file-lines"}])
+
+        for split, expected in (("auto", [2, 2]), (3, [1, 1, 2])):
+            with self.subTest(split=split):
+                plan = self.stryker_plan(source, 1800, split=split)
+                self.assertTrue(plan.grouped)
+                self.assertEqual(sorted(work["weight"] for work in plan.works), expected)
+                self.assertTrue(all(work["basis"] == "mutants" for work in plan.works))
+
+    def test_stryker_rejects_a_source_changed_between_planning_and_snapshot(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 4)
+        self.stryker_history("previous", source, ["Killed"] * 4, 80)
+        plan = self.stryker_plan(source, 1800, split=2)
+        self.assertTrue(plan.grouped)
+
+        adapter = StrykerJsAdapter()
+        self.profile.options = adapter.validate_options({}, lambda key, message: self.fail(message))
+        unchanged = dict(plan.selections[0])
+        adapter.snapshot_extras(self.profile, unchanged, self.root)
+
+        source.write_text("x--;\n" * 4)
+        with self.assertRaises(UsageError):
+            adapter.snapshot_extras(self.profile, plan.selections[0], self.root)
 
     def test_stryker_auto_requires_a_valid_remaining_budget_and_refusal_cause_for_setup(self):
         source = self.root / "large.ts"
