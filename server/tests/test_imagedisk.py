@@ -534,7 +534,7 @@ class ProtectionTest(DiskCase):
 
     def test_store_eviction_can_remove_a_root_without_discovering_the_docker_filesystem(self):
         key, _ = self.key(1, 4000, 100)
-        digest = self.external("spare", 100)
+        self.neighbour(key, [b"spare neighbour layer" * 400])
         promised = imagecontext.content_path(self.bound, self.context(1, 8192, 200))
         self.claim(STORE_FS, directory_bytes(promised))
 
@@ -543,7 +543,7 @@ class ProtectionTest(DiskCase):
 
         self.assertTrue(report["enough"])
         self.assertEqual(report["count"], 1)
-        self.assertNotIn("ext:" + digest, imageoci.roots(self.bound))
+        self.assertNotIn("key:" + key, imageoci.roots(self.bound))
         self.assertTrue(promised.is_dir())
         self.assertEqual(self.keys_left(), [key])
 
@@ -627,13 +627,48 @@ class ProtectionTest(DiskCase):
 
     def test_eviction_stops_waiting_for_a_held_oci_lock(self):
         digest = self.external("held", 0)
-        sleeps = []
-        with self.bound.oci_lock(), self.assertRaises(imagestore.Stopped) as stopped:
-            imagedisk.evict(self.bound, self.docker, self.device, STORE_FS, lambda: 0, 1, PROJECT,
-                           stop=lambda: "cancelled" if sleeps else None,
-                           sleep=lambda seconds: sleeps.append(seconds))
+        waits = checks = 0
+        with contextlib.ExitStack() as writer:
+            writer.enter_context(self.bound.oci_lock())
+
+            def wait(_):
+                nonlocal waits
+                waits += 1
+                if waits == 2:
+                    writer.close()
+
+            def stop():
+                nonlocal checks
+                checks += 1
+                if waits == 1:
+                    return "cancelled"
+                if checks >= 20:
+                    return "fixture_deadline"
+
+            with self.assertRaises(imagestore.Stopped) as stopped:
+                imagedisk.evict(self.bound, self.docker, self.device, STORE_FS, lambda: 0, 1, PROJECT,
+                               stop=stop, sleep=wait)
         self.assertEqual(stopped.exception.reason, "cancelled")
         self.assertTrue(imageoci.complete(self.bound, "ext:" + digest))
+
+    def test_eviction_can_be_cancelled_during_docker_filesystem_discovery(self):
+        key, _ = self.key(1, 4000, 100)
+        reason = None
+
+        def discovery(stop=None):
+            nonlocal reason
+            reason = "cancelled"
+            if stop is not None:
+                imagestore.check_stop(stop)
+            raise ProgonError("docker_unavailable", "Docker discovery did not finish")
+
+        with mock.patch.object(self.docker, "daemon_info", side_effect=discovery), \
+                self.assertRaises(imagestore.Stopped) as stopped:
+            imagedisk.evict(self.bound, self.docker, self.device, DOCKER_FS, self.free(DOCKER_FS), CAPACITY,
+                           PROJECT, stop=lambda: reason, sleep=quick)
+
+        self.assertEqual(stopped.exception.reason, "cancelled")
+        self.assertEqual(self.keys_left(), [key])
 
     def test_eviction_waits_for_an_oci_writer_at_removal(self):
         digest = self.external("pending", 0)
