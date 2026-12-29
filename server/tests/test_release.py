@@ -295,6 +295,9 @@ class ReleaseTest(unittest.TestCase):
         self.site.docker.untag_image = lambda reference: False  # another's container uses the tagged result
         self.site.docker.images_in_use.add(final)
         self.assertEqual(self.site.call("release", *self.cred)[0], 0)
+        diagnostics = self.site.ok(self.site.call("diagnostics", *self.cred))
+        refused = [event for event in diagnostics["events"] if event["kind"] == "image_remove_failed"]
+        self.assertEqual([(event["code"], event["message"]) for event in refused], [("image_remove_failed", tag)])
         self.assertEqual(self.site.call("gc")[1]["build_cache"], {"removed": 0, "kept": 0})
         self.assertIn(tag, self.site.docker.images)
         self.site.docker.untag_image = untag  # the container is gone
@@ -2010,10 +2013,15 @@ class ReleaseTest(unittest.TestCase):
                         record = self.site.stored(self.grant)
                         if repeat == "old":
                             del record["images_left"]["incomplete"]
-                        record["images_left"]["retry"] = {"order": [], "peer_holds": [child_id]}
+                        else:
+                            record["images_left"]["retry"] = {"order": [], "peer_holds": [child_id]}
                         store.write_grant(self.site.root, record)
                         docker.images[added] = {"Id": "sha256:" + "4" * 64, "Config": {}}
                     self.site.ok(self.site.call("release", *self.cred))
+                if repeat:
+                    pending = self.site.stored(self.grant)["images_left"]
+                    self.assertIn(added, pending["tags"])
+                    self.assertNotIn("retry", pending)
                 self.site.ok(self.site.call("gc"))
                 self.assertIsNone(docker.image_inspect(tags[1]))
                 self.assertIsNotNone(docker.image_inspect(tags[0]))
