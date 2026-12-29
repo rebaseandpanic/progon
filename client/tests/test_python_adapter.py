@@ -87,9 +87,12 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                 self.assertTrue(result["extra"]["unsure"])
 
     def test_result_appended_to_unterminated_output_is_still_counted(self):
-        for word, exit_code, status in (("ok", 0, model.PASSED), ("FAIL", 1, model.FAILED)):
-            with self.subTest(word=word):
-                text = (f"PROGON-FILE tests\ntest_a (m.C.test_a) ... \nConnecting ... {word}\n"
+        for output, word, exit_code, status in (
+                ("Connecting", "ok", 0, model.PASSED),
+                ("Connecting", "FAIL", 1, model.FAILED),
+                ("worker (ready) ... connecting", "ok", 0, model.PASSED)):
+            with self.subTest(output=output, word=word):
+                text = (f"PROGON-FILE tests\ntest_a (m.C.test_a) ... \n{output} ... {word}\n"
                         f"Ran 1 test in 0.0s\nPROGON-EXIT {exit_code}\n")
 
                 result, = parse_stream(text, by_module=True)
@@ -139,17 +142,21 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                 self.assertEqual(missing["rawStatus"], "count-mismatch")
 
     def test_timeout_keeps_a_joined_legacy_header_uncertain(self):
-        prefix = "PROGON-FILE tests\ntest_a (m.A) ... test_b (m.B)\n"
-        for following, names, active in (
-                ("Checks a row. ... ok\ntest_c (m.C) ... waiting\n", ["m.B"], "m.C.test_c"),
-                ("ok\n", [], None),
-                ("", [], None)):
-            with self.subTest(following=following):
-                *results, timeout = parse_stream(prefix + following + "PROGON-EXIT 124\n", by_module=True)
+        first = "test_a (m.A)"
+        second = " ... test_b (m.B)\n"
+        for opening, following, expected, active in (
+                (first, "Checks a row. ... ok\ntest_c (m.C) ... waiting\n", [("m.B", None, True)], "m.C.test_c"),
+                (first + "\nReads a row.", "Checks a row. ... ok\n", [("m.B", None, True)], None),
+                (first, "test_c (m.C.test_c) ... ok\n", [("C.test_c", "m.C.test_c", False)], None),
+                (first, "ok\n", [], None),
+                (first, "", [], None)):
+            with self.subTest(opening=opening, following=following):
+                stream = f"PROGON-FILE tests\n{opening}{second}{following}PROGON-EXIT 124\n"
+                *results, timeout = parse_stream(stream, by_module=True)
 
-                self.assertEqual([(t["name"], t["status"]) for t in results],
-                                 [(name, model.PASSED) for name in names])
-                self.assertEqual([t["extra"] for t in results], [{"unsure": True}] * len(names))
+                self.assertEqual([(t["name"], t["extra"].get("key"), t["extra"].get("unsure", False))
+                                  for t in results], expected)
+                self.assertTrue(all(t["status"] == model.PASSED for t in results))
                 self.assertEqual(timeout["rawStatus"], "timeout")
                 self.assertEqual(timeout["extra"].get("lastActiveTest"), active)
 
@@ -208,17 +215,23 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
         self.assertEqual(missing["rawStatus"], "count-mismatch")
 
     def test_summary_separates_later_custom_results_from_an_unfinished_custom_test(self):
-        stream = ("PROGON-FILE tests\ncustom one ... partialok\n"
-                  "custom two ... ok\ncustom three ... ok\n"
-                  "Ran 3 tests in 0.0s\nOK\nPROGON-EXIT 0\n")
+        custom = "custom one ... partialok\n"
+        later = [("custom two", True), ("custom three", True)]
+        for opening, ran, names, counts in (
+                (custom, 3, later, ["3", "2", "1"]),
+                ("test_a (m.C.test_a) ... ok\n" + custom, 4, [("C.test_a", False)] + later, ["4", "3", "1"]),
+                ("test_a (m.C.test_a) ... partialok\n", 3, [("C.test_a", True)], ["3", "1", "2"])):
+            with self.subTest(opening=opening):
+                stream = (f"PROGON-FILE tests\n{opening}custom two ... ok\ncustom three ... ok\n"
+                          f"Ran {ran} tests in 0.0s\nOK\nPROGON-EXIT 0\n")
 
-        second, third, missing = parse_stream(stream, by_module=True)
+                *passed, missing = parse_stream(stream, by_module=True)
 
-        for result, name in ((second, "custom two"), (third, "custom three")):
-            self.assertEqual((result["name"], result["status"]), (name, model.PASSED))
-            self.assertTrue(result["extra"]["unsure"])
-        self.assertEqual(missing["rawStatus"], "count-mismatch")
-        self.assertEqual(re.findall(r"\d+", missing["message"]), ["3", "2", "1"])
+                self.assertEqual([(t["name"], t["status"], t["extra"].get("unsure", False)) for t in passed],
+                                 [(name, model.PASSED, unsure) for name, unsure in names])
+                self.assertTrue(all("subtestOf" not in t["extra"] for t in passed))
+                self.assertEqual(missing["rawStatus"], "count-mismatch")
+                self.assertEqual(re.findall(r"\d+", missing["message"]), counts)
 
     def test_summary_does_not_count_an_extra_candidate_when_all_tests_are_accounted_for(self):
         for outcome, expected in (
