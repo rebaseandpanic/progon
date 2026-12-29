@@ -364,6 +364,8 @@ def _remove_images(ctx, grant, label):
     if not (tags or own or not known):
         grant.pop("images_left", None)
         return
+    deferred = {"tags": tags, "images": {}, "incomplete": not known,
+                "discovery": {"candidates": own, "listed": known}}
     with contextlib.ExitStack() as locks:
         try:
             locks.enter_context(preparation.preparation_lock(ctx.root, None, 0))
@@ -373,15 +375,14 @@ def _remove_images(ctx, grant, label):
             can_remove = locks.enter_context(preparation.no_build_reuses_steps(ctx.root, ctx.docker))
         if can_remove:
             with contextlib.suppress(_ImageRetryBudget):
-                if _cleanup_images_now(ctx, grant, label, tags, own, known, cached):
+                if _cleanup_images_now(ctx, grant, label, tags, own, known, cached, deferred):
                     return
     # No Docker calls under a partial fence or after the budget. The candidates still need checking;
     # this list can include a tag or image that the immediate pass already removed.
-    grant["images_left"] = {"tags": tags, "images": {}, "incomplete": not known,
-                            "discovery": {"candidates": own, "listed": known}}
+    grant["images_left"] = deferred
 
 
-def _cleanup_images_now(ctx, grant, label, tags, own, known, cached):
+def _cleanup_images_now(ctx, grant, label, tags, own, known, cached, deferred):
     until = ctx.monotonic() + buildcache.GC_SECONDS
     enough = lambda: ctx.monotonic() >= until
 
@@ -395,7 +396,7 @@ def _cleanup_images_now(ctx, grant, label, tags, own, known, cached):
     except (OSError, ValueError, ProgonError) as exc:
         grants.record(ctx, grant, "image_list_failed", str(exc)[:80], "image_list_failed")
         return False
-    _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected, check)
+    _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected, check, deferred)
     return True
 
 
@@ -430,25 +431,34 @@ def _deferred_images(inventory, protected, cached):
                      if image_id not in held and candidates[image_id][1]}
 
 
-def _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected, check):
+def _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected, check, deferred):
     def inspect(reference):
         check()
         return ctx.docker.image_inspect(reference)
 
-    tags_left, waiting_for = [], set()
+    tags_left, waiting_for, peer_wait = [], set(), {}
     order, _, peer_ancestors = _untag_plan(ctx, grant, tags, own, inspect=inspect, protected=protected)
     tagged = {image_id for _, image_id, _ in order}
     for tag, image_id, under in order:
+        peer_image = inspect(tag) if image_id in protected and image_id not in peer_ancestors else None
         if image_id in peer_ancestors or (
-                image_id in protected and not _other_reference(inspect(tag), tag, image_id)):
+                image_id in protected and not _other_reference(peer_image, tag, image_id)):
             tags_left.append(tag)
             waiting_for.update(under)
             continue
         check()
-        if image_id in waiting_for or not ctx.docker.untag_image(tag):
-            tags_left.append(tag)
-            waiting_for.update(under)  # what a refused image was built on waits with it
-            grants.record(ctx, grant, "image_remove_failed", tag[:80], "image_remove_failed")
+        if image_id not in waiting_for:
+            if peer_image is not None and _grant_image_labels(grant, peer_image):
+                # Preserve the ID and ancestry before untagging takes away the local ownership evidence.
+                peer_wait[image_id] = peer_image.get("Parent") or None
+                deferred["peer_wait"] = peer_wait
+                deferred["tag_plan"] = order
+                grant["images_left"] = deferred
+            if ctx.docker.untag_image(tag):
+                continue
+        tags_left.append(tag)
+        waiting_for.update(under)  # what a refused image was built on waits with it
+        grants.record(ctx, grant, "image_remove_failed", tag[:80], "image_remove_failed")
     discovery_pending, legacy = False, set()
     if not known:
         check()
@@ -458,7 +468,7 @@ def _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected, c
         else:
             own, legacy = listed
     done, kept, refused, parents = set(), set(), {}, {}
-    owned, permanent, peer_wait = set(), set(), {}
+    owned, permanent = set(), set()
     live, waiting = {}, set()  # `waiting`: the grant's own images that only a tag of its own, refused above, names
     while True:
         removed = False

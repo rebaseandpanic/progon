@@ -1985,6 +1985,49 @@ class ReleaseTest(unittest.TestCase):
                 for ref in (peer_tag, child_id, step, base["Id"]):
                     self.assertIsNone(docker.image_inspect(ref), ref)
 
+    def test_interrupted_release_remembers_a_descendant_after_untagging_it(self):
+        for external in (False, True):
+            with self.subTest(external=external):
+                self.setUp()
+                tags, step = self.stacked_builds()
+                docker = self.site.docker
+                child = docker.images[tags[1]]
+                child_id = child["Id"]
+                write_job(self.site.root, "b" * 24, self.gid, state="succeeded", kind="build", seq=2,
+                          image_id=child_id, grant_steps=[step], grant_steps_complete=False)
+                peer = Site(self, toml=self.site.toml)
+                peer.docker = docker
+                offer = peer.grant()
+                peer_id = offer["grant_id"]
+                peer_tag = "pg-%s/load:1" % peer_id[:12]
+                docker.images[peer_tag] = docker.images[child_id] = child
+                if external:
+                    docker.images["team/retained:1"] = child
+                write_job(peer.root, "c" * 24, peer_id, state="succeeded", kind="load", images=[{"id": child_id}])
+                write_job(peer.root, "a" * 24, peer_id, state="failed", kind="build")
+                untag = docker.untag_image
+
+                def stop_after_untag(tag):
+                    removed = untag(tag)
+                    if tag == tags[1]:
+                        self.site.clock.advance(buildcache.GC_SECONDS)
+                    return removed
+
+                with mock.patch.object(docker, "untag_image", side_effect=stop_after_untag):
+                    self.site.ok(self.site.call("release", *self.cred))
+                self.assertIsNone(docker.image_inspect(tags[1]))
+                self.assertIsNotNone(docker.image_inspect(tags[0]))
+
+                # The peer can remove its last reference before the original grant's next turn.
+                # The daemon leaves the image addressable by ID despite taking off that tag.
+                peer.ok(peer.call("release", *peer.cred(offer)))
+                self.assertIsNone(docker.image_inspect(peer_tag))
+                self.assertIsNotNone(docker.image_inspect(child_id))
+                for _ in range(3):
+                    self.site.ok(self.site.call("gc"))
+                for ref in (child_id, tags[0], step, "team/retained:1"):
+                    self.assertEqual(docker.image_inspect(ref) is not None, external, ref)
+
     def test_a_build_whose_record_lost_its_result_is_walked_down_from_its_tag(self):
         # its process ended after the daemon tagged the result and before the record named it
         final, grant_step, run_step = self.grant_build()

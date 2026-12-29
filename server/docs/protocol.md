@@ -2049,7 +2049,8 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   tag. Optional `peer_wait` keeps images whose grant tag was removed and any locally owned steps below them
   that a peer also holds directly. GC reconsiders these entries after the peer releases them. A repeated
   release preserves this queue and its ancestry for GC. These entries do not
-  themselves create peer ownership. The optional `retry` object saves
+  themselves create peer ownership. If immediate cleanup runs out of budget after removing a shared image's tag,
+  the deferred record retains its ID and ancestry from before the removal. The optional `retry` object saves
   image identity and ancestry checks, tag order, the cursor and ancestors blocked by a refusal or a peer hold.
   Before untagging or adopting a family, GC inspects the relevant image names within the current turn. A moved
   tag is planned again before it is removed. If an inspect spends the remaining budget, only previously verified
