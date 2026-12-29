@@ -358,10 +358,11 @@ def _eviction_options(bound, docker, device, fs, info, stop, sleep, image_direct
     if fs == store_fs:
         local = available_options(sorted(_store_candidates(bound, store_fs, records, stop, sleep),
                                          key=_candidate_order))
-        # A first-priority OCI root can go without Docker if local data alone backs every peer claim.
-        if local and local[0]["kind"] != CONTEXT:
-            if not keep or local[0] in _claim_safe_options(bound, local, guard, keep):
-                return local[:1]
+        # Try the first eligible OCI root. A later one must not jump ahead of a root that only needs more backing.
+        eligible = list(_estimates(bound, local, guard)) if keep else local
+        if eligible and eligible[0]["kind"] != CONTEXT:
+            if not keep or _estimated_bytes(eligible) - eligible[0]["estimate_bytes"] >= keep:
+                return eligible[:1]
 
     # Key images precede folders. With no verified location, a folder could jump ahead of a key on this filesystem.
     keys = _docker_candidates(records, docker, device, fs, info, stop, image_directory,

@@ -550,6 +550,38 @@ class ProtectionTest(DiskCase):
         self.assertTrue(promised.is_dir())
         self.assertEqual(self.keys_left(), [key])
 
+    def test_store_eviction_skips_a_build_locked_root_without_discovering_docker(self):
+        locked, _ = self.key(1, 4000, 100)
+        spare, _ = self.key(2, 4000, 200)
+        self.neighbour(locked, [b"locked neighbour layer" * 400])
+        self.neighbour(spare, [b"spare neighbour layer" * 400])
+        promised = imagecontext.content_path(self.bound, self.context(1, 8192, 300))
+        self.claim(STORE_FS, directory_bytes(promised))
+        error = ProgonError("docker_unavailable", "daemon info unavailable")
+
+        with self.bound.key_lock(locked), mock.patch.object(self.docker, "daemon_info", side_effect=error):
+            report = self.evict(STORE_FS, self.free(STORE_FS)() + 1)
+
+        self.assertTrue(report["enough"])
+        self.assertEqual(report["count"], 1)
+        self.assertEqual(self.neighbour_roots(), ["key:" + locked])
+        self.assertTrue(promised.is_dir())
+
+    def test_store_eviction_keeps_priority_when_an_earlier_root_needs_shared_backing(self):
+        first, _ = self.key(1, 64_000, 100)
+        second, _ = self.key(2, 4000, 200)
+        self.neighbour(first, [b"large neighbour layer" * 1000])
+        self.neighbour(second, [b"small neighbour layer" * 100])
+        self.claim(STORE_FS, 10_000)
+        shared = dict(self.docker.info, DockerRootDir=str(self.bound.path))
+
+        with mock.patch.object(self.docker, "daemon_info", return_value=shared):
+            report = self.evict(STORE_FS, self.free(STORE_FS)() + 1)
+
+        self.assertTrue(report["enough"])
+        self.assertEqual(report["count"], 1)
+        self.assertEqual(self.neighbour_roots(), ["key:" + second])
+
     def test_store_eviction_counts_only_verified_shared_backing_for_an_oci_removal(self):
         key, _ = self.key(1, 4000, 100)
         root = "ext:" + self.external("promised", 100)
