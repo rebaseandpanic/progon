@@ -738,6 +738,8 @@ the upload's eviction and writes with `grant_released` (exit 4). An interrupted 
 Source transfers use the same release check. The server budgets 60 s for `source-ask` and 300 s for `source-put`
 or `source-ask --publish`. Once that budget expires, room-making stops and the call returns
 `source_store_unavailable` (exit 12, `details.reason: timeout`).
+When a transfer phase already holds the grant lock, the call deadline still applies. Release closes the marker
+after it obtains that lock.
 
 The fill: on a root that enables the store, `upload` takes the sha256 of each regular file of the archive as it
 writes it; once the file is written whole, a content the store holds is used (nothing written) and one it lacks is

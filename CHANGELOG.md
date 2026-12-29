@@ -667,6 +667,8 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 ### Unreleased
 
 - Fixed: slow Docker image eviction leaves the disk ledger available, and an upload stops evicting when its grant is released or its server deadline passes. (progon-838)
+- Fixed: source transfers stop evicting on grant release or expiry of their server deadline. A busy source store no longer blocks the disk ledger while a source request tries to pin cached files. (progon-838)
+- Fixed: admission that needs image backing checks the disk ledger after Docker measures that backing. Admission that fits in free space can proceed during image eviction. (progon-838)
 - Fixed: image admission excludes folder backing when recorded key images have no verified Docker filesystem, and eviction identifies the directory problem. (progon-767)
 - Fixed: image steps skip Docker filesystem discovery when the local inventory already backs all peer claims. (progon-764)
 - Fixed: preparation records completed image evictions when a later Docker lookup fails, and source-room recovery uses the partial progress. (progon-763)
