@@ -345,13 +345,14 @@ never who a result is. A test the text names only by where its line stands (a do
 a result after output, a name that is no unittest header) is marked `extra.unsure`, and a baseline with such a test on
 either side cannot tell (see [model.md](model.md)).
 
-When a named test is open, a line such as `Connecting ... done` keeps that
-test open, even after output like `worker (ready)`. A qualified unittest
-header and a docstring line can open the next test even if the previous test
-printed only subtest results or its own result is missing. Output that
-imitates a qualified header and its docstring line is ambiguous in the text
-alone. A bare result after output remains unsure. Only a bare result at the
-start of a line can finish an open test.
+When a named test is open, lines such as `Connecting ... done` or
+`Connecting ... ok` keep that test open, even after output like
+`worker (ready)`. A qualified unittest header can open the next test, with
+or without a docstring line, even if the previous test printed only subtest
+results or its own result is missing. Output that imitates a qualified test
+line or a qualified header and its docstring line is ambiguous in the text
+alone. A bare result can finish an open test only if it starts at the left
+margin. Its identity after output remains unsure.
 
 For a skipped test read from the text, the message retains unittest's
 display of the reason, with just its enclosing quotes removed.

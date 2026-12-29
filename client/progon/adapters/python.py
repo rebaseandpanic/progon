@@ -41,7 +41,7 @@ OPEN_RE = re.compile(r"^(?P<desc>\S.*?) \.\.\. ?(?P<noise>.*)$")
 # The result alone on a line: the test wrote to the stream between its name and its result.
 BARE_RESULT_RE = re.compile(r"^(?P<result>ok|FAIL|ERROR|skipped (?P<reason>'.*'|\".*\")|expected failure|unexpected success)$")
 # A test with a docstring is printed as two lines: `test_x (mod.Class.test_x)`, then `First docstring line ... ok`.
-HEADER_RE = re.compile(r"^\S+ \([\w.]+\)$")
+HEADER_RE = re.compile(r"^\S+ \((?:[\w.]|<locals>)+\)$")
 # So is a subtest of such a test, its header indented: `  test_x (mod.Class.test_x) [b] (i=2)`, then the docstring's
 # first line with the result, not indented.
 SUB_HEADER_RE = re.compile(r"^\s+(\S+ \([\w.]+\)(?: .*)?)$")
@@ -657,6 +657,14 @@ def _with_capture(message, body):
     return message
 
 
+def _qualified_header(desc):
+    """A test or fixture description that can start a new test while another is open."""
+    if not desc or not HEADER_RE.fullmatch(desc):
+        return False
+    name, _, target = desc.partition(" (")
+    return "." in target or name in FIXTURE_NAMES or name == "unittest.case.FunctionTestCase"
+
+
 def parse_stream(text, by_module=False, facts=None):
     """unittest verbose stream → tests. With `by_module` (discover mode) the suite is each test's module. `facts`
     (read_facts): a failure's message and place as unittest held them, where progon's runner recorded them; the
@@ -696,16 +704,23 @@ def parse_stream(text, by_module=False, facts=None):
             match = RESULT_RE.match(stripped)
             bare = None if match else (BARE_RESULT_RE.match(stripped) if open_desc is not None
                                        and not line.startswith((" ", "\t")) else None)
+            opened = OPEN_RE.match(line) if not (match or bare) else None
+            heading = match or opened
+            desc = heading.group("desc") if heading else None
+            if (heading and not line.startswith(" ") and sub_header is None and _qualified_header(open_desc)
+                    and not (_qualified_header(desc) or _qualified_header(header))):
+                # Ellipsis output, even text ending with a result word, cannot finish or replace the open test.
+                header = None
+                continue
             if match or bare:
                 indented = line.startswith(" ")
                 if match:
-                    desc = match.group("desc")
                     sure = _test_id(desc) is not None
                     # the line after a header without its result is that test's docstring line, whatever it holds
                     # (a docstring may hold parentheses: "Reads rows (v2)."), or a line of output that looked like a
                     # header before a test's own line: the text cannot tell which, so neither is sure
                     if (sub_header is not None or header is not None) and not indented:
-                        if not sure:
+                        if not _qualified_header(desc) and (not sure or _qualified_header(header)):
                             if sub_header is not None:
                                 desc, indented = sub_header, True  # a subtest's docstring line
                             else:
@@ -725,21 +740,13 @@ def parse_stream(text, by_module=False, facts=None):
                     top_level += 1
                     open_desc = None
                 continue
-            opened = OPEN_RE.match(line)
             if opened and sub_header is not None:
                 sub_open, sub_header = sub_header, None  # the subtest's output follows its docstring line
                 continue
             if opened:
-                desc = opened.group("desc")
-                if _test_id(desc) is None:
-                    if open_desc is not None and _test_id(open_desc) is not None and not (
-                            header and "." in header and _test_id(header) is not None):
-                        # Ordinary ellipses cannot replace an open test. A qualified header can start a
-                        # docstring pair even when the previous test never printed its own result.
-                        header = None
-                        continue
-                    if header is not None:
-                        desc = header
+                if header is not None and not _qualified_header(desc) and (
+                        _qualified_header(header) or _test_id(desc) is None):
+                    desc = header
                 open_desc = desc
                 header = None
                 continue

@@ -74,7 +74,8 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
         self.assertIn("test_d (tests.daemon.m.C.test_d) ... noise", lost["extra"]["output"].splitlines())
 
     def test_ellipsis_output_does_not_take_over_a_bare_result(self):
-        for output in ("Connecting ... done", "worker (ready)\nConnecting ... "):
+        for output in ("Connecting ... done", "worker (ready)\nConnecting ... ",
+                       "Connecting ... ok", "Connecting ... FAIL", "worker (ready) ... ok"):
             with self.subTest(output=output):
                 text = (f"PROGON-FILE tests\ntest_a (m.C.test_a) ... \n{output}\nok\n"
                         "Ran 1 test in 0.0s\nOK\nPROGON-EXIT 0\n")
@@ -95,6 +96,24 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
 
                 self.assertEqual(timeout["rawStatus"], "timeout")
                 self.assertEqual(timeout["extra"].get("lastActiveTest"), "m.C.test_b")
+
+    def test_nonstandard_unittest_names_still_open_after_a_failing_subtest(self):
+        local_name = "test_b (m.make.<locals>.C.test_b)"
+        for name, opening, shown in (
+                (local_name, " ... printed", local_name),
+                (local_name, "\nDocstring ... printed", local_name),
+                ("unittest.case.FunctionTestCase (check)", " ... printed", "check")):
+            with self.subTest(name=name, opening=opening):
+                text = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... \n"
+                        "  test_a (m.C.test_a) (i=1) ... FAIL\n"
+                        f"{name}{opening}\nFAIL\nRan 2 tests in 0.0s\n"
+                        "FAILED (failures=2)\nPROGON-EXIT 1\n")
+
+                subtest, following = parse_stream(text, by_module=True)
+
+                self.assertEqual(subtest["extra"]["subtestOf"], "C.test_a")
+                self.assertEqual((following["name"], following["status"]), (shown, model.FAILED))
+                self.assertTrue(following["extra"]["unsure"])
 
     def test_indented_bare_outcomes_are_output(self):
         for indent in ("  ", "\t"):
@@ -308,7 +327,8 @@ class DiscoverTest(unittest.TestCase):
 
     def test_discover_timeout_keeps_the_open_test_after_header_like_output(self):
         active_id = "tests.test_one.OneTest.test_a"
-        for output in ("worker (ready)", "retry (3)", "Connecting ... done", "worker (ready)\nconnecting ... "):
+        for output in ("worker (ready)", "retry (3)", "Connecting ... done", "worker (ready)\nconnecting ... ",
+                       "Connecting ... ok", "Connecting ... FAIL", "worker (ready) ... ok"):
             with self.subTest(output=output):
                 stream = (f"PROGON-FILE tests\ntest_a ({active_id}) ... \n"
                           f"{output}\nPROGON-EXIT 124\n")
