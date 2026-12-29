@@ -206,15 +206,16 @@ def _representative_rate(timings, inclusive_timings, overhead):
     most_measured = max(round(measured or 0) for _, _, measured, _ in timings)
     legacy_references = []
     for rate, fraction, measured, elapsed in inclusive_timings:
-        if fraction > most_observed and measured and round(measured) > most_measured and elapsed is not None:
+        size = round(measured or 0)
+        if fraction > most_observed and size > most_measured and elapsed is not None:
             # Setup includes preparation before the test stage. Deduct it from
             # whole-run time, then cap the estimate at the original rate so time
             # spent outside the runner cannot inflate the legacy reference.
             execution_rate = min(rate, (elapsed - overhead) / measured)
             if execution_rate > 0:
-                legacy_references.append((fraction, execution_rate))
+                legacy_references.append((size, fraction, execution_rate))
     if legacy_references:
-        _, reference = max(legacy_references)
+        _, _, reference = max(legacy_references)
     # Apply a partial report's observed rate to the share it measured. Estimate the
     # rest from a more representative sample if there is one.
     rate = max(reference + (rate - reference) * fraction for rate, fraction, _, _ in timings)

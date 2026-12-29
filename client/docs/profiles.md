@@ -2133,7 +2133,8 @@ and line selections, `--split auto` uses the saved mutant counts and setup time 
 The reporter measures mutation execution separately when it has a completion or an observed stop time.
 The planner uses up to five comparable separate timings or budget projections. It keeps up to five legacy
 timings that include setup as a fallback. With partial separate timings, a legacy run that measured both a larger
-share of its plan and more mutants than any separate sample can estimate the unmeasured share. The planner
+share of its plan and more mutants than any separate sample can estimate the unmeasured share. Among qualifying
+legacy runs, the planner prefers the one that measured the most mutants, then the larger share of its plan. The planner
 subtracts the latest measured setup from the legacy run's whole duration, which includes preparation, and caps
 the result at the test-stage duration when available.
 The planner looks for both types of timing in up to 50 recent entries for the same project, kind and runner options.

@@ -499,6 +499,19 @@ class PlanTest(unittest.TestCase):
                 self.assertEqual(len(plan.selections), parts)
                 self.assertEqual(sum(work["weight"] for work in plan.works), 4)
 
+    def test_stryker_prefers_the_qualifying_legacy_timing_that_measured_more_mutants(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-broad-legacy", source, ["Killed"] * 90 + ["Pending"] * 10, 1030)
+        self.stryker_history("b-narrow-legacy", source, ["Killed"] * 2, 200, target="large.ts:1-2")
+        self.stryker_history("c-phase", source, ["Killed"] + ["Pending"] * 99, 165, phase_timing=(130, 35))
+
+        plan = self.stryker_plan(source, 1800, split=None)
+
+        # After deducting setup, the 90 measured mutants give 10 s each for the unmeasured share.
+        self.assertFalse(plan.grouped)
+        self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
+
     def test_stryker_split_estimate_counts_its_legacy_reference_in_run_evidence(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)
