@@ -1752,8 +1752,10 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(docker.image_inspect("team/retained:1") is not None, external_name)
 
     def test_original_grant_reclaims_peer_descendant_that_survives_its_last_tag(self):
-        for deferred, external in ((False, False), (True, False), (True, True)):
-            with self.subTest(deferred=deferred, external=external):
+        for deferred, external, repeat in (
+                (False, False, None), (True, False, None), (True, True, None),
+                (False, False, "current"), (False, True, "old")):
+            with self.subTest(deferred=deferred, external=external, repeat=repeat):
                 self.setUp()
                 tags, step = self.stacked_builds()
                 docker = self.site.docker
@@ -1773,6 +1775,15 @@ class ReleaseTest(unittest.TestCase):
                 fence = (imagestore.hold(self.site.image_store / "builds.lock", shared=True)
                          if deferred else contextlib.nullcontext())
                 with fence:
+                    if repeat:
+                        with mock.patch.object(release, "_remove_files", side_effect=OSError(errno.EBUSY, "busy")):
+                            _, response, _ = self.site.call("release", *self.cred)
+                            self.assertEqual(response["error"]["code"], "cleanup_pending")
+                        self.assertIsNone(docker.image_inspect(tags[1]))
+                        if repeat == "old":
+                            record = self.site.stored(self.grant)
+                            del record["images_left"]["incomplete"]
+                            store.write_grant(self.site.root, record)
                     self.site.ok(self.site.call("release", *self.cred))
                 self.site.ok(self.site.call("gc"))
                 self.assertIsNone(docker.image_inspect(tags[1]))

@@ -341,8 +341,17 @@ def _remove_images(ctx, grant, label):
     uses the image or several references name it, but takes a single reference along, so one added since the inspect
     must stop the removal. A tag or an image still refused at the end is recorded as a diagnostics event and does not
     fail the cleanup; the grant's record keeps it (`images_left` {tags, images {id: parent}}) for gc (_take_left)."""
-    own, known = _own_images(ctx, grant)
     tags = ctx.docker.list_image_tags(image_namespace(grant["grant_id"]) + "/*")
+    left = grant.get("images_left") or {}
+    if left.get("peer_wait"):
+        # A previous image pass already recorded descendants that no longer have a local tag.
+        # Keep their ancestry and let the deferred pass recheck names before touching the family.
+        pending = _merged(left.get("tags", ()), tags)
+        if pending != left.get("tags", []):
+            left["tags"] = pending
+            left.pop("retry", None)
+        return
+    own, known = _own_images(ctx, grant)
     if not known:
         # the namespace's images too: a build whose record lost its result (its process ended first) is found by them
         roots = own + [info["Id"] for info in map(ctx.docker.image_inspect, tags)
