@@ -2063,6 +2063,8 @@ def _run_line(run_dir):
                 report = model.read_report(report_path)
                 code, label = verdict(report)
                 result = ["exit=%d %s" % (code, label), "%ss" % report["meta"].get("seconds", "?")]
+        except FileNotFoundError:
+            raise  # the run cache removed the run while listing it
         except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, RecursionError):
             report_unreadable = True
     if result is None:
