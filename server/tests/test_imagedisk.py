@@ -232,6 +232,7 @@ class InventoryTest(DiskCase):
                             image_directory=directory)
 
         self.assertEqual(caught.exception.code, "docker_error")
+        self.assertIsInstance(caught.exception.to_json()["error"]["message"], str)
         self.assertEqual(caught.exception.details,
                          {"cause": "docker_image_dir_unavailable", "directory": str(directory)})
         self.assertTrue(imagecontext.content_path(self.bound, tree).is_dir())
@@ -284,6 +285,25 @@ class InventoryTest(DiskCase):
                                           stop=stop, sleep=lambda _seconds: writer.close())
 
         self.assertEqual(document["filesystems"], [{"st_dev": STORE_FS, "evictable_bytes": image.full_size()}])
+
+    def test_inventory_cancellation_during_docker_discovery_keeps_the_previous_snapshot(self):
+        self.key(1, 5000, 100)
+        imagedisk.snapshot(self.bound, self.docker, self.device, 0)
+        reason = None
+
+        def discovery(stop=None):
+            nonlocal reason
+            reason = "cancelled"
+            if stop is not None:
+                imagestore.check_stop(stop)
+            raise ProgonError("docker_unavailable", "Docker discovery did not finish")
+
+        with mock.patch.object(self.docker, "daemon_info", side_effect=discovery):
+            with self.assertRaises(imagestore.Stopped) as caught:
+                imagedisk.snapshot(self.bound, self.docker, self.device, 1, stop=lambda: reason)
+
+        self.assertEqual(caught.exception.reason, "cancelled")
+        self.assertEqual(imagedisk.read_inventory(self.bound.path)["measured_at"], store.iso(0))
 
     def test_inventory_counts_a_healthy_key_after_a_record_with_no_matching_tag(self):
         stale, _ = self.key(1, 6000, 100)
