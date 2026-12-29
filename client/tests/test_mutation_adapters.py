@@ -814,6 +814,27 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
                 self.assertEqual((mutation["completeness"], mutation["mutants"]), ("none", []))
                 self.assertEqual(mutation["cache_reuse_error"], "count_mismatch")
 
+    def test_an_unchanged_edit_with_a_missing_checkpoint_preserves_other_fresh_results(self):
+        old = gm_entry(5, 7, "<", "<=", type_="A")
+        fresh = gm_entry(8, 1, ">", ">=", type_="D")
+        for entries in ([old, fresh], [fresh, old]):
+            for reused, fresh_ordinal in ((1, 2), (2, 2), (1, 1)):
+                with self.subTest(first=entries[0]["type"], reused=reused, fresh_ordinal=fresh_ordinal):
+                    console = ["Discovering mutants... 3 found", f"Cache: {reused} mutant outcomes reused",
+                               gm_line(1, 2, "KILLED", "calc.go:5:7", "<" + GM_ARROW + "<="),
+                               gm_line(fresh_ordinal, 2, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">=")]
+
+                    mutation = self.collect(entries, console, given=[old])
+
+                    if reused == 1 and fresh_ordinal == 2:
+                        self.assertEqual([(m["mutatorName"], m["status"]) for m in mutation["mutants"]],
+                                         [("D", "Killed")])
+                        self.assertEqual((mutation["completeness"], mutation["reused"], mutation["unlisted"],
+                                          mutation["ambiguous_console_results"]), ("partial", 1, 2, 1))
+                    else:
+                        self.assertEqual((mutation["completeness"], mutation["mutants"],
+                                          mutation["cache_reuse_error"]), ("none", [], "count_mismatch"))
+
     def test_a_missing_checkpoint_can_account_for_one_of_several_old_entries(self):
         old = gm_entry(5, 7, "<", "<=", type_="A")
         fresh = gm_entry(5, 7, "<", "<=", type_="B")
