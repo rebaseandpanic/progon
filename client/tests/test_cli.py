@@ -166,6 +166,7 @@ class ListAndWaitTest(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertEqual(len(lines), 4)
                 self.assertEqual(lines[-1].split()[:4], [run.name, "mutation", "finished", "exit=0"])
+                self.assertEqual(len(lines[-1].split("  ")), 4)  # includes the report diagnostic
                 self.assertEqual(lines[0].split()[:4], ["demo-unit-3", "unit", "exit=0", "GREEN"])
 
     def test_list_leaves_out_a_run_removed_during_its_report_read(self):

@@ -37,6 +37,9 @@ progon help [start | setup | profiles | configuration | adapters]  # this docume
 progon <command> --help | -h, progon help <command>               # one command's arguments
 ```
 
+When a finished run's cached report cannot be read, `progon list` shows its
+recorded state and exit code with an `unreadable report` marker.
+
 It talks to progon-server on the VMs over SSH (protocol 1): progon snapshots
 the git working trees when the run starts, after its local checks and the client's update check, before it asks for
 a grant (an edit made while the run waits for a grant is not in it; the summary's `source:` line names the commit
