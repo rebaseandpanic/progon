@@ -726,6 +726,21 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(plan.grouped)
         self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
 
+    def test_stryker_separate_phase_uses_only_the_five_newest_legacy_measurements(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-old-outlier", source, ["Killed"] * 100, 3600)
+        for index in range(5):
+            self.stryker_history(f"b-measured-{index}", source, ["Killed"] * 100, 1000)
+        self.stryker_history("c-phase", source, ["Killed"] + ["Pending"] * 99,
+                             160, phase_timing=(100, 60))
+
+        plan = self.stryker_plan(source, 1800)
+
+        # The newest legacy measurements supply 9 s per mutant after setup,
+        # so the selection fits the 60% target. The much slower sixth is outside the window.
+        self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
+
     def test_stryker_looks_for_a_broader_legacy_reference_after_small_complete_phases(self):
         source = self.root / "large.ts"
         for small_runs in (1, 4):
