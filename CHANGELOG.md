@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: a StrykerJS split planned from saved mutant spans refuses a part if a selected source disappears before its snapshot is taken. (progon-746)
 - Fixed: StrykerJS split estimates keep a fully measured small legacy range from overriding a separate timing that measured more mutants. (progon-733)
 - Fixed: on Python 3.14, mutation retries explain a matching checkpoint that cannot be searched. (progon-710)
 - Fixed: mutation retries can use a retained completed-part checkpoint when the old results directory is inaccessible. (progon-709)

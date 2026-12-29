@@ -399,14 +399,15 @@ class StrykerJsAdapter(MutationAdapter):
                 and not any(a.split("=", 1)[0] == "--plugins" for a in given)
                 and isinstance(plugins, list) and all(isinstance(p, str) and p and "," not in p for p in plugins)):
             selection["budget_plugins"] = plugins
-        files = {path: Path(src) / prefix / path for target in selection.get("targets") or []
-                 if (path := targets_module.split_span(target)[0]) and not path.startswith(("/", "..", "!"))
-                 and (Path(src) / prefix / path).is_file()}
-        if files and _literal_ranges(selection["targets"], files):
+        targets = selection.get("targets") or []
+        paths = {targets_module.split_span(target)[0] for target in targets}
+        files = {path: Path(src) / prefix / path for path in sorted(paths)
+                 if path and not path.startswith(("/", "..", "!")) and (Path(src) / prefix / path).is_file()}
+        if files and _literal_ranges(targets, files):
             selection["split_sources"] = {name: "%d %d" % posix_cksum(p.read_bytes()) for name, p in files.items()}
         planned = selection.pop("split_sources_expected", {})
         current = selection.get("split_sources") or {}
-        if planned and any(planned.get(path) != current.get(path) for path in files):
+        if planned and any(path not in current or current[path] != planned.get(path) for path in paths):
             raise UsageError("stryker-js: a source changed after split planning, run again")
         if planned:
             selection["split_sources_required"] = True

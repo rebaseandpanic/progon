@@ -2113,6 +2113,8 @@ Each part is aimed at 60% of `timeout_seconds`. Most selections use at most four
 mutants on unchanged files, progon counts mutants within each selected range and may use more parts.
 It can divide a single file into contiguous line ranges while keeping a recorded mutant's entire span in
 one range. A region whose mutant spans overlap across every possible cut stays together.
+When a part relies on saved mutant spans, its selected sources must still match at snapshot time and after preparation.
+If a selected source changes or disappears, the part stops before running StrykerJS.
 One part left means one
 plain run. Without such a run, at most 2 parts, said so.
 Each run keeps the weight of its units in its `plan.json` (`work`) for the next estimate; a run with a unit whose weight was not known (`comparable: false`) is not used for it. A run (or

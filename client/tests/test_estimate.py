@@ -298,7 +298,7 @@ class PlanTest(unittest.TestCase):
     def stryker_history(self, name, source, statuses, elapsed, budget=None, *,
                         options=None, plan_size=None, work_comparable=True, first_line=1, target=None,
                         test_seconds=None, phase_timing=None, timed_out=False, kind="m"):
-        source_name = "large.ts"
+        source_name = source.name
         path = self.runs / name
         path.mkdir()
         store.write_json(path / "plan.json", {
@@ -847,6 +847,26 @@ class PlanTest(unittest.TestCase):
         source.write_text("x--;\n" * 4)
         with self.assertRaises(UsageError):
             adapter.snapshot_extras(self.profile, plan.selections[0], self.root)
+
+    def test_stryker_rejects_missing_sources_only_in_the_parts_that_target_them(self):
+        source = self.root / "large.ts"
+        other = self.root / "other.ts"
+        for file in (source, other):
+            file.write_text("x++;\n" * 4)
+            self.stryker_history(file.stem, file, ["Killed"] * 4, 80)
+        plan = self.stryker_plan(source, 1800, split=2, targets=[source.name, other.name], files={other.name: other})
+        self.assertTrue(plan.grouped)
+        parts = {selection["targets"][0].split(":")[0]: selection for selection in plan.selections}
+        self.assertEqual(parts.keys(), {source.name, other.name})
+
+        snapshot = self.root / "snapshot"
+        snapshot.mkdir()
+        shutil.copyfile(source, snapshot / source.name)
+        adapter = StrykerJsAdapter()
+        self.profile.options = adapter.validate_options({}, lambda key, message: self.fail(message))
+        adapter.snapshot_extras(self.profile, parts[source.name], snapshot)
+        with self.assertRaises(UsageError):
+            adapter.snapshot_extras(self.profile, parts[other.name], snapshot)
 
     def test_stryker_auto_requires_a_valid_remaining_budget_and_refusal_cause_for_setup(self):
         source = self.root / "large.ts"
