@@ -149,6 +149,17 @@ class OldReportCompletenessTest(unittest.TestCase):
     def test_the_field_wins_over_the_rule(self):
         mutation = {"tool": "t", "mutants": [{"id": "a", "status": "Pending"}], "completeness": "counter"}
         self.assertEqual(self.read(mutation)["completeness"], "counter")
+        mutation["completeness"] = "complete"
+        self.assertEqual(self.read(mutation)["completeness"], "complete")
+
+    def test_bad_report_sections_raise_a_value_error_identifying_the_file(self):
+        path = self.directory / "damaged.json"
+        for field, value in (("stages", None), ("results", {"tests": {}}), ("mutation", {"mutants": {}})):
+            with self.subTest(field=field):
+                model.write_report(path, dict(model.new_report({}), **{field: value}))
+                with self.assertRaises(ValueError) as error:
+                    model.read_report(path)
+                self.assertIn(path.name, str(error.exception))
 
 
 class ImageBuildMetaTest(unittest.TestCase):
