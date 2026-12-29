@@ -841,7 +841,8 @@ class GroupCountsTest(unittest.TestCase):
         self.add_part(self.per_mutant(["Killed"], 1, model.COMPLETE))
         damaged = self.runs / self.info["parts"][0]["run_id"] / "report.json"
         report = model.read_report(damaged)
-        cases = ({"tail": [None]}, {"tail": 42}, {"tail": "not a list of lines"},
+        cases = ({"name": None}, {"status": "unknown"},
+                 {"tail": [None]}, {"tail": 42}, {"tail": "not a list of lines"},
                  {"reason": 42, "tail": ["test output"]})
         for fields in cases:
             with self.subTest(fields=fields):
@@ -854,6 +855,11 @@ class GroupCountsTest(unittest.TestCase):
                 self.assertEqual(second["report"]["mutation"]["mutants"][0]["status"], "Killed")
                 failure, = json.loads(self.show("--failed", "--json"))["stages"]
                 self.assertEqual((failure["part"], failure["name"], failure["status"]), (1, "collection", "fail"))
+
+        report["stages"] = [dict(model.new_stage("test", "fail"), tail=["fixture output"])]
+        model.write_report(damaged, report)
+        failure, = json.loads(self.show("--failed", "--json"))["stages"]
+        self.assertEqual((failure["part"], failure["name"], failure["tail"]), (1, "test", ["fixture output"]))
 
     def test_a_group_still_going_never_says_no_survivors(self):
         self.add_part(self.per_mutant(["Killed"], 1, model.COMPLETE))
