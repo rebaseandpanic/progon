@@ -217,10 +217,11 @@ def _representative_rate(timings, inclusive_timings, overhead, census_size):
     reference_timing = max(timings, key=_timing_rank)
     reference_size, reference_fraction, reference = _timing_rank(reference_timing)
     reference_projection = reference_timing.projected_rate
+    narrow_reference = reference_fraction == 1 and 0 < reference_size < census_size and reference_projection is None
     legacy_references = []
     for timing in inclusive_timings:
         size = round(timing.size or 0)
-        broader_complete = timing.fraction == reference_fraction == 1 and reference_size < census_size
+        broader_complete = timing.fraction == 1 and narrow_reference
         if (size > reference_size and (timing.fraction > reference_fraction or broader_complete)
                 and timing.elapsed is not None):
             # Setup includes preparation before the test stage. Deduct it from
@@ -234,10 +235,15 @@ def _representative_rate(timings, inclusive_timings, overhead, census_size):
         reference_projection = None
     # Apply a partial report's observed rate to the share it measured. Estimate the
     # rest from a more representative sample if there is one.
-    rate, projected_rate = max(
-        (reference + (timing.rate - reference) * timing.fraction,
-         timing.projected_rate or (reference_projection if timing.fraction < 1 else None) or 0)
-        for timing in timings)
+    candidates = []
+    for timing in timings:
+        fraction = timing.fraction
+        if legacy_references and narrow_reference and fraction == 1 and timing.projected_rate is None:
+            # A complete measurement of a small range still leaves the rest of the selection unmeasured.
+            fraction = min(1, (timing.size or 0) / census_size)
+        candidates.append((reference + (timing.rate - reference) * fraction,
+                           timing.projected_rate or (reference_projection if fraction < 1 else None) or 0))
+    rate, projected_rate = max(candidates)
     return rate, len(timings) + len(legacy_references), max(rate, projected_rate)
 
 
