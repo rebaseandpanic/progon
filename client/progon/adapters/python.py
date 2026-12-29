@@ -770,12 +770,13 @@ def parse_stream(text, by_module=False, facts=None):
         proc = procs[taken[key]] if taken[key] < len(procs) else None
         failures = {k: list(v) for k, v in proc["failures"].items()} if proc else {}
         runs = proc["runs"] if proc else None
-        reported = [int(m.group(1)) for m in map(RAN_RE.match, lines) if m]
-        if runs is not None and [n for _, n in runs] == reported:
+        reported = {i: int(m.group(1)) for i, line in enumerate(lines) if (m := RAN_RE.match(line))}
+        ran = sum(reported.values()) if reported else None
+        if runs is not None and [n for _, n in runs] == list(reported.values()):
             # each run unittest reported here recorded every outcome: the tests are the records'
             from_records = [t for outcomes, _ in runs for t in _from_outcomes(outcomes, file, by_module)]
             tests += from_records
-            _block_end(tests, first_index, file, lines, exit_code, ran=sum(reported), running=None, lost=0,
+            _block_end(tests, first_index, file, lines, exit_code, ran=ran, running=None, lost=0,
                        executed=sum(1 for t in from_records if t["status"] != model.SKIPPED), by_module=by_module)
             continue
         results = []  # (description, result, skip reason, indented, named by its own id)
@@ -784,17 +785,16 @@ def parse_stream(text, by_module=False, facts=None):
         sub_header = None  # the indented header of a subtest of a test with a docstring
         sub_open = None  # such a subtest whose result follows its output
         subtest_parent = None  # a confirmed parent, kept across tentative custom openings
-        ran = None
         sub_parents = set()
-        top_level = 0
+        top_level = lost = 0
         candidates = []  # possible results that may instead be output, in stream order
         unnamed_running = False
-        interrupted = exit_code == 124 or (exit_code != 0 and not reported)
+        last_summary = max(reported, default=-1)
         for index, line in enumerate(lines):
             inline_join = False
             if failed_subtest_parents:
                 line, header = _after_hidden_subtests(line, header, failed_subtest_parents)
-            if interrupted:
+            if exit_code != 0 and index > last_summary:
                 joined = _legacy_join(line, header, open_desc if open_desc not in sub_parents else None)
                 if joined:
                     # The interruption can cut off the failure headings that explain this line.
@@ -816,7 +816,8 @@ def parse_stream(text, by_module=False, facts=None):
                     match = None
                 else:
                     opened = None
-            summary = RAN_RE.match(line)
+            summary_count = reported.get(index)
+            summary = summary_count is not None
             desc = (match or opened).group("desc") if match or opened else line
             if indented and _is_subtest(desc.strip(), subtest_parent):
                 open_desc = subtest_parent
@@ -835,7 +836,7 @@ def parse_stream(text, by_module=False, facts=None):
                 sub_header = sub_open = subtest_parent = None
                 unnamed_running = False
             if candidates and (summary or next_header):
-                remaining = int(summary.group(1)) - top_level - len(sub_parents) if summary else None
+                remaining = summary_count - top_level - len(sub_parents) if summary else None
                 distinct = {(result, reason) for _, result, reason in candidates}
                 if (remaining == len(candidates) + 1 and not _starts_test(open_desc, None, details)
                         and len({open_desc, *(desc for desc, _, _ in candidates)}) == remaining):
@@ -924,10 +925,12 @@ def parse_stream(text, by_module=False, facts=None):
                 sub_header = stripped
                 continue
             if summary:
-                ran = int(summary.group(1))
+                lost += max(0, summary_count - top_level - len(sub_parents))
+                top_level = 0
+                sub_parents.clear()
                 open_desc = None
                 header = None
-        running = open_desc if ran is None else None
+        running = open_desc if ran is None or _qualified_header(open_desc) else None
         if by_module and exit_code == 124 and ran is None and running is None and _starts_test(header, None, details):
             running = header
         executed = 0
@@ -960,8 +963,7 @@ def parse_stream(text, by_module=False, facts=None):
             tests.append(model.new_test(name, status, [suite], message=message, trace=trace, filePath=file_path,
                                         line=line_no, rawStatus=result.split(" ", 1)[0], extra=extra or None))
         _block_end(tests, first_index, file, lines, exit_code, ran=ran, running=running, executed=executed,
-                   lost=(ran - top_level - len(sub_parents)) if ran is not None else 0, by_module=by_module,
-                   unnamed_running=unnamed_running)
+                   lost=lost, by_module=by_module, unnamed_running=unnamed_running)
     return tests
 
 

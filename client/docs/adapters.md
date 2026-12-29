@@ -371,6 +371,8 @@ cannot be normalized.
 Older unittest versions can leave a subtest's parent header on the same line
 as the next test. In an interrupted text report or in live progress, a
 qualified inline header with its own separator identifies the next test.
+An earlier unittest summary in the same process does not end parsing of
+an interrupted later run.
 A joined standalone header still needs a corroborating docstring.
 If the stream ends without an exit marker or corroboration, the collector
 reports an incomplete test without attributing it to either joined header.

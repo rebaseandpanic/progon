@@ -225,15 +225,29 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                     self.assertEqual(named["rawStatus"], "FAIL")
                     self.assertEqual([test["rawStatus"] for test in diagnostics], expected)
 
-    def test_timeout_keeps_a_completed_joined_result_after_an_earlier_run_summary(self):
-        stream = ("PROGON-FILE tests\ntest_a (m.A) ... ok\nRan 1 test in 0.0s\nOK\n"
-                  "test_b (m.B) ... test_c (m.C) ... ok\nPROGON-EXIT 124\n")
+    def test_interruption_keeps_a_completed_joined_result_after_an_earlier_run_summary(self):
+        prefix = ("PROGON-FILE tests\ntest_a (m.A) ... ok\nRan 1 test in 0.0s\nOK\n"
+                  "test_b (m.B) ... test_c (m.C) ... ok\n")
+        for marker, expected in (("", []), ("PROGON-EXIT 137\n", ["file-failed"]),
+                                 ("PROGON-EXIT 124\n", ["timeout"])):
+            with self.subTest(marker=marker):
+                earlier, joined, *diagnostics = parse_stream(prefix + marker, by_module=True)
 
-        earlier, joined, timeout = parse_stream(stream, by_module=True)
+                self.assertEqual((earlier["name"], earlier["status"]), ("m.A", model.PASSED))
+                self.assertEqual((joined["name"], joined["status"]), ("m.C", model.PASSED))
+                self.assertEqual(joined["extra"]["key"], "m.C.test_c")
+                self.assertEqual([test["rawStatus"] for test in diagnostics], expected)
 
-        self.assertEqual((earlier["name"], earlier["status"]), ("m.A", model.PASSED))
-        self.assertEqual((joined["name"], joined["status"]), ("m.C", model.PASSED))
-        self.assertEqual(timeout["rawStatus"], "timeout")
+    def test_a_later_unittest_run_does_not_fill_an_earlier_run_count(self):
+        prefix = ("PROGON-FILE tests\ntest_a (m.A) ... ok\nRan 2 tests in 0.0s\nOK\n"
+                  "test_b (m.B) ... ok\n")
+        for marker in ("", "Ran 1 test in 0.0s\nOK\nPROGON-EXIT 0\n"):
+            with self.subTest(marker=marker):
+                earlier, later, missing = parse_stream(prefix + marker, by_module=True)
+
+                self.assertEqual((earlier["name"], earlier["status"]), ("m.A", model.PASSED))
+                self.assertEqual((later["name"], later["status"]), ("m.B", model.PASSED))
+                self.assertEqual((missing["status"], missing["rawStatus"]), (model.FAILED, "count-mismatch"))
 
     def test_inline_legacy_join_settles_the_previous_open_tests_result(self):
         for header, name in (("test_z (m.Z)", "m.Z"), ("test_z (pkg.C.test_z)", "C.test_z")):
