@@ -434,7 +434,8 @@ def _estimated_bytes(options):
 
 
 def evictable(bound, docker, device, fs, info=None, stop=imagestore.never, sleep=time.sleep, *, image_directory=None,
-              allow_unresolved_docker=False, require_docker_location=False, enough_local_bytes=None):
+              allow_unresolved_docker=False, require_docker_location=False, enough_local_bytes=None,
+              start_docker=None):
     """Estimate what eviction could free on `fs`. If local backing reaches `enough_local_bytes`,
     return that estimate without looking for more backing in Docker."""
     guard = protected(bound.path, stop)
@@ -445,6 +446,8 @@ def evictable(bound, docker, device, fs, info=None, stop=imagestore.never, sleep
             return local_bytes
     docker_fs = None
     if records:
+        if start_docker is not None:
+            start_docker()
         docker_fs = _docker_filesystem(docker, device, info, stop, image_directory,
                                        allow_unresolved=allow_unresolved_docker and fs == store_fs,
                                        require_location=require_docker_location)
@@ -520,10 +523,14 @@ class Room:
             def stop_inventory():
                 return stop() or ("inventory_timeout" if self.monotonic() >= deadline else None)
 
+            def start_docker():
+                nonlocal deadline
+                deadline = self.monotonic() + WATCH_SECONDS
+
             try:
                 backing = evictable(self.bound, self.docker, self.device, fs, stop=stop_inventory, sleep=self.sleep,
                                     image_directory=self.image_directory, allow_unresolved_docker=attempt == 1,
-                                    require_docker_location=True, enough_local_bytes=claims)
+                                    require_docker_location=True, enough_local_bytes=claims, start_docker=start_docker)
                 # The local deadline bounds an unfinished inventory. Keep a complete result unless externally stopped.
                 imagestore.check_stop(stop)
                 return backing

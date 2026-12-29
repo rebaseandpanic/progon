@@ -1618,6 +1618,37 @@ class StepsTest(DiskCase):
             watch = room.watch(imagestore.never, [("store", path)])
             self.assertEqual(watch(), imagedisk.DISK_FULL)
 
+    def test_watch_counts_folders_when_docker_can_verify_the_location_after_a_slow_scan(self):
+        from progon_server import tree
+
+        self.key(1, 3000, 100)
+        self.context(1, 4000, 100)
+        peer, gid = self.roots[1], "b" * 32
+        self.reserve(peer, gid, STORE_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 3000)
+        room = self.room(self.free(STORE_FS)() - 1500)
+
+        def slow_directory_bytes(path):
+            self.clock[0] += imagedisk.WATCH_SECONDS
+            return directory_bytes(path)
+
+        for outcome, expected in (("verified", None), ("unresolved", imagedisk.DISK_FULL),
+                                  ("cancelled", "cancelled")):
+            with self.subTest(outcome=outcome):
+                reason = None
+
+                def daemon_info(stop):
+                    nonlocal reason
+                    if outcome == "cancelled":
+                        reason = "cancelled"
+                    imagestore.check_stop(stop)
+                    return {} if outcome == "unresolved" else self.docker.info
+
+                with mock.patch.object(tree, "directory_bytes", side_effect=slow_directory_bytes), \
+                        mock.patch.object(self.docker, "daemon_info", side_effect=daemon_info):
+                    watch = room.watch(lambda: reason, [("store", self.bound.path)])
+                    self.assertEqual(watch(), expected)
+
     def test_watch_preserves_cancellation_that_arrives_during_the_backing_inventory(self):
         self.key(1, 3000, 100)
         peer = self.roots[1]
@@ -1645,30 +1676,24 @@ class StepsTest(DiskCase):
         self.reserve(peer, gid, STORE_FS, 7500)
         diskledger.claim(self.bound.path, peer, gid, STORE_FS, 6500)
         room = self.room(self.free(STORE_FS)() - 2500)
-        unique_sizes = imageoci.unique_sizes
 
         for failure, expected in (("inventory_timeout", None), ("docker_unavailable", None),
                                   ("docker_error", None), ("missing_directory", None), ("cancelled", "cancelled")):
             with self.subTest(failure=failure):
                 reason = None
 
-                def scan(*args, **kwargs):
-                    sizes = unique_sizes(*args, **kwargs)
-                    if failure == "inventory_timeout":
-                        self.clock[0] += imagedisk.WATCH_SECONDS
-                    return sizes
-
                 def failed_info(stop):
                     nonlocal reason
                     if failure == "cancelled":
                         reason = "cancelled"
+                    if failure == "inventory_timeout":
+                        self.clock[0] += imagedisk.WATCH_SECONDS
                     imagestore.check_stop(stop)
                     if failure == "missing_directory":
                         return {}
                     raise ProgonError(failure, "daemon info unavailable")
 
-                with mock.patch.object(imageoci, "unique_sizes", side_effect=scan), \
-                        mock.patch.object(self.docker, "daemon_info", side_effect=failed_info):
+                with mock.patch.object(self.docker, "daemon_info", side_effect=failed_info):
                     watch = room.watch(lambda: reason, [("store", self.bound.path)])
                     self.assertEqual(watch(), expected)
 

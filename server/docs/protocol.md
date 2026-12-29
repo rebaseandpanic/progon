@@ -1289,7 +1289,8 @@ inventory alone fully backs the claims, the line needs no Docker discovery. A sh
 must stay in free space, up to the reserve bytes discounted by the claims. An inventory
 interrupted by its local deadline, a transient Docker failure or an unresolved Docker image filesystem is retried
 once with a fresh deadline. A completed measurement still counts if its last operation finishes after the local
-deadline, subject to cancellation of the step itself. If the Docker filesystem remains unresolved on the retry,
+deadline, subject to cancellation of the step itself. The Docker discovery and disk-usage checks get their own
+inventory budget after the local scan. If the Docker filesystem remains unresolved on the retry,
 a completed image-store scan counts only its verified bytes. When more backing is needed and Docker is known to
 share that filesystem, the Docker disk-usage scan must also finish. If the backing still cannot be established, those bytes
 are required in free space. The line also
@@ -1326,8 +1327,8 @@ requesting grant's own claim by the measured space freed.
 Candidate scans, Docker calls and removals run with the ledger available. Ordinary preparation and source
 uploads follow the same order. A candidate is skipped if its removal would leave fewer estimated eligible bytes on that
 filesystem than other grants' live image claims. When there are recorded key images, folders count as backing for
-an OCI removal only after the Docker image filesystem has been verified. Before each deletion, eviction rechecks the claims and recalculates
-its candidate if new claims need backing. A root running an older server can still publish a claim during one
+an OCI removal only after the Docker image filesystem has been verified. Before each deletion, eviction rechecks
+the claims and recalculates its candidate if new claims need backing. A root running an older server can still publish a claim during one
 deletion because its admission does not take the shared eviction lock. An indivisible candidate can leave the step short
 even when the total estimate looks large enough. An image step still short returns `image_insufficient_disk`
 with `details{fs: docker|image_store, available_bytes, required_bytes, evictable_bytes}`. Only once that check
