@@ -496,19 +496,41 @@ class ProtectionTest(DiskCase):
         self.assertEqual(report["keys"], [key])
         self.assertEqual(self.keys_left(), [])
 
+    def test_store_eviction_can_remove_a_root_without_discovering_the_docker_filesystem(self):
+        key, _ = self.key(1, 4000, 100)
+        digest = self.external("spare", 100)
+        promised = imagecontext.content_path(self.bound, self.context(1, 8192, 200))
+        self.claim(STORE_FS, directory_bytes(promised))
+
+        with mock.patch.object(self.docker, "daemon_info", side_effect=AssertionError("Docker info was consulted")):
+            report = self.evict(STORE_FS, self.free(STORE_FS)() + 1)
+
+        self.assertTrue(report["enough"])
+        self.assertEqual(report["count"], 1)
+        self.assertNotIn("ext:" + digest, imageoci.roots(self.bound))
+        self.assertTrue(promised.is_dir())
+        self.assertEqual(self.keys_left(), [key])
+
     def test_eviction_preserves_order_when_docker_might_share_the_store_filesystem(self):
         key, _ = self.key(1, 4000, 100)
         tree = imagecontext.content_path(self.bound, self.context(1, 512, 100))
-        free = self.free(STORE_FS)
+        free = lambda: self.free(STORE_FS)() - self.docker.used()
         error = ProgonError("docker_unavailable", "daemon info unavailable")
+        self.assertEqual(imagedisk.evictable(self.bound, self.docker, self.device, STORE_FS), directory_bytes(tree))
 
-        with mock.patch.object(self.docker, "daemon_info", side_effect=error):
-            with self.assertRaises(ProgonError) as caught:
-                imagedisk.evict(self.bound, self.docker, lambda _path: STORE_FS, STORE_FS, free, free() + 1, PROJECT)
+        for info, code in ((error, "docker_unavailable"), ({}, "docker_error")):
+            with self.subTest(code=code), mock.patch.object(self.docker, "daemon_info", side_effect=[info]):
+                with self.assertRaises(ProgonError) as caught:
+                    imagedisk.evict(self.bound, self.docker, lambda _path: STORE_FS, STORE_FS, free, free() + 1, PROJECT)
 
-        self.assertEqual(caught.exception.code, "docker_unavailable")
+                self.assertEqual(caught.exception.code, code)
+                self.assertTrue(tree.is_dir())
+                self.assertEqual(self.keys_left(), [key])
+
+        report = imagedisk.evict(self.bound, self.docker, lambda _path: STORE_FS, STORE_FS, free, free() + 1, PROJECT)
+        self.assertTrue(report["enough"])
+        self.assertEqual(report["keys"], [key])
         self.assertTrue(tree.is_dir())
-        self.assertEqual(self.keys_left(), [key])
 
     def test_an_image_step_counts_a_reserve_published_while_it_waits_to_evict(self):
         self.key(1, 4000, 100)
