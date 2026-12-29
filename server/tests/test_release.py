@@ -1455,17 +1455,19 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.site.docker.removed_by_id, [grant_step])
 
     def test_deferred_discovery_keeps_parents_of_images_that_stay(self):
-        for cached in (False, True):
-            with self.subTest(cached=cached):
+        for hold in ("unlabelled", "other_owner", "cache"):
+            with self.subTest(hold=hold):
                 self.setUp()
                 site = self.site
                 parent, child = ("sha256:" + digit * 64 for digit in "89")
+                child_labels = {"unlabelled": {}, "other_owner": {**self.labels, "progon.owner": "bob"},
+                                "cache": self.labels}[hold]
                 site.docker.images[parent] = {"Id": parent, "Config": {"Labels": dict(self.labels)}}
                 site.docker.images[child] = {"Id": child, "Parent": parent,
-                                             "Config": {"Labels": dict(self.labels) if cached else {}}}
+                                             "Config": {"Labels": child_labels}}
                 site.docker.parent_with_child_refused = False
                 entries = {}
-                if cached:
+                if hold == "cache":
                     now = site.clock.now
                     entries[child] = {"parent": parent, "created_at": now, "used_at": now}
                     buildcache.write(site.root, entries)
@@ -1775,6 +1777,63 @@ class ReleaseTest(unittest.TestCase):
 
         self.assertIn(tag, self.site.docker.images)
         self.assertIn(step, self.site.docker.images)
+
+    def test_gc_distinguishes_terminal_peer_work_from_passive_or_malformed_state(self):
+        for source in ("discovery", "image", "tag", "passive", "bad_candidates", "bad_wait", "bad_tag"):
+            with self.subTest(source=source):
+                self.setUp()
+                site = self.site
+                docker = site.docker
+                independent_grant = site.grant(key="independent")
+                independent_id = independent_grant["grant_id"]
+                peer = Site(self, toml=site.toml)
+                peer.docker = docker
+                offer = peer.grant()
+                peer_id = offer["grant_id"]
+                image_id = "sha256:" + "1" * 64
+                local_tag = "pg-%s/load:1" % self.gid[:12]
+                peer_tag = "pg-%s/load:1" % peer_id[:12]
+                independent = "pg-%s/load:1" % independent_id[:12]
+                docker.images[local_tag] = {"Id": image_id, "Config": {}}
+                docker.images[independent] = {"Id": "sha256:" + "2" * 64, "Config": {}}
+                if source == "tag":
+                    docker.images[peer_tag] = docker.images[local_tag]
+                write_job(peer.root, "a" * 24, peer_id, state="succeeded", kind="load", images=[{"id": image_id}])
+                with imagestore.hold(site.image_store / "builds.lock", shared=True):
+                    site.ok(site.call("release", *self.cred))
+                    site.ok(site.call("release", *site.cred(independent_grant)))
+                    peer.ok(peer.call("release", *peer.cred(offer)))
+                record = site.stored(self.grant)
+                record["images_left"] = {"tags": [local_tag], "images": {}}
+                store.write_grant(site.root, record)
+                terminal = peer.stored(offer)
+                terminal["images_left"] = {
+                    "discovery": {"discovery": {"candidates": [image_id]}},
+                    "image": {"images": {image_id: None}},
+                    "tag": {"tags": [peer_tag]},
+                    "passive": {"peer_wait": {image_id: None}},
+                    "bad_candidates": {"discovery": {"candidates": None}},
+                    "bad_wait": {"peer_wait": [image_id]},
+                    "bad_tag": {"tags": [None]},
+                }[source]
+                store.write_grant(peer.root, terminal)
+                inspect = docker.image_inspect
+
+                def peer_tag_disappears(ref, stop=None):
+                    info = inspect(ref, stop=stop)
+                    if ref == peer_tag:
+                        docker.images.pop(peer_tag, None)
+                    return info
+
+                with mock.patch.object(docker, "image_inspect", side_effect=peer_tag_disappears):
+                    site.ok(site.call("gc"))
+
+                self.assertIsNone(inspect(independent))
+                self.assertEqual(inspect(local_tag) is not None, source != "passive")
+                terminal.pop("images_left")
+                store.write_grant(peer.root, terminal)
+                site.ok(site.call("gc"))
+                self.assertIsNone(inspect(local_tag))
 
     def test_slow_terminal_peer_tag_inspect_defers_before_inspecting_another_tag(self):
         for deferred, malformed in ((False, False), (True, False), (True, True)):
