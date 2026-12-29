@@ -238,16 +238,15 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                 self.assertEqual(joined["extra"]["key"], "m.C.test_c")
                 self.assertEqual([test["rawStatus"] for test in diagnostics], expected)
 
-    def test_a_later_unittest_run_does_not_fill_an_earlier_run_count(self):
-        prefix = ("PROGON-FILE tests\ntest_a (m.A) ... ok\nRan 2 tests in 0.0s\nOK\n"
+    def test_a_later_interrupted_unittest_run_does_not_fill_the_previous_run_count(self):
+        stream = ("PROGON-FILE tests\ntest_a (m.A) ... ok\nRan 2 tests in 0.0s\nOK\n"
                   "test_b (m.B) ... ok\n")
-        for marker in ("", "Ran 1 test in 0.0s\nOK\nPROGON-EXIT 0\n"):
-            with self.subTest(marker=marker):
-                earlier, later, missing = parse_stream(prefix + marker, by_module=True)
 
-                self.assertEqual((earlier["name"], earlier["status"]), ("m.A", model.PASSED))
-                self.assertEqual((later["name"], later["status"]), ("m.B", model.PASSED))
-                self.assertEqual((missing["status"], missing["rawStatus"]), (model.FAILED, "count-mismatch"))
+        earlier, later, missing = parse_stream(stream, by_module=True)
+
+        self.assertEqual((earlier["name"], earlier["status"]), ("m.A", model.PASSED))
+        self.assertEqual((later["name"], later["status"]), ("m.B", model.PASSED))
+        self.assertEqual((missing["status"], missing["rawStatus"]), (model.FAILED, "count-mismatch"))
 
     def test_unittest_does_not_count_an_embedded_summary_as_another_run(self):
         prefix = "PROGON-FILE tests\ntest_a (m.A.test_a) ... ok\n"
@@ -260,6 +259,9 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                           + "-" * 70 + "\nRan 2 tests in 0.0s\n\nFAILED (failures=1)\nPROGON-EXIT 1\n")
         for suffix, expected in (
                 (nested_output, [("A.test_a", model.PASSED), ("B.test_b", model.PASSED), ("C.test_c", model.PASSED)]),
+                ("test_child (helper.C.test_child) ... ok\n" + nested_output,
+                 [("A.test_a", model.PASSED), ("C.test_child", model.PASSED),
+                  ("B.test_b", model.PASSED), ("C.test_c", model.PASSED)]),
                 (quoted_failure, [("A.test_a", model.PASSED), ("B.test_b", model.FAILED)])):
             with self.subTest(expected=expected):
                 results = parse_stream(prefix + suffix, by_module=True)

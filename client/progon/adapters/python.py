@@ -771,12 +771,11 @@ def parse_stream(text, by_module=False, facts=None):
         failures = {k: list(v) for k, v in proc["failures"].items()} if proc else {}
         runs = proc["runs"] if proc else None
         reported = {i: int(m.group(1)) for i, line in enumerate(lines) if (m := RAN_RE.match(line))}
-        ran = sum(reported.values()) if reported else None
         if runs is not None and [n for _, n in runs] == list(reported.values()):
             # each run unittest reported here recorded every outcome: the tests are the records'
             from_records = [t for outcomes, _ in runs for t in _from_outcomes(outcomes, file, by_module)]
             tests += from_records
-            _block_end(tests, first_index, file, lines, exit_code, ran=ran, running=None, lost=0,
+            _block_end(tests, first_index, file, lines, exit_code, ran=sum(reported.values()), running=None, lost=0,
                        executed=sum(1 for t in from_records if t["status"] != model.SKIPPED), by_module=by_module)
             continue
         results = []  # (description, result, skip reason, indented, named by its own id)
@@ -786,7 +785,7 @@ def parse_stream(text, by_module=False, facts=None):
         sub_open = None  # such a subtest whose result follows its output
         subtest_parent = None  # a confirmed parent, kept across tentative custom openings
         sub_parents = set()
-        top_level = accounted = lost = 0
+        top_level = counted_at_summary = 0
         candidates = []  # possible results that may instead be output, in stream order
         unnamed_running = False
         last_summary = max(reported, default=-1)
@@ -925,16 +924,13 @@ def parse_stream(text, by_module=False, facts=None):
                 sub_header = stripped
                 continue
             if summary:
-                counted = top_level + len(sub_parents)
-                lost += max(0, summary_count - counted)
-                accounted += counted
-                top_level = 0
-                sub_parents.clear()
+                counted_at_summary = top_level + len(sub_parents)
                 open_desc = None
                 header = None
-        if lost and len(reported) > 1 and reported[last_summary] == accounted:
-            # Test output can quote an earlier summary. The final count already explains these results.
-            ran, lost = reported[last_summary], 0
+        # A summary printed by test output can be indistinguishable from an earlier run.
+        # Compare the final count with results up to that summary, before any interrupted tail.
+        ran = reported.get(last_summary)
+        lost = ran - counted_at_summary if ran is not None else 0
         running = open_desc if ran is None or _qualified_header(open_desc) else None
         if by_module and exit_code == 124 and ran is None and running is None and _starts_test(header, None, details):
             running = header

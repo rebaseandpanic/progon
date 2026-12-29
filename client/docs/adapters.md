@@ -393,9 +393,8 @@ distinct custom results, those results keep their own descriptions with
 unsure identity. The first result is still reported missing.
 Class and module fixture outcomes are reported separately from the tests
 counted by unittest's `Ran N` summary.
-Test output can itself contain a unittest summary. When the final count
-accounts for all results through that summary, it takes precedence over
-an earlier count that would report missing results.
+The text collector checks for missing results using the final count and the
+results through that summary. Earlier summaries can come from nested test output.
 In older unittest output, a failure heading for a subtest can explain a
 following test's header on the same line. The following test keeps its own
 result while the run count still accounts for the missing result line.
