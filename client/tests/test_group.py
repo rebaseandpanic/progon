@@ -53,6 +53,11 @@ class GroupCommandTest(unittest.TestCase):
 
     def test_group_keeps_filters_quota_and_results_separate(self):
         started = {}
+        profiles = self.root / "alternate"
+        profiles.mkdir()
+        alternate = profiles / "main.toml"
+        alternate.write_text('schema = 1\nroot = "../main"\n[defaults]\nadapter = "shell"\n'
+                             'image = "python:3.12"\n[kind.integration.selection]\ndefault = ["focused.sh"]\n')
 
         def finish(config, run_dir):
             plan = store.read_json(run_dir / "plan.json")
@@ -70,10 +75,10 @@ class GroupCommandTest(unittest.TestCase):
         with mock.patch("progon.orchestrate.start_background", side_effect=finish):
             code, out, err = self.run_cli("--group", "--quota-wait", "120", "--part", "api", "unit", "focused.sh",
                                           "--part", "service", "unit", "run.sh", "--part", "main", "integration",
-                                          "--keep", "--quota-wait=0")
+                                          "--profile", str(alternate), "--keep", "--quota-wait=0")
         self.assertEqual(code, 1, out + err)
         self.assertEqual(started, {"api": ("focused.sh", 120, False), "service": ("run.sh", 120, False),
-                                   "main": ("run.sh", 0, True)})
+                                   "main": ("focused.sh", 0, True)})
         self.assertIn("1 passed, 0 failed", out)
         self.assertIn("0 passed, 1 failed", out)
         self.assertIn("service assertion failed", out)
@@ -97,8 +102,11 @@ class GroupCommandTest(unittest.TestCase):
 
     def test_bad_part_leaves_no_runs(self):
         invalid = [(), ("--part", "api"), ("--keep", "--part", "api", "unit"),
+                   ("unexpected", "--part", "api", "unit"),
                    ("--part", "api", "unit", "--background"),
+                   ("--part", "api", "unit", "--split", "2"),
                    ("--quota-wait", "-1", "--part", "api", "unit", "--quota-wait", "0"),
+                   ("--quota-wait", "86401", "--part", "api", "unit", "--quota-wait", "0"),
                    ("--part", "api", "unit", "--part", "main", "unknown")]
         for args in invalid:
             with self.subTest(args=args), mock.patch("progon.orchestrate.start_background") as start:
@@ -107,18 +115,31 @@ class GroupCommandTest(unittest.TestCase):
                 self.assertFalse(self.config.groups_dir.exists())
                 start.assert_not_called()
 
+    def test_group_accepts_the_maximum_quota_wait_and_still_allows_a_part_override(self):
+        started = []
+
+        def capture(config, run_dir):
+            started.append(store.read_json(run_dir / "run.json")["quota_wait_seconds"])
+
+        with mock.patch("progon.orchestrate.start_background", side_effect=capture):
+            code, out, err = self.run_cli("--group", "--background", "--quota-wait", "86400",
+                                          "--part", "api", "unit", "--part", "main", "integration", "--quota-wait=0")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(started, [86400, 0])
+
     def test_an_escaped_part_marker_stays_in_the_adapters_selection(self):
         (self.root / "profiles" / "search.toml").write_text(
             'schema = 1\nroot = "../api"\n[defaults]\nadapter = "python"\nimage = "python:3.12"\n'
             '[kind.unit.options]\nmode = "pytest"\n')
         with mock.patch("progon.orchestrate.start_background", return_value=42):
             code, out, err = self.run_cli("--group", "--background", "--part", "search", "unit",
-                                          "--", "-k", r"\--part", "--part", "main", "integration")
+                                          "--", "-k", r"\--part", r"\\--part", r"\unchanged",
+                                          "--part", "main", "integration")
         self.assertEqual(code, 0, out + err)
         code, out, err = self.run_cli("status", "last", "--json")
         self.assertEqual(code, 0, out + err)
         self.assertEqual([(p["project"], p["selection"]) for p in json.loads(out)["parts"]],
-                         [("search", "-k --part"), ("main", "run.sh")])
+                         [("search", r"\--part \unchanged -k --part"), ("main", "run.sh")])
 
     def test_group_help_does_not_read_config(self):
         for flag in ("-h", "--help"):
@@ -228,6 +249,7 @@ class GroupCommandTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         status = json.loads(out)
         part, = status["parts"]
+        self.assertEqual((part["project"], part["kind"]), ("mutation", "mutation"))
         self.assertEqual(part["exit"], 1)
         self.assertEqual(status["label"], "NOT GREEN (nothing to mutate)")
         self.assertIn("nothing_to_mutate", part["report"]["meta"])
