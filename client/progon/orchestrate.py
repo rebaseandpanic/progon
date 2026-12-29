@@ -1321,6 +1321,8 @@ def _run_grant(grant, spec, run_dir, plan, emit, interrupted, printer, outcome, 
                         emit("resuming mutation results: %s (--fresh starts again)" % ", ".join(restored))
             except state.TooLarge:
                 emit("mutation resume skipped: kept results exceed snapshot.max_mib")
+            except resume.UnreadableCheckpoint as exc:
+                emit("mutation resume skipped: %s" % exc.reason)
         # the manifest of the finished src/ only for the source store, the archive only when `upload` goes; the
         # runner script names the run, so no store holds it yet: a publishing ask offers it (progon.sources)
         script_path = "%s/%s" % (script.SCRIPT_DIR, script.SCRIPT_NAME)

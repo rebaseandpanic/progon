@@ -19,6 +19,13 @@ COMPLETED_PART = "mutation-resume"
 MEASURED = frozenset(("Killed", "Survived", "Timeout", "NoCoverage"))
 
 
+class UnreadableCheckpoint(ProgonError):
+    """A matching checkpoint could not be read and no fallback supplied usable results."""
+
+    def __init__(self):
+        super().__init__("snapshot", "matching checkpoints could not be read")
+
+
 def _encoded(value):
     return json.dumps(value, sort_keys=True, default=str).encode()
 
@@ -147,7 +154,12 @@ def restore(run_dir, plan, image, target, secret=None, max_bytes=None, adapter=N
         if path == run_dir:
             continue
         try:
-            checkpoint = _checkpoint(path)
+            unreadable_path = False
+            try:
+                checkpoint = _checkpoint(path)
+            except OSError:
+                # The report can still identify a checkpoint whose directory cannot be searched.
+                checkpoint, unreadable_path = path, True
             if checkpoint is None:
                 continue
             kept = store.read_json(path / "report.json")["meta"]["resume"]
@@ -158,34 +170,42 @@ def restore(run_dir, plan, image, target, secret=None, max_bytes=None, adapter=N
                 interrupted_groups.add(group)
             exact = kept["key"] == key
             if type(kept["measured"]) is int and (exact or (scope is not None and kept.get("scope") == scope)):
-                candidates.append((exact, kept["measured"], checkpoint, kept))
+                candidates.append((exact, kept["measured"], checkpoint, unreadable_path, kept))
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
-    closed_groups = {kept.get("group") for _, _, _, kept in candidates if kept.get("complete")}
+    closed_groups = {kept.get("group") for _, _, _, _, kept in candidates if kept.get("complete")}
     interrupted_groups.update(group for group in closed_groups - interrupted_groups
                               if isinstance(group, str) and Path(group).name == group
                               and group_interrupted(run_dir.parent, group))
-    candidates = sorted((exact, measured, checkpoint) for exact, measured, checkpoint, kept in candidates
+    candidates = sorted((exact, measured, checkpoint, blocked)
+                        for exact, measured, checkpoint, blocked, kept in candidates
                         if not kept.get("complete") or kept.get("group") in interrupted_groups)
     candidates.reverse()
 
-    def stage(path, staged):
+    unreadable = False
+
+    def stage(path, staged, blocked):
+        nonlocal unreadable
+        if blocked:
+            unreadable = True
+            return []
         try:
             return state.restore(path, retry["files"], staged, secret, max_bytes)
         except ProgonError as exc:
             if exc.stage != "snapshot":
                 raise  # a configuration error, including a configured secret found in the checkpoint
+            unreadable = True
             return []
 
     too_large = None
-    if scope is not None and any(not exact for exact, _, _ in candidates):
+    if scope is not None and any(not exact for exact, _, _, _ in candidates):
         def copies():
             nonlocal too_large
-            for _, _, path in candidates:
+            for _, _, path, blocked in candidates:
                 try:
                     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
                         staged = Path(tmp) / "checkpoint"
-                        if stage(path, staged):
+                        if stage(path, staged, blocked):
                             yield staged
                 except state.TooLarge as exc:
                     too_large = exc
@@ -195,14 +215,14 @@ def restore(run_dir, plan, image, target, secret=None, max_bytes=None, adapter=N
                     return names
             except state.TooLarge as exc:
                 too_large = exc
-    for exact, _, path in candidates:
+    for exact, _, path, blocked in candidates:
         if not exact:
             continue
         # If copying stops partway through a candidate, the next starts with an empty directory.
         with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
             staged = Path(tmp) / "checkpoint"
             try:
-                names = stage(path, staged)
+                names = stage(path, staged, blocked)
             except state.TooLarge as exc:
                 too_large = exc
                 continue
@@ -211,6 +231,8 @@ def restore(run_dir, plan, image, target, secret=None, max_bytes=None, adapter=N
                 return names
     if too_large is not None:
         raise too_large
+    if unreadable:
+        raise UnreadableCheckpoint()
     return []
 
 

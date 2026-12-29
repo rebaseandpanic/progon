@@ -313,6 +313,38 @@ class PrepareTest(unittest.TestCase):
         self.assertIs(error.exception, write_failure)
         self.assertFalse(target.exists())
 
+    def test_unreadable_checkpoint_is_reported_only_for_a_matching_execution(self):
+        run, _ = self.prepare("mutation", baseline=False)
+        plan = store.read_json(run / "plan.json")
+        previous = store.create_run_dir(self.config.runs_dir, "unreadable")
+        checkpoint = previous / "results" / resume.DIRECTORY
+        checkpoint.mkdir(parents=True)
+        (checkpoint / "gomutants-cache.json").symlink_to("missing-file")
+        image = "sha256:" + "a" * 64
+        report = model.new_report({"resume": {"key": [plan["resume"]["source"], image], "measured": 1}})
+        model.write_report(previous / "report.json", report)
+        target = run / "retry"
+        changed_image = "sha256:" + "b" * 64
+        self.assertEqual(resume.restore(run, plan, changed_image, target), [])
+
+        with self.assertRaises(ProgonError) as unreadable:
+            resume.restore(run, plan, image, target)
+        self.assertIsInstance(unreadable.exception, resume.UnreadableCheckpoint)
+        self.assertFalse(target.exists())
+
+        is_dir = Path.is_dir
+
+        def search(path):
+            if path == checkpoint:
+                raise PermissionError(errno.EACCES, "permission denied", str(path))
+            return is_dir(path)
+
+        with mock.patch.object(Path, "is_dir", search):
+            self.assertEqual(resume.restore(run, plan, changed_image, target), [])
+            with self.assertRaises(resume.UnreadableCheckpoint):
+                resume.restore(run, plan, image, target)
+        self.assertFalse(target.exists())
+
     def test_completed_part_is_restored_only_if_its_group_was_interrupted(self):
         from progon.adapters.gomutants import read_cache
 
