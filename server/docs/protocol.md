@@ -1184,7 +1184,8 @@ verified dangling steps of finished grants while other grants are live, before i
 Ordinary GC returns `legacy_recovery{eligible, removed, protected?, skipped?, error?}`. `protected` counts images
 excluded by recorded ownership. With no removal the report names the skip or error, such as `builds_busy`,
 `recent` or `no_safe_candidates`. A candidate whose grant record or image history cannot be read is retried in a
-later turn. The timer logs this result. `gc --dry-run` reports the periodic plan, the legacy
+later turn. The next hourly inventory still adds newly found candidates to the queue. The timer logs this result.
+`gc --dry-run` reports the periodic plan, the legacy
 dangling-image inventory candidates and the last recorded `legacy_recovery` result, when available, without
 changing state. These operator options preserve the client-server protocol version.
 

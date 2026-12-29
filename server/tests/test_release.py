@@ -1075,6 +1075,38 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(retry["removed"], 1)
         self.assertIsNone(site.docker.image_inspect(recovered))
 
+    def test_gc_discovers_new_orphans_while_an_unreadable_candidate_stays_queued(self):
+        site = self.site
+        docker = site.docker
+        imagestore.bind(config.load(site.root), docker)
+        start = self.leave_recoverable_build_history()
+        unreadable, orphan = ("sha256:" + digit * 64 for digit in "89")
+        self.add_orphaned_classic_step(unreadable, start)
+        command = docker.image_creation_command
+
+        def image_history(image_id):
+            if image_id == unreadable:
+                raise ProgonError("docker_unavailable", "image history unavailable")
+            return command(image_id)
+
+        with mock.patch.object(docker, "image_creation_command", side_effect=image_history):
+            first = site.ok(site.call("gc"))["legacy_recovery"]
+            self.assertEqual(first["error"], "docker_unavailable")
+            self.assertEqual(first["removed"], 0)
+            self.add_orphaned_classic_step(orphan, start)
+
+            site.clock.advance(3599)
+            before_refresh = site.ok(site.call("gc"))["legacy_recovery"]
+            self.assertEqual(before_refresh["error"], "docker_unavailable")
+            self.assertIsNotNone(docker.image_inspect(orphan))
+
+            site.clock.advance(1)
+            after_refresh = site.ok(site.call("gc"))["legacy_recovery"]
+            self.assertEqual(after_refresh["error"], "docker_unavailable")
+            self.assertEqual(after_refresh["removed"], 1)
+            self.assertIsNone(docker.image_inspect(orphan))
+            self.assertIsNotNone(docker.image_inspect(unreadable))
+
     def test_gc_waits_an_hour_before_scanning_again_after_an_empty_or_finished_recovery(self):
         site = self.site
         imagestore.bind(config.load(site.root), site.docker)

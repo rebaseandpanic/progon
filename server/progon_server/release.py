@@ -1462,7 +1462,8 @@ def _recover_grant_images(ctx, now, report):
             and IMAGE_ID.fullmatch(item[0]) and store.valid_grant_id(item[1]) for item in todo):
         todo = []
     scanned = saved.get("scanned_at", 0)
-    if not todo and isinstance(scanned, (int, float)) and 0 <= now - scanned < _IMAGE_RECOVERY_INTERVAL:
+    recent = isinstance(scanned, (int, float)) and 0 <= now - scanned < _IMAGE_RECOVERY_INTERVAL
+    if not todo and recent:
         report["skipped"] = "recent"
         return
     _, bound = diskledger.verified_store(ctx.config, ctx.docker)
@@ -1470,13 +1471,20 @@ def _recover_grant_images(ctx, now, report):
         report["skipped"] = "image_store_unavailable"
         return  # the builder fence and ownership records must describe this daemon
     imagestore.register_root(bound.path, ctx.root)
-    if not todo or saved.get("daemon") != bound.daemon_id:
+    same_daemon = saved.get("daemon") == bound.daemon_id
+    if not same_daemon:
+        todo = []
+    if not recent or not same_daemon:
         scanned = now
-        store.write_json(cursor, {"scanned_at": scanned, "daemon": bound.daemon_id, "images": []})
-        todo = _grant_image_candidates(ctx, now)
-        if todo:
+        # Preserve retries if this inventory fails. New candidates join the queue without duplicating
+        # unconsumed candidates from this daemon.
+        store.write_json(cursor, {"scanned_at": scanned, "daemon": bound.daemon_id, "images": todo})
+        known = {image_id for image_id, _, _ in todo}
+        new = [item for item in _grant_image_candidates(ctx, now) if item[0] not in known]
+        if new:
+            todo.extend(new)
             store.write_json(cursor, {"scanned_at": scanned, "daemon": bound.daemon_id, "images": todo})
-        else:
+        if not todo:
             report["skipped"] = "no_candidates"
             return
     until = ctx.monotonic() + buildcache.GC_SECONDS
