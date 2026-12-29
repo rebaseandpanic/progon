@@ -814,6 +814,8 @@ class GroupCountsTest(unittest.TestCase):
             record = dict(mutant)
             record.pop(field)
             cases.append({"mutation": model.new_mutation("t", [record], model.COMPLETE, "final")})
+        invalid_line = dict(mutant, location={"start": {"line": "unknown"}})
+        cases.append({"mutation": model.new_mutation("t", [invalid_line], model.COMPLETE, "final")})
         for fields in ({"message": 42}, {"trace": ["trace"]}, {"extra": {"output": ["output"]}}):
             cases.append({"results": {"tests": [dict(failed, **fields)]}})
         cases.append({"meta": {"seconds": "unknown"}})
