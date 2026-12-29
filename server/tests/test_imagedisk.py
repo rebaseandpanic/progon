@@ -1586,6 +1586,7 @@ class StepsTest(DiskCase):
         self.assertEqual(self.keys_left(), [key])
 
     def test_watch_skips_a_busy_inventory_when_it_needs_no_measurement_of_backing(self):
+        self.key(1, 3000, 100)
         peer = self.roots[1]
         gid = "b" * 32
         self.reserve(peer, gid, DOCKER_FS, 4000)
@@ -1594,7 +1595,8 @@ class StepsTest(DiskCase):
         def wait(seconds):
             self.clock[0] += seconds
 
-        with self.bound.oci_lock():
+        with self.bound.oci_lock(), \
+                mock.patch.object(self.docker, "daemon_info", side_effect=AssertionError("Docker info was consulted")):
             for fs, path, headroom, expected in (
                     (DOCKER_FS, self.docker.info["DockerRootDir"], 4000, None),
                     (STORE_FS, self.bound.path, -1, imagedisk.DISK_FULL)):
