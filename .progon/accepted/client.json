@@ -1533,6 +1533,50 @@
       "run": "client-mutation-20261229-033732-b5ca-p1"
     },
     {
+      "date": "2026-12-29T04:50:51Z",
+      "digest": "sha256:2a3fdd59dda84330a0aeb724cf86aac92965951add3c9216de436f563acf605f",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d956bba21f8c6fbfe537952ef51cb031d3e2c13cad8d2557f985da4b55dd9117",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        return None, 0",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 5,
+            "whole_lines": true
+          },
+          "replacement": "        return None, 1",
+          "scope": "progon.adapters.stryker_js.x__representative_rate",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r2a3fdd59dda84330a0aeb724cf86aac92965951add3c9216de436f563acf605f",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 204,
+        "mutator": "mutmut",
+        "replacement": "        return None, 1",
+        "source": "        return None, 0"
+      },
+      "reason": "Without a timing the planner has no estimate. It chooses the same split and omits the estimate evidence regardless of the sample count.",
+      "run": "client-mutation-20261229-042956-54ea"
+    },
+    {
       "date": "2026-12-29T04:11:38Z",
       "digest": "sha256:8878322659e98c7bc688ef44c10e84d5d267f307ff02c11264b6225082f0cb61",
       "fingerprint": {
@@ -1575,6 +1619,50 @@
       },
       "reason": "When no rate is available, implicit splitting falls back before using the evidence count and explicit splitting suppresses rate-based warnings, so the count has no consumer.",
       "run": "client-mutation-20261229-033732-b5ca-p2"
+    },
+    {
+      "date": "2026-12-29T04:50:57Z",
+      "digest": "sha256:bea2662acbab118425483a110a9ebb18b76ef02b87dad914866dd31bf740d1c1",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d956bba21f8c6fbfe537952ef51cb031d3e2c13cad8d2557f985da4b55dd9117",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    most_measured = max(round(measured or 0) for _, _, measured, _ in timings)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 7,
+            "whole_lines": true
+          },
+          "replacement": "    most_measured = max(round(measured or 1) for _, _, measured, _ in timings)",
+          "scope": "progon.adapters.stryker_js.x__representative_rate",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rbea2662acbab118425483a110a9ebb18b76ef02b87dad914866dd31bf740d1c1",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 206,
+        "mutator": "mutmut",
+        "replacement": "    most_measured = max(round(measured or 1) for _, _, measured, _ in timings)",
+        "source": "    most_measured = max(round(measured or 0) for _, _, measured, _ in timings)"
+      },
+      "reason": "A missing measured count denotes a projection covering the full plan. Its fraction of one rules out all legacy references, so the count fallback cannot affect the estimate.",
+      "run": "client-mutation-20261229-042956-54ea"
     },
     {
       "date": "2026-12-28T11:40:53Z",

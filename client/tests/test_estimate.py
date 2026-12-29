@@ -449,18 +449,19 @@ class PlanTest(unittest.TestCase):
         source = self.root / "large.ts"
         half = ["Killed"] * 5 + ["Pending"] * 5
         cases = (
-            ("equally partial", half, {}),
-            ("projection without verified setup", ["Pending"] * 10, {"budget": (300, 1800)}),
+            ("equally partial with more legacy results", ["Killed"] * 10 + ["Pending"] * 10, {}),
+            ("projection without verified setup", ["Pending"] * 20, {"budget": (300, 1800)}),
         )
         for index, (case, legacy, options) in enumerate(cases):
             with self.subTest(case=case):
-                source.write_text(f"x += {index};\n" * 10)
+                source.write_text(f"x += {index};\n" * 20)
                 self.stryker_history(f"legacy-{index}", source, legacy, 3000, **options)
-                self.stryker_history(f"phase-{index}", source, half, 150, phase_timing=(100, 50))
+                self.stryker_history(f"phase-{index}", source, half, 150, phase_timing=(100, 50),
+                                     target="large.ts:1-10")
 
                 plan = self.stryker_plan(source, 1800)
 
-                self.assertEqual(plan.works, [{"weight": 10, "basis": "mutants"}])
+                self.assertEqual(plan.works, [{"weight": 20, "basis": "mutants"}])
                 self.assertFalse(plan.grouped)
 
     def test_stryker_legacy_reference_must_measure_more_mutants_than_phase_history(self):
