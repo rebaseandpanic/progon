@@ -3,6 +3,7 @@
 import errno
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -36,6 +37,53 @@ class SourceReadErrorTest(unittest.TestCase):
                     self.assertEqual(error.exception.stage, "snapshot")
                     self.assertIn(str(source), error.exception.reason)
                     self.assertFalse(target.exists())
+
+    def test_copy_can_read_a_large_source_with_a_bounded_buffer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, target = Path(directory) / "source.bin", Path(directory) / "target.bin"
+            payload = b"source data\n" * 200_000
+            source.write_bytes(payload)
+            fdopen = os.fdopen
+
+            def open_with_limited_reads(fd, mode, *args, **kwargs):
+                handle = fdopen(fd, mode, *args, **kwargs)
+                if mode == "rb":
+                    read = handle.read
+
+                    def bounded_read(size=-1):
+                        if size is None or not 0 <= size <= 2 * 1024 * 1024:
+                            raise MemoryError("source read exceeds the available buffer")
+                        return read(size)
+
+                    handle.read = bounded_read
+                return handle
+
+            with mock.patch.object(os, "fdopen", side_effect=open_with_limited_reads):
+                self.assertEqual(copy_checked(source, target, None, "is a snapshot source"), len(payload))
+            self.assertEqual(target.read_bytes(), payload)
+
+    def test_copy_creates_a_private_destination_before_restoring_the_source_mode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, target = Path(directory) / "source.txt", Path(directory) / "target.txt"
+            source.write_text("source")
+            source.chmod(0o644)
+            fdopen = os.fdopen
+            initial_modes = []
+
+            def open_copy(fd, mode, *args, **kwargs):
+                if mode == "wb":
+                    initial_modes.append(stat.S_IMODE(os.fstat(fd).st_mode))
+                return fdopen(fd, mode, *args, **kwargs)
+
+            mask = os.umask(0)
+            try:
+                with mock.patch.object(os, "fdopen", side_effect=open_copy):
+                    copy_checked(source, target, None, "is a snapshot source")
+            finally:
+                os.umask(mask)
+            self.assertEqual(initial_modes, [0o600])
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o644)
+            self.assertEqual(target.read_text(), "source")
 
 
 class StripCredentialsTest(unittest.TestCase):
