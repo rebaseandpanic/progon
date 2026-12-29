@@ -30,17 +30,13 @@ def key_of(n):
 
 
 class Daemon(FakeDocker):
-    """The in-memory daemon with the size of each image on its filesystem; `refuses` lists tags it will not remove
-    (a container uses the image)."""
+    """The in-memory daemon with the size of each image on its filesystem."""
 
     def __init__(self):
         super().__init__(FakeClock())
-        self.refuses = set()
         self.untagged = []
 
     def untag_image(self, tag, stop=None):
-        if tag in self.refuses:
-            return False
         self.untagged.append(tag)
         return super().untag_image(tag)
 
@@ -825,12 +821,28 @@ class ProtectionTest(DiskCase):
         self.assertEqual(self.blob_files(), set())
 
     def test_a_daemon_that_refuses_the_removal_moves_eviction_to_the_next_candidate(self):
-        key_k, _ = self.key(1, 4000, 100)
-        self.key(3, 4000, 200)
-        self.docker.refuses.add(imagestore.image_reference(key_k))
-        report = self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)
-        self.assertEqual((report["count"], self.keys_left()), (1, [key_k]))
-        self.assertIsNotNone(self.bound.read_record(key_k))
+        refused, _ = self.key(1, 4000, 100)
+        next_key, _ = self.key(3, 4000, 200)
+        refused_tag = imagestore.image_reference(refused)
+        untag = self.docker.untag_image
+        attempted = False
+
+        def untag_unused(tag, stop=None):
+            nonlocal attempted
+            if tag == refused_tag:
+                self.assertFalse(attempted, "the same refused candidate was retried")
+                attempted = True
+                return False
+            return untag(tag, stop=stop)
+
+        with mock.patch.object(self.docker, "untag_image", side_effect=untag_unused):
+            report = self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)
+
+        self.assertTrue(attempted)
+        self.assertTrue(report["enough"])
+        self.assertEqual(report["keys"], [next_key])
+        self.assertEqual(self.keys_left(), [refused])
+        self.assertIsNotNone(self.bound.read_record(refused))
 
     def test_what_is_needed_does_not_fit_the_answer_carries_the_numbers(self):
         _, id_k = self.key(1, 4000, 100)
