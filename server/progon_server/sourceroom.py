@@ -313,14 +313,15 @@ def _bound(ctx):
 def _evict_images(ctx, gid, fs, target_bytes, project):
     """Eviction of the image store's data on `fs` until `target_bytes` are free; the grant's claim settled by what it
     freed. Whether it removed any."""
+    report = imagedisk.empty_report()
     try:
         bound = _bound(ctx)
         if bound is None:
             return False
-        report = imagedisk.evict(bound, ctx.docker, ctx.device, fs, lambda: measure(ctx)[0], target_bytes, project,
-                                 sleep=ctx.sleep, image_directory=ctx.config.docker_image_dir, gid=gid)
+        imagedisk.evict(bound, ctx.docker, ctx.device, fs, lambda: measure(ctx)[0], target_bytes, project,
+                        sleep=ctx.sleep, image_directory=ctx.config.docker_image_dir, gid=gid, report=report)
     except (imagestore.Unusable, OSError, ValueError, ProgonError):
-        return False
+        pass
     return report["count"] > 0
 
 

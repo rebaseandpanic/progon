@@ -1435,7 +1435,8 @@ reads every root's `uses/` again before each removal; a key image the daemon ref
 --no-prune`) is in use and the next candidate is taken. An image-stage stop interrupts its lock waits and daemon
 requests and prevents further candidates from being removed. What an eviction did is counted (`evicted`), estimated
 (`estimate_bytes`: an image's `Size − SharedSize`, what an `oci/` root alone reaches, what a folder holds) and
-measured (`freed_bytes`, the filesystem's free space before and after each removal); `keys` names an evicted key
+measured (`freed_bytes`, the filesystem's free space before and after each removal). Preparation records completed
+removals even when a later inventory fails; source-room recovery uses those removals as progress. `keys` names an evicted key
 only when the grant's project is among its record's projects. `inventory.json` {measured_at, filesystems[{st_dev,
 evictable_bytes}]} in the image store estimates what is eligible for eviction per filesystem. It excludes locked
 keys and their exports, dangling or mismatched key records, and OCI blobs held by live writers. One Docker

@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from progon_server import diskledger, imagecontext, imagedisk, imagekey, imageoci, imagestage, imagestore, store
+from progon_server import diskledger, imagecontext, imagedisk, imagekey, imageoci, imagestage, imagestore, sourceroom, store
 from progon_server.docker import Docker
 from progon_server.errors import ProgonError
 from progon_server.tree import directory_bytes
@@ -819,6 +819,36 @@ class ProtectionTest(DiskCase):
         report = self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 3000)
         self.assertFalse(report["enough"])
         self.assertEqual((report["count"], report["estimate_bytes"], report["freed_bytes"]), (1, 1000, 1000))
+
+
+class SourceRoomEvictionTest(DiskCase):
+    def test_source_room_retries_after_an_oci_removal_and_a_transient_docker_lookup_failure(self):
+        config = SimpleNamespace(image_store=self.bound.path, docker_image_dir=None, source_store=self.base / "sources")
+        self.bound.path.chmod(0o700)
+        imagestore.bind(config, self.docker)
+        key, _ = self.key(1, 4000, 100)
+        self.neighbour(key, [b"exported image layer"])
+        shared = dict(self.docker.info, DockerRootDir=str(self.bound.path))
+        fail_once = True
+
+        def discovery(stop=None):
+            nonlocal fail_once
+            if not self.neighbour_roots() and fail_once:
+                fail_once = False
+                raise ProgonError("docker_unavailable", "daemon info unavailable")
+            return shared
+
+        def statvfs(_path):
+            oci_bytes = 0 if self.neighbour_roots() else 512
+            return SimpleNamespace(f_bavail=4000 - self.docker.used() + oci_bytes, f_frsize=1, f_favail=2)
+
+        ctx = SimpleNamespace(config=config, root=self.roots[0], docker=self.docker,
+                              device=lambda _path: STORE_FS, statvfs=statvfs, sleep=quick)
+        with mock.patch.object(self.docker, "daemon_info", side_effect=discovery):
+            self.assertTrue(sourceroom.free_up(ctx, "a" * 32, STORE_FS, 1000, 1, PROJECT))
+
+        self.assertEqual(self.neighbour_roots(), [])
+        self.assertEqual(self.keys_left(), [])
 
 
 class RaceTest(DiskCase):

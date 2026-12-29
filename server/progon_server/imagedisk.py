@@ -312,7 +312,7 @@ def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestor
     try without using the capacity promised to other grants. An image step adds its `line()` under the ledger
     lock. Settle the grant's claim there by the bytes freed as measured, even when eviction stops partway.
     `keys` names an evicted key only when the grant's project is among the projects of its record."""
-    report = _empty() if report is None else report
+    report = empty_report() if report is None else report
     tried = set()
     with bound.evict_lock(shared=False, stop=stop, sleep=sleep):
         with bound.ledger_lock(stop=stop, sleep=sleep):
@@ -435,7 +435,7 @@ class Room:
         self.stop, self.sleep, self.monotonic, self.clock = stop, sleep, monotonic, clock
         self.evicting, self.source = evicting, source
         self.on_evict = on_evict
-        self.evicted = _empty()
+        self.evicted = empty_report()
         self.shortage = None
         self.preparation_held = False
 
@@ -514,7 +514,7 @@ class Room:
             have, required = self._preflight(fs, free, extra)
         short = have < required
         if short:
-            report = _empty()
+            report = empty_report()
             try:
                 with self.evicting():
                     evict(self.bound, self.docker, self.device, fs, free, extra, self.project,
@@ -638,12 +638,13 @@ class Room:
 
     def take(self):
         """What was evicted since the last take, as an image entry carries it: {count, bytes, estimate_bytes, keys}."""
-        taken, self.evicted = self.evicted, _empty()
+        taken, self.evicted = self.evicted, empty_report()
         return {"count": taken["count"], "bytes": taken["freed_bytes"], "estimate_bytes": taken["estimate_bytes"],
                 "keys": taken["keys"]}
 
 
-def _empty():
+def empty_report():
+    """Make a report that callers can pass to eviction to retain progress even on failure."""
     return {"count": 0, "estimate_bytes": 0, "freed_bytes": 0, "keys": []}
 
 
