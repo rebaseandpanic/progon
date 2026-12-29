@@ -145,8 +145,9 @@ class BudgetAndResumeTest(unittest.TestCase):
         self.assertEqual(list(files), ["app.js"])
         self.assertEqual([mutant["id"] for mutant in files["app.js"]["mutants"]], ["0", "1"])
         target = self.root / "too-large"
-        with self.assertRaises(state.TooLarge):
+        with self.assertRaises(state.TooLarge) as budget:
             adapter.combine_resume(checkpoints, target, selection, 1)
+        self.assertEqual(budget.exception.args, ((output / INCREMENTAL).stat().st_size,))
         self.assertFalse(target.exists())
 
 
