@@ -525,7 +525,9 @@ another part's report cannot be read); else one with a mutant of its file whose 
 names the project and kind), or a state that cannot be read (missing, not an object, or finished without a finite
 time: the run then counts by the mtime of its `state.json`, later than every entry when even that is not there); and
 so does one whose report cannot be read (including a legacy report whose mutation completeness cannot be inferred
-from its records, or a finished run with no `report.json`), for every entry before it. A run that ended with a
+from its records, or a finished run with no `report.json`), for every entry before it. When a legacy report's mutation
+completeness cannot be inferred, readable project and kind metadata still identifies its history without a plan.
+A run that ended with a
 broken state and wrote no `report.json` measured
 nothing and is no evidence. A group whose `group.json` cannot be read is not known to be of the project and is
 passed over. A run or group the run cache's cleanup removed still counts: before it removes one whole, it keeps what

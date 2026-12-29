@@ -1112,18 +1112,21 @@ class KeptEvidenceTest(HistoryCase):
             return row["acceptance"]
 
         expected = {"status": "history unverifiable", "run": None}
-        cases = (({"mutants": [{}]}, True), ({"completeness": "complete", "mutants": [{}]}, True),
-                 ({"completeness": "complete", "mutants": [{}]}, False))
+        cases = (({"mutants": [{}]}, "readable"), ({"mutants": [{}]}, "missing"), ({"mutants": [{}]}, "unreadable"),
+                 ({"completeness": "complete", "mutants": [{}]}, "readable"),
+                 ({"completeness": "complete", "mutants": [{}]}, "missing"))
         # Check each live report before keeping any evidence that could mask a skipped report.
-        for number, (mutation, has_plan) in enumerate(cases, 1):
-            with self.subTest(mutation=mutation, has_plan=has_plan):
+        for number, (mutation, plan) in enumerate(cases, 1):
+            with self.subTest(mutation=mutation, plan=plan):
                 broken = self.finished_run("demo-later-%d" % number, T0 + number, [])
                 path = broken / "report.json"
                 report = model.read_report(path)
                 report["meta"].update(project="demo", kind="mutation")
                 model.write_report(path, dict(report, mutation=mutation))
-                if not has_plan:
+                if plan == "missing":
                     (broken / "plan.json").rename(broken / "old-plan.json")
+                elif plan == "unreadable":
+                    (broken / "plan.json").write_text("{")
                 shown = shown_acceptance()
                 self.assertEqual((shown["entry"], shown["state"], shown["mark"]), (accepted["id"], "review", expected))
                 retired = self.runs.root / broken.name

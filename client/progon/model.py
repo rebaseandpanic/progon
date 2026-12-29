@@ -296,6 +296,14 @@ def write_report(path, report):
     write_json(path, report)
 
 
+class LegacyCompletenessError(ValueError):
+    """A decoded legacy report whose mutation completeness cannot be inferred."""
+
+    def __init__(self, path, report):
+        super().__init__("%s: cannot infer legacy mutation completeness" % path)
+        self.report = report
+
+
 def read_report(path):
     with open(path, encoding="utf-8") as handle:
         try:
@@ -316,7 +324,10 @@ def read_report(path):
         if not isinstance(mutation, dict) or not isinstance(mutation.get("mutants"), list):
             raise ValueError("%s: report mutation must contain a mutants array" % path)
         if "completeness" not in mutation:
-            mutation["completeness"] = completeness(mutation)
+            try:
+                mutation["completeness"] = completeness(mutation)
+            except (ValueError, KeyError, TypeError, AttributeError, OverflowError) as exc:
+                raise LegacyCompletenessError(path, report) from exc
     return report
 
 

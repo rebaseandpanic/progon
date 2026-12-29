@@ -488,8 +488,10 @@ def _report_state(run_dir, *, retiring=False):
         if not path.is_file():
             return "missing", None
         report = model.read_report(path)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
-        # A legacy report may fail while its mutation completeness is inferred from its records.
+    except model.LegacyCompletenessError as exc:
+        # Keep the unreadable mark on retirement, even when only the report names the project and kind.
+        return "unreadable", exc.report
+    except (OSError, ValueError):
         return "unreadable", None
     try:
         model.validate_mutation_records(report.get("mutation"), path)

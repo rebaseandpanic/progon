@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: damaged legacy mutation reports with readable project and kind metadata still mark acceptance history as unverifiable when the run plan cannot be read. (progon-797)
 - Fixed: malformed cached mutant text, test details, stage log paths, or tool metadata, and deeply nested report JSON, no longer hide healthy group parts. (progon-802)
 - Fixed: overflowing counts in legacy mutation reports no longer interrupt split checkpoint discovery or `progon list`. (progon-801)
 - Fixed: `show --survived --new` keeps current survivors visible when the previous run's decoded report contains malformed mutant records. (progon-798)
