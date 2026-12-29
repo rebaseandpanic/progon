@@ -128,6 +128,17 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                 self.assertEqual((following["name"], following["status"]), (shown, model.FAILED))
                 self.assertTrue(following["extra"]["unsure"])
 
+    def test_function_and_local_class_tests_open_after_a_missing_outcome(self):
+        local_name = "test_b (m.make.<locals>.C.test_b)"
+        for header, shown in ((local_name, local_name), ("unittest.case.FunctionTestCase (check)", "check")):
+            with self.subTest(header=header):
+                text = ("PROGON-FILE a_test.py\ntest_a (m.C.test_a) ... no result\n"
+                        f"{header} ... printed\nPROGON-EXIT 124\n")
+
+                timeout, = parse_stream(text)
+
+                self.assertEqual((timeout["name"], timeout["rawStatus"]), (shown, "timeout"))
+
     def test_indented_bare_outcomes_are_output(self):
         for indent in ("  ", "\t"):
             with self.subTest(indent=indent):
@@ -157,6 +168,17 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                 self.assertEqual(result["extra"]["key"], key)
                 self.assertNotIn("subtestOf", result["extra"])
                 self.assertNotIn("unsure", result["extra"])
+
+    def test_next_named_outcome_after_an_open_line_has_no_stale_header(self):
+        for output in ("", "worker (ready)\nConnecting ... done\n"):
+            with self.subTest(output=output):
+                text = (f"PROGON-FILE tests\ntest_a (m.C.test_a) ... \n{output}"
+                        "test_b (m.C.test_b) ... ok\nRan 2 tests in 0.0s\nPROGON-EXIT 0\n")
+
+                passed, missing = parse_stream(text, by_module=True)
+
+                self.assertEqual((passed["status"], passed["extra"]["key"]), (model.PASSED, "m.C.test_b"))
+                self.assertEqual(missing["rawStatus"], "count-mismatch")
 
     def test_failing_subtests_are_not_counted_as_lost(self):
         text = ("PROGON-FILE t\ntest_x (m.C.test_x) ... \n  test_x (m.C.test_x) (i=1) ... FAIL\n"
@@ -351,6 +373,27 @@ class DiscoverTest(unittest.TestCase):
 
                 self.assertEqual(timeout["extra"].get("lastActiveTest"), active_id)
                 self.assertIn(active_id, failure_text(timeout))
+
+    def test_discover_timeout_recognizes_legacy_and_doctest_headers(self):
+        for opening, active in (
+                ("test_a (m.C.test_a) ... no result\ntest_b (m.C) ... waiting", "m.C.test_b"),
+                ("add (mymod)\nDoctest: mymod.add ... waiting", "mymod.add")):
+            with self.subTest(opening=opening):
+                timeout, = parse_stream(f"PROGON-FILE tests\n{opening}\nPROGON-EXIT 124\n", by_module=True)
+
+                self.assertEqual(timeout["rawStatus"], "timeout")
+                self.assertEqual(timeout["extra"].get("lastActiveTest"), active)
+
+    def test_unexpected_success_has_a_diagnostic_before_unittest_prints_details(self):
+        text = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... unexpected success\n"
+                "PROGON-EXIT 124\n")
+
+        failed, timeout = parse_stream(text, by_module=True)
+
+        self.assertEqual((failed["name"], failed["status"], failed["rawStatus"]),
+                         ("C.test_a", model.FAILED, "unexpected"))
+        self.assertTrue((failed.get("message") or "").strip())
+        self.assertEqual(timeout["rawStatus"], "timeout")
 
 
 class PytestTest(unittest.TestCase):
