@@ -38,10 +38,12 @@ class BudgetAndResumeTest(unittest.TestCase):
         self.assertEqual(failures[0]["cause"], "mutation_budget_exceeded")
         self.assertIn("60 s left", failures[0]["reason"])
         self.assertIn("increase timeout_seconds", failures[0]["reason"])
+        self.assertRegex(failures[0]["reason"], r"\b150\b")
         self.assertEqual(mutation["plan_size"], 1)
         self.assertEqual(mutation["budget_remaining_seconds"], 60)
         self.assertEqual(mutation["budget_mutants"], 1)
         self.assertEqual(mutation["budget_recommended_parts"], 0)
+        self.assertEqual(mutation["mutants"][0]["file"], "src/x.js")
         self.assertEqual(mutation["mutants"][0]["pendingReason"], "not reached")
         self.assertEqual(mutation["mutants"][0]["location"]["end"]["line"], 2)
 
@@ -68,7 +70,7 @@ class BudgetAndResumeTest(unittest.TestCase):
              "location": {"start": {"line": index}, "end": {"line": index}}}
             for index, status in enumerate(statuses)
         ]
-        self.write_budget(count=3, seconds=0.5, projected=1.5, rate=0.5, parts=2, remaining=1.25, mutants=mutants)
+        self.write_budget(count=3, seconds=0.25, projected=0.75, rate=0.25, parts=2, remaining=0.7, mutants=mutants)
 
         with mock.patch("io.text_encoding", side_effect=lambda encoding, *_: encoding or "ascii"):
             _, stages, mutation = StrykerJsAdapter().collect(
@@ -78,9 +80,11 @@ class BudgetAndResumeTest(unittest.TestCase):
                          [("test", "fail", "mutation_budget_exceeded")])
         self.assertEqual((mutation["tool"], mutation["completeness"]), ("stryker-js", "partial"))
         self.assertEqual((mutation["budget_mutants"], mutation["plan_size"]), (3, 4))
-        self.assertEqual(mutation["seconds_per_mutant_estimate"], 0.5)
-        self.assertEqual(mutation["budget_remaining_seconds"], 1.25)
+        self.assertEqual(mutation["seconds_per_mutant_estimate"], 0.25)
+        self.assertEqual(mutation["budget_remaining_seconds"], 0.7)
         self.assertEqual(mutation["budget_recommended_parts"], 2)
+        # Only the advisory contains the number of parts. Its wording is presentation.
+        self.assertRegex(stages[0]["reason"], r"\b2\b")
         self.assertEqual(mutation["incomplete_reason"], stages[0]["reason"])
         self.assertEqual({m["file"] for m in mutation["mutants"]}, {"src/módulo.js"})
         self.assertEqual([(m["status"], m.get("pendingReason")) for m in mutation["mutants"]],
