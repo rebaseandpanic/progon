@@ -1137,6 +1137,27 @@ class StepsTest(DiskCase):
         self.assertTrue(imagecontext.content_path(self.bound, tree).is_dir())  # another filesystem: untouched
         self.assertEqual(room.take()["count"], 1)
 
+    def test_a_step_evicts_an_oci_root_without_waiting_for_docker_when_peer_backing_is_local(self):
+        key, _ = self.key(1, 4000, 100)
+        self.neighbour(key, [b"unused neighbour layer" * 100])
+        spare = "key:" + key
+        backing = "ext:" + self.external("backing", 100)
+        peer, gid = self.roots[1], "b" * 32
+        self.reserve(peer, gid, STORE_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 3000)
+        room = self.room(self.free(STORE_FS)() - 1000)
+
+        def unavailable_info(stop=None):
+            # The post-eviction advisory snapshot still tries Docker after the line has been reached.
+            self.assertNotIn(spare, imageoci.roots(self.bound))
+            raise ProgonError("docker_unavailable", "daemon info unavailable")
+
+        with mock.patch.object(self.docker, "daemon_info", side_effect=unavailable_info):
+            room.require("store", self.bound.path, 1, publish=False)
+
+        self.assertEqual(room.take()["count"], 1)
+        self.assertIn(backing, imageoci.roots(self.bound))
+
     def test_preflight_and_watch_protect_another_grants_claim_after_its_backing_is_pinned(self):
         key, image = self.key(1, 3000, 100)
         self.context(1, 4000, 100)  # eligible on the image store's filesystem, not the daemon's
@@ -1277,9 +1298,9 @@ class StepsTest(DiskCase):
         self.key(1, 3000, 100)
         self.external("backing", 100)
         peer, gid = self.roots[1], "b" * 32
-        self.reserve(peer, gid, STORE_FS, 4000)
-        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 3000)
-        room = self.room(self.free(STORE_FS)() - 1500)
+        self.reserve(peer, gid, STORE_FS, 7500)
+        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 6500)
+        room = self.room(self.free(STORE_FS)() - 2500)
         unique_sizes = imageoci.unique_sizes
 
         for failure, expected in (("inventory_timeout", None), ("docker_unavailable", None),
@@ -1307,13 +1328,13 @@ class StepsTest(DiskCase):
                     watch = room.watch(lambda: reason, [("store", self.bound.path)])
                     self.assertEqual(watch(), expected)
 
-    def test_watch_requires_full_reserve_when_docker_usage_fails_on_a_now_shared_filesystem(self):
+    def test_watch_requires_full_reserve_when_local_backing_is_partial_and_shared_docker_usage_fails(self):
         self.key(1, 3000, 100)
         self.external("backing", 100)
         peer, gid = self.roots[1], "b" * 32
-        self.reserve(peer, gid, STORE_FS, 4000)
-        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 3000)
-        room = self.room(self.free(STORE_FS)() - 1500)
+        self.reserve(peer, gid, STORE_FS, 7500)
+        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 6500)
+        room = self.room(self.free(STORE_FS)() - 2500)
         watch = room.watch(imagestore.never, [("store", self.bound.path)])
         self.assertIsNone(watch())
 

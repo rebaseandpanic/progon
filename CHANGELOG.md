@@ -639,6 +639,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: image steps skip Docker filesystem discovery when the local inventory already backs all peer claims. (progon-764)
 - Fixed: preparation records completed image evictions when a later Docker lookup fails, and source-room recovery uses the partial progress. (progon-763)
 - Fixed: image eviction can skip a build-locked OCI root and remove the next eligible root without Docker discovery when local backing covers peer claims. (progon-762)
 - Fixed: image preflight and watch retry backing measurements when the Docker image directory is missing or temporarily cannot be inspected. (progon-734)
