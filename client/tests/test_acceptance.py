@@ -1287,6 +1287,18 @@ class KeptEvidenceTest(HistoryCase):
 
                 self.assertFalse(self.evidence_file().exists())
 
+    def test_history_keeps_a_healthy_group_parts_kill_with_a_malformed_sibling(self):
+        group_id = "demo-split"
+        self.runs.group(group_id, [("finished", [numbered(1, "Killed")], "full"), ("finished", [], "full")])
+        sibling = self.runs.config.runs_dir / (group_id + "-p2") / "report.json"
+        report = model.read_report(sibling)
+        report["mutation"]["mutants"] = [{}]
+        model.write_report(sibling, report)
+        killed, unknown = dated(1, T0), dated(2, T0)
+
+        self.assertEqual(self.marks(killed, unknown), {killed["id"]: ("killed", group_id),
+                                                      unknown["id"]: "history unverifiable"})
+
     def test_a_run_the_cleanup_removes_while_it_is_read_is_left_to_what_was_kept(self):
         accepted = dated(1, T0)
         bare = self.finished_run("demo-o", T0 + 20, [dict(numbered(1, "Survived"), fingerprint=None)])
