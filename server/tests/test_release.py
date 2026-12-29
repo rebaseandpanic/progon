@@ -1879,7 +1879,8 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(step, self.site.docker.images)
 
     def test_gc_distinguishes_terminal_peer_work_from_passive_or_malformed_state(self):
-        for source in ("discovery", "image", "tag", "passive", "bad_candidates", "bad_wait", "bad_tag"):
+        for source in ("discovery", "image", "tag", "passive", "bad_candidates",
+                       "bad_images", "bad_wait", "bad_tag", "bad_id"):
             with self.subTest(source=source):
                 self.setUp()
                 site = self.site
@@ -1913,13 +1914,17 @@ class ReleaseTest(unittest.TestCase):
                     "tag": {"tags": [peer_tag]},
                     "passive": {"peer_wait": {image_id: None}},
                     "bad_candidates": {"discovery": {"candidates": None}},
+                    "bad_images": {"images": []},
                     "bad_wait": {"peer_wait": [image_id]},
                     "bad_tag": {"tags": [None]},
+                    "bad_id": {"tags": [peer_tag]},
                 }[source]
                 store.write_grant(peer.root, terminal)
                 inspect = docker.image_inspect
 
                 def peer_tag_disappears(ref, stop=None):
+                    if ref == peer_tag and source == "bad_id":
+                        return {"Id": "not-an-image-id"}
                     info = inspect(ref, stop=stop)
                     if ref == peer_tag:
                         docker.images.pop(peer_tag, None)
