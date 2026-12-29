@@ -266,6 +266,9 @@ In `show <group> --failed --json`, a synthetic collection stage can include a `r
 `supervisor_not_started` means the part failed to launch, and `supervisor_lost` means it has no result and its
 supervisor is no longer present. The stage also carries a human-readable `reason`.
 Its siblings' results are still available in the group summary and in filtered group views.
+The `--infra` and `--build-log` views also continue with the readable parts
+when another part has malformed optional diagnostics. If a readable cached
+report omits its own run ID, `--infra` uses the ID from the group.
 
 ## Tests
 

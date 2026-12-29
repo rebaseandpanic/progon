@@ -348,18 +348,63 @@ def _optional_records(value, *required_text):
         isinstance(row, dict) and all(isinstance(row.get(key), str) for key in required_text) for row in value))
 
 
+def _nonnegative_int(value):
+    return type(value) is int and value >= 0
+
+
+def _valid_cached_export(export):
+    if not _optional_text_list(export.get("declared")):
+        return False
+    marker = export.get("marker")
+    if marker is None:
+        return True
+    if not isinstance(marker, dict) or not _optional_text_list(marker.get("unmatched")):
+        return False
+    skipped = marker.get("skipped")
+    total = marker.get("skipped_total")
+    changed = marker.get("changed")
+    return ((skipped is None or isinstance(skipped, list))
+            and (total is None or _nonnegative_int(total))
+            and (changed is None or isinstance(changed, list) and all(
+                isinstance(entry, str) or isinstance(entry, dict) and isinstance(entry.get("path"), str)
+                for entry in changed)))
+
+
+def _valid_cached_broker(broker):
+    if broker and not _nonnegative_int(broker.get("refused")):
+        return False
+    if broker.get("refused") and (not isinstance(broker.get("by"), list) or type(broker.get("dropped")) is not bool):
+        return False
+    for key in ("by", "benign"):
+        rows = broker.get(key)
+        if rows is not None and (not isinstance(rows, list) or any(
+                not isinstance(row, list) or len(row) != 3 or not isinstance(row[0], str)
+                or not _nonnegative_int(row[2]) for row in rows)):
+            return False
+    relay = broker.get("relay")
+    return (_optional_records(broker.get("latest")) and _optional_records(broker.get("containers"))
+            and (relay is None or isinstance(relay, dict) and all(
+                _nonnegative_int(relay.get(key)) for key in ("events", "connections"))))
+
+
 def _validate_report_metadata(meta, path):
+    from .dockerfile import FOLDER_PATTERN
+
     if not _optional_number(meta.get("seconds")):
         raise ValueError("%s: report elapsed time must be a finite number" % path)
     tool = meta.get("tool")
     if tool is not None and (not isinstance(tool, dict)
                              or any(not isinstance(tool.get(key), str) for key in ("name", "version"))):
         raise ValueError("%s: report tool metadata must contain a text name and version" % path)
-    if not _optional_text(meta, "vm", "vm_host", "memory_advice") or not _optional_text_list(meta.get("warnings")):
-        raise ValueError("%s: report VM, memory advice and warnings must be text" % path)
-    for key in ("image", "image_build", "death", "files", "runner_memory", "runner_cpu"):
+    if not _optional_text(meta, "run_id", "vm", "vm_host", "memory_advice") or not _optional_text_list(meta.get("warnings")):
+        raise ValueError("%s: report run ID, VM, memory advice and warnings must be text" % path)
+    for key in ("image", "image_build", "death", "files", "runner_memory", "runner_cpu", "export", "broker"):
         if meta.get(key) is not None and not isinstance(meta[key], dict):
             raise ValueError("%s: report %s metadata must be an object" % (path, key))
+    if not _valid_cached_export(meta.get("export") or {}):
+        raise ValueError("%s: report adapter export metadata is malformed" % path)
+    if not _valid_cached_broker(meta.get("broker") or {}):
+        raise ValueError("%s: report broker metadata is malformed" % path)
 
     image = meta.get("image")
     if image and (not isinstance(image.get("reference"), str) or not _optional_text(image, "digest", "id", "check_failed")):
@@ -367,10 +412,19 @@ def _validate_report_metadata(meta, path):
     build = meta.get("image_build") or {}
     images = build.get("images")
     error = build.get("error")
+    logs = build.get("logs")
     if (not _optional_records(images, "folder")
-            or any(not _optional_text(row, "key", "result") or not _optional_number(row.get("seconds"))
+            or any(not FOLDER_PATTERN.fullmatch(row["folder"]) or not _optional_text(row, "key", "result")
+                   or not _optional_number(row.get("seconds"))
                    for row in images or [])
-            or (error is not None and (not isinstance(error, dict) or not _optional_text_list(error.get("tail"))))):
+            or not _optional_records(logs, "folder")
+            or any(not FOLDER_PATTERN.fullmatch(row["folder"]) or not _nonnegative_int(row.get("kept"))
+                   or not _nonnegative_int(row.get("size")) or row["kept"] > row["size"] for row in logs or [])
+            or not _optional_text_list(build.get("log_incomplete"))
+            or (error is not None and (not isinstance(error, dict) or not _optional_text_list(error.get("tail"))
+                                      or not _optional_text(error, "folder")
+                                      or (error.get("folder") and not FOLDER_PATTERN.fullmatch(error["folder"]))))
+            or not _optional_text(build, "final")):
         raise ValueError("%s: report image build metadata is malformed" % path)
     death = meta.get("death")
     if death and (not isinstance(death.get("cause"), str) or not _optional_text_list(death.get("observations"))):
@@ -396,8 +450,8 @@ def _validate_report_metadata(meta, path):
             or (memory["limit"] not in (None, "max") and type(memory["limit"]) is not int)):
         raise ValueError("%s: report runner memory metadata is malformed" % path)
     cpu = meta.get("runner_cpu") or {}
-    if cpu and not isinstance(cpu.get("state"), str):
-        raise ValueError("%s: report runner CPU metadata needs a state" % path)
+    if cpu and cpu.get("state") not in ("measured", "none", "unavailable"):
+        raise ValueError("%s: report runner CPU metadata needs a recognized state" % path)
     shares = ("throttled_share", "pressure", "host_pressure")
     if cpu.get("state") == "measured" and (
             not {"scope", "seconds", *shares} <= cpu.keys()

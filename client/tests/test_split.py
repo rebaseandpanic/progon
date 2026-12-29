@@ -570,6 +570,26 @@ class GroupResultTest(unittest.TestCase):
             self.show_build_log(as_json=True)
         self.assertIn("--build-log", str(caught.exception))
 
+    def test_a_part_with_malformed_build_log_metadata_leaves_the_next_log_visible(self):
+        self.image_build_part("a")
+        self.image_build_part("b")
+        first, second = [part["run_id"] for part in self.info["parts"]]
+        damaged = self.runs / first / "report.json"
+        report = model.read_report(damaged)
+        build = report["meta"]["image_build"]
+        for fields in ({"logs": "log"}, {"logs": ["log"]}, {"logs": [{"size": 20}]},
+                       {"logs": [{"folder": "ci", "size": 20}], "log_incomplete": ["ci"]},
+                       {"log_incomplete": 3}, {"log_incomplete": [None]}, {"error": {"folder": []}}):
+            with self.subTest(fields=fields):
+                model.write_report(damaged, dict(report, meta=dict(report["meta"], image_build=dict(build, **fields))))
+
+                code, lines = self.show_build_log()
+
+                self.assertEqual(code, 0)
+                self.assertTrue(any(line.startswith("part 1 " + first + ": no report") for line in lines))
+                self.assertTrue(any(line.startswith("part 2 " + second + ":") for line in lines))
+                self.assertTrue(any("b" * 64 in line for line in lines))
+
     def test_the_image_the_parts_ran_on(self):
         image = {"reference": "golang:1.27", "id": "sha256:" + "a" * 64, "digest": "golang@sha256:" + "b" * 64,
                  "checked_at": "2026-11-29T10:00:00+00:00", "refreshed": False}
@@ -906,6 +926,43 @@ class GroupCountsTest(unittest.TestCase):
         model.write_report(damaged, dict(report, meta=dict(legacy, runner_cpu=measured_cpu)))
         rows = json.loads(self.show("--survived", "--json"))["mutants"]
         self.assertEqual([row["part"] for row in rows], [1, 2])
+
+    def test_group_infra_keeps_healthy_siblings_when_optional_diagnostics_are_damaged(self):
+        self.add_part(self.per_mutant(["Survived"], 1, model.COMPLETE))
+        self.add_part(self.per_mutant(["Survived"], 1, model.COMPLETE))
+        first, second = [part["run_id"] for part in self.info["parts"]]
+        damaged = self.runs / first / "report.json"
+        report = model.read_report(damaged)
+        cases = (
+            ("export", "export"), ("export", {"declared": 1}),
+            ("export", {"marker": "partial"}), ("export", {"marker": {"unmatched": [1]}}),
+            ("export", {"marker": {"changed": [{}]}}), ("export", {"marker": {"changed": [[]]}}),
+            ("export", {"marker": {"skipped_total": "5"}}),
+            ("broker", "broker"), ("broker", {"refused": 1, "dropped": False}),
+            ("broker", {"refused": 1, "by": [["budget_exceeded", 403]], "dropped": False}),
+            ("broker", {"refused": 1, "by": [], "dropped": False, "relay": {"events": 1}}),
+            ("broker", {"refused": 0, "latest": [1]}), ("broker", {"refused": 0, "containers": [1]}),
+            ("runner_cpu", {"state": "corrupt"}),
+        )
+        for field, value in cases:
+            with self.subTest(field=field, value=value):
+                model.write_report(damaged, dict(report, meta=dict(report["meta"], **{field: value})))
+
+                self.assertIn("run " + second, self.show("--infra"))
+                view = json.loads(self.show("--infra", "--json"))
+                self.assertIsNone(view["parts"][0]["infra"])
+                self.assertIsNotNone(view["parts"][1]["infra"])
+                failure, = json.loads(self.show("--failed", "--json"))["stages"]
+                self.assertEqual((failure["part"], failure["reason_code"]), (1, "unreadable_report"))
+
+        # Older cached parts may omit their own identifier and optional fields inside the diagnostics.
+        legacy = {"export": {"marker": {"changed": ["repo/result"]}}, "broker": {"refused": 0},
+                  "runner_cpu": {"state": "none"}}
+        model.write_report(damaged, dict(report, meta=legacy))
+        view = self.show("--infra")
+        self.assertIn("run " + first, view)
+        self.assertIn("run " + second, view)
+        self.assertIsNotNone(json.loads(self.show("--infra", "--json"))["parts"][0]["infra"])
 
     def test_a_group_of_counters_makes_up_no_reason_why_none_ran(self):
         self.add_part(model.new_mutation("t", [], model.COUNTER, "counter", plan_size=4, done=2))
