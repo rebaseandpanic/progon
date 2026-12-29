@@ -2140,6 +2140,8 @@ timings that include setup as a fallback. A legacy run that measured both a larg
 mutants than the separate reference can estimate the unmeasured share. A larger complete legacy measurement
 can also serve as the reference when the complete phase timing measured fewer mutants than the current
 selection. A complete phase measurement covering every selected range makes a legacy reference unnecessary.
+If that phase's saved coverage is stale, its timing represents only the share it tested, so a legacy
+reference can estimate the rest.
 With a qualifying legacy reference, each phase sample's share is capped by the size of its saved
 plan relative to the current selection, whether the sample completed or stopped partway through.
 Among qualifying legacy runs, the planner prefers the one that measured the most mutants, then the larger

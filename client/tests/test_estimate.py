@@ -766,6 +766,31 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(self.stryker_plan(source, 152, files=files).grouped)
         self.assertFalse(self.stryker_plan(source, 3800, files=files).grouped)
 
+    def test_stryker_looks_for_legacy_timing_when_complete_phase_coverage_is_stale(self):
+        source = self.root / "large.ts"
+        added = self.root / "large.test.ts"
+        added.write_text("test('covers the rest', coverTheRest);\n")
+        files = {added.name: added}
+        for phase_runs in (1, 5):
+            with self.subTest(phase_runs=phase_runs):
+                source.write_text(f"x += {phase_runs};\n" * 100)
+                self.stryker_history(f"a-legacy-{phase_runs}", source, ["Killed"] * 100, 1130)
+                for index in range(phase_runs):
+                    run = self.stryker_history(f"b-phase-{phase_runs}-{index}", source,
+                                               ["Killed"] * 10 + ["NoCoverage"] * 90,
+                                               480, phase_timing=(130, 350))
+                    self.save_stryker_coverage_inputs(run, source)
+
+                # The phase measured ten mutants in 350 s. The legacy rate of 10 s
+                # estimates the remaining ninety for 1250 s of expected execution.
+                self.assertEqual([work["weight"] for work in self.stryker_plan(source, 2200, files=files).works],
+                                 [50, 50])
+                self.assertFalse(self.stryker_plan(source, 2250, files=files).grouped)
+                # An observed 35 s mutant still cannot fit into 34 s after setup.
+                tight = self.stryker_plan(source, 164, files=files)
+                self.assertFalse(tight.grouped)
+                self.assertTrue(any("setup" in line and "raise --timeout" in line for line in tight.lines))
+
     def test_stryker_keeps_explicit_parts_when_only_one_line_can_run_tests(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 100)
