@@ -472,7 +472,8 @@ def _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected, c
                 continue
             parents[image_id] = info.get("Parent") or None
             same_grant = state == "live" or _named_by_the_grant_alone(grant, info)
-            if image_id in protected and image_id in tagged and _grant_image_labels(grant, info):
+            if image_id in protected and (image_id in tagged or image_id in peer_ancestors) \
+                    and _grant_image_labels(grant, info):
                 peer_wait[image_id] = parents[image_id]
             if same_grant:
                 owned.add(image_id)
@@ -524,7 +525,7 @@ def _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected, c
     held = _with_ancestors(kept - below, parents)
     retryable = (owned & peer_ancestors) - _with_ancestors(permanent, parents)
     pending = retryable | ((live.keys() | below) - held)
-    images_left = [i for i in own if i in pending and i not in done]
+    images_left = [i for i in own if i in pending and i not in done and i not in peer_wait]
     legacy_heads = {i: parents[i] for i in legacy if parents.get(i) and (i in done or i in pending)}
     if tags_left or images_left or peer_wait or discovery_pending or legacy_heads:
         grant["images_left"] = {"tags": tags_left, "images": {i: parents.get(i) for i in images_left},
@@ -771,6 +772,10 @@ def _retry_images(ctx, grant, left, enough, protected, peer_tags):
     for _, image_id, ancestors in tag_plan:
         if image_id in protected:
             peer_ancestors.update(ancestors)
+    shared_ancestors = peer_ancestors | _ancestors_of(peer_wait, parents)
+    if shared := protected.intersection(images, shared_ancestors):
+        peer_wait = left["peer_wait"] = {**peer_wait, **{i: images[i] for i in shared}}
+        images = left["images"] = {i: parent for i, parent in images.items() if i not in shared}
     if tags := left.get("tags"):
         order = retry.get("order")
         if order is None:
@@ -916,8 +921,10 @@ def _discover_deferred_images(ctx, grant, left, enough, protected):
     parents, left["images"] = _deferred_images(inventory, protected, buildcache.read(ctx.root).keys())
     # Keep links from peer-held children already examined in a previous pass.
     left["parents"] = {**(left.get("parents") or {}), **parents}
+    shared_ancestors = _ancestors_of(holds | (left.get("peer_wait") or {}).keys(), left["parents"])
     peer_wait = {image_id: inventory[image_id][0] for image_id in holds
-                 if inventory[image_id] is not None and inventory[image_id][2]}
+                 if inventory[image_id] is not None and inventory[image_id][1]
+                 and (inventory[image_id][2] or image_id in shared_ancestors)}
     if peer_wait:
         left["peer_wait"] = {**(left.get("peer_wait") or {}), **peer_wait}
         for image_id in peer_wait:

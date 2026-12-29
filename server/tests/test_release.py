@@ -1948,6 +1948,43 @@ class ReleaseTest(unittest.TestCase):
                 for ref in (child_id, tags[0], step):
                     self.assertEqual(docker.image_inspect(ref) is not None, external, ref)
 
+    def test_original_grant_reclaims_an_untagged_step_directly_held_by_a_peer(self):
+        for deferred in (False, True):
+            with self.subTest(deferred=deferred):
+                self.setUp()
+                tags, step = self.stacked_builds()
+                docker = self.site.docker
+                base = docker.images.pop(tags[0])
+                docker.images[base["Id"]] = base
+                child = docker.images[tags[1]]
+                child_id = child["Id"]
+                write_job(self.site.root, "b" * 24, self.gid, state="succeeded", kind="build", seq=2,
+                          image_id=child_id, grant_steps=[step], grant_steps_complete=False)
+                peer = Site(self, toml=self.site.toml)
+                peer.docker = docker
+                offer = peer.grant()
+                peer_id = offer["grant_id"]
+                peer_tag = "pg-%s/load:1" % peer_id[:12]
+                docker.images[peer_tag] = docker.images[child_id] = child
+                write_job(peer.root, "c" * 24, peer_id, state="succeeded", kind="load",
+                          images=[{"id": child_id}, {"id": step}])
+
+                fence = (imagestore.hold(self.site.image_store / "builds.lock", shared=True)
+                         if deferred else contextlib.nullcontext())
+                with fence:
+                    self.site.ok(self.site.call("release", *self.cred))
+                self.site.ok(self.site.call("gc"))
+                self.assertIsNone(docker.image_inspect(tags[1]))
+                for ref in (peer_tag, step, base["Id"]):
+                    self.assertIsNotNone(docker.image_inspect(ref), ref)
+
+                peer.ok(peer.call("release", *peer.cred(offer)))
+                for _ in range(3):
+                    self.site.ok(self.site.call("gc"))
+                    peer.ok(peer.call("gc"))
+                for ref in (peer_tag, child_id, step, base["Id"]):
+                    self.assertIsNone(docker.image_inspect(ref), ref)
+
     def test_a_build_whose_record_lost_its_result_is_walked_down_from_its_tag(self):
         # its process ended after the daemon tagged the result and before the record named it
         final, grant_step, run_step = self.grant_build()

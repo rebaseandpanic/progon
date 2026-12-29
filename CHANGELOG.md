@@ -636,6 +636,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: legacy grant image recovery finds newly orphaned steps even while an unreadable candidate is waiting for retry. (progon-730)
 - Fixed: image cleanup resumes large pending peer tag scans across GC turns so terminal grants in different roots can make progress. (progon-723)
 - Added: GC identifies images whose descendant checks exhaust the cleanup budget. (progon-717)
+- Fixed: the original grant can reclaim untagged build steps after a peer releases its direct hold on them. (progon-719)
 - Fixed: cleanup of stacked builds can finish across two roots even when one finished grant still has unrelated images awaiting removal. (progon-513)
 - Fixed: interrupted grant image discovery rechecks names when a peer stops holding a stacked image. (progon-516)
 - Fixed: periodic cleanup of derived BuildKit images proceeds using verified usage marks even when the daemon's image catalog is slow. (progon-701)
