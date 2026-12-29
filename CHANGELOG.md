@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: malformed stage log tails no longer prevent a split group's summary from showing its other parts. (progon-745)
 - Fixed: malformed legacy mutation reports mark accepted survivors' history as unverifiable, while healthy results remain viewable. (progon-744)
 - Fixed: malformed tests, mutation counts and survivor file details no longer hide healthy group parts. (progon-743)
 - Fixed: on Python 3.14, mutation retries explain a matching checkpoint that cannot be searched. (progon-710)

@@ -321,6 +321,10 @@ def validate_report_records(report, path):
     if any(not isinstance(stage, dict) or not isinstance(stage.get("name"), str)
            or stage.get("status") not in ("ok", "fail") for stage in report["stages"]):
         raise ValueError("%s: report stages must contain named stage records with a valid status" % path)
+    for stage in report["stages"]:
+        tail = stage.get("tail")
+        if tail is not None and (not isinstance(tail, list) or any(not isinstance(line, str) for line in tail)):
+            raise ValueError("%s: report stage log tails must be arrays of text lines" % path)
     if any(not isinstance(test, dict) or not isinstance(test.get("name"), str)
            or test.get("status") not in TEST_STATUSES
            or not isinstance(test.get("extra") or {}, dict)
