@@ -370,6 +370,8 @@ identity. A timeout without that context leaves the result unknown.
 If the run count instead fits an unfinished custom test followed by
 distinct custom results, those results keep their own descriptions with
 unsure identity. The first result is still reported missing.
+Class and module fixture outcomes are reported separately from the tests
+counted by unittest's `Ran N` summary.
 In older unittest output, a failure heading for a subtest can explain a
 following test's header on the same line. The following test keeps its own
 result while the run count still accounts for the missing result line.

@@ -300,6 +300,10 @@ FIXTURE_NAMES = ("setUpClass", "tearDownClass", "setUpModule", "tearDownModule")
 LOADER_FAILURE = "unittest.loader._FailedTest"
 
 
+def _is_fixture(desc):
+    return bool(HEADER_RE.fullmatch(desc) and desc.partition(" (")[0] in FIXTURE_NAMES)
+
+
 def _loader_test_id(desc):
     """Translate a loader failure's module name and its modern or legacy display target."""
     name, _, target = desc.partition(" (")
@@ -795,7 +799,8 @@ def parse_stream(text, by_module=False, facts=None):
                 elif len(distinct) == 1 and (remaining is None or remaining > 0):
                     result, reason = next(iter(distinct))
                     results.append((open_desc, result, reason, False, False))
-                    top_level += 1
+                    if not _is_fixture(open_desc):
+                        top_level += 1
                 candidates.clear()
                 open_desc = active = None
                 if not (doctest or docstring):
@@ -834,7 +839,8 @@ def parse_stream(text, by_module=False, facts=None):
                                 sure and _test_id(desc) is not None))
                 header = None
                 if not indented:
-                    top_level += 1
+                    if not _is_fixture(desc):
+                        top_level += 1
                     open_desc = subtest_parent = None
                     candidates.clear()
                 continue

@@ -8,6 +8,8 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: class and module fixture outcomes no longer count against the number of unittest test results expected from the text. (progon-817)
+
 - Fixed: text-only unittest reports attribute dotted module import failures to the loader test before its failure details arrive. (progon-816)
 
 - Fixed: text-only unittest reports keep distinct custom outcomes after an unfinished custom test when the run count corroborates them. (progon-815)

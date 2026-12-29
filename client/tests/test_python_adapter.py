@@ -203,6 +203,23 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
 
                 self.assertEqual((result["name"], result["status"]), expected)
 
+    def test_fixture_outcomes_do_not_consume_a_result_from_the_run_count(self):
+        prefix = ("PROGON-FILE tests\nsetUpClass (m.D) ... ERROR\n"
+                  "test_a (m.C.test_a) ... starting\n")
+        for output, expected in (("Connecting ... ok", model.PASSED),
+                                 ("Connecting ... done", model.FAILED)):
+            with self.subTest(output=output):
+                stream = prefix + output + "\nRan 1 test in 0.0s\nPROGON-EXIT 1\n"
+
+                fixture, result = parse_stream(stream, by_module=True)
+
+                self.assertEqual((fixture["name"], fixture["rawStatus"]), ("setUpClass (m.D)", "ERROR"))
+                self.assertEqual(result["status"], expected)
+                if expected == model.PASSED:
+                    self.assertEqual(result["name"], "C.test_a")
+                else:
+                    self.assertEqual(result["rawStatus"], "count-mismatch")
+
     def test_confirmed_appended_result_counts_as_one_test(self):
         prefix = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... ok\n"
                   "test_b (m.C.test_b) ... \nConnecting ... ok\n"
