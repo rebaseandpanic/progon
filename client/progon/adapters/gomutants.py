@@ -660,10 +660,10 @@ def read_cache(path, stream, restored=None, reused=None, *, exact_resume=False):
     # On a retry of the same selection, if the tool reused every given entry and those entries are all intact,
     # a console completion belongs to fresh work, even if its edit looks the same as a reused one.
     reused_indexes = unchanged if exact_resume and reused == len(given) == len(unchanged) else set()
-    tested, complete_groups, uncertain_edits, lost = _console_entries(entries, matches, unchanged, reused_indexes,
-                                                                      reused)
+    tested, complete_groups, uncertain_edits, lost, possible_reuses, surplus = _console_entries(
+        entries, matches, unchanged, reused_indexes, reused)
     candidates = unchanged - tested
-    if len(candidates) != (reused or 0):
+    if not len(candidates) <= (reused or 0) <= len(candidates) + possible_reuses:
         error = "count_missing" if reused is None else "count_mismatch"
         result = model.new_mutation("gomutants", [], model.NONE, "per-mutant", incomplete_reason=(
             "the kept cache holds %d result(s) the run was given and gomutants says it reused %s: which are this "
@@ -704,12 +704,12 @@ def read_cache(path, stream, restored=None, reused=None, *, exact_resume=False):
         if not infra and ((rel, line, column), change) in uncertain_edits:
             ambiguous += 1
             continue
-        if not infra and ((rel, line, column), change) in complete_groups:
+        if not infra and ((rel, line, column), change) in complete_groups and match not in surplus:
             continue
         # the cache entry of this console line: same place, same edit (several mutants share a place); an INFRA ERROR
         # is never cached, so no entry is its
-        fits = [] if infra else [e for e in unmatched if e[:3] == (rel, line, column)
-                                 and _change_fits(change, e[3], e[4])]
+        fits = [] if infra or match in surplus else [
+            e for e in unmatched if e[:3] == (rel, line, column) and _change_fits(change, e[3], e[4])]
         if len({e[3:] for e in fits}) > 1:
             # two edits the line could be (an edit of several lines shows its first line alone): which one this is
             # and whether the other's result is lost is not known; no entry is taken for it
@@ -764,7 +764,8 @@ def _console_place(match):
 
 
 def _console_entries(entries, matches, unchanged, reused_indexes, reused):
-    """Matched cache indexes, resolved console groups, ambiguous old edits and contradicted old outcomes."""
+    """Matched cache indexes, resolved groups, ambiguous old edits, contradicted outcomes, optional reuses and
+    uncheckpointed observations of resolved groups."""
     at_place = defaultdict(list)
     for index, entry in enumerate(entries):
         if index not in reused_indexes and isinstance(entry, dict):
@@ -782,35 +783,64 @@ def _console_entries(entries, matches, unchanged, reused_indexes, reused):
     competing_previews = Counter(i for indexes in fits.values() for i in indexes)
     ordinals = Counter(int(match.group(1)) for match in matches)
 
-    taken, complete = set(), {}
+    taken, complete, exact, surplus = set(), {}, set(), set()
     for key, group in observations.items():
         indexes = fits[key]
-        if len(indexes) < 2:
+        if not indexes:
             continue
-        # A partial group cannot account for all matching previews. To match them as a group, each result must be a
-        # separate completion, each cache entry must only match this preview, and the outcomes must agree.
+        # To account for a group, each result must be a separate completion, each cache entry must match
+        # only this preview, and the outcomes must agree.
         if any(competing_previews[i] != 1 for i in indexes):
             continue
-        if reused and len(indexes) > len(group):
+        original, arrow, replacement = key[1].partition(ARROW)
+        if arrow and all(entries[i].get("original") == original and entries[i].get("replacement") == replacement
+                         for i in indexes):
+            exact.add(key)
+        if reused and key in exact and len(indexes) > len(group):
             # Fresh checkpoints prove work on this exact edit. If they account for every completion, leave the
             # unchanged entries as reuse candidates. read_cache still checks the total against the reported reuse.
-            original, arrow, replacement = key[1].partition(ARROW)
-            if arrow and all(entries[i].get("original") == original and entries[i].get("replacement") == replacement
-                             for i in indexes):
-                indexes = [i for i in indexes if i not in unchanged]
-        if len(indexes) != len(group):
+            indexes = [i for i in indexes if i not in unchanged]
+        extra_fresh = (key in exact and len(fits[key]) < len(group)
+                       and not unchanged.intersection(fits[key]))
+        if (len(fits[key]) < 2 or len(indexes) != len(group)) and not extra_fresh:
             continue
         if any(not (0 < int(m.group(1)) <= int(m.group(2))) or ordinals[int(m.group(1))] != 1 for m in group):
             continue
-        if Counter(m.group(3) for m in group) != Counter(entries[i].get("status") for i in indexes):
+        checkpointed = Counter(entries[i].get("status") for i in indexes)
+        if checkpointed - Counter(m.group(3) for m in group):
             continue
+        if extra_fresh:
+            # Each cached status accounts for one completion of this edit, whichever order the console used.
+            for match in group:
+                status = match.group(3)
+                if checkpointed[status]:
+                    checkpointed[status] -= 1
+                else:
+                    surplus.add(match)
         complete[key] = indexes
         taken.update(indexes)
+
+    mixed, possible_reuses = {}, 0
+    for key in exact - complete.keys():
+        indexes = fits[key]
+        old = [i for i in indexes if i in unchanged]
+        fresh_count = len(indexes) - len(old)
+        if not old or not fresh_count:
+            continue
+        # A partial exact group can take its console slots from either set of entries. Account for the range of
+        # old entries it could have retested without choosing an old outcome to report. These groups are disjoint:
+        # an entry matching any competing preview was excluded above.
+        slots = min(len(observations[key]), len(indexes))
+        most_retested = min(slots, len(old))
+        least_retested = max(0, slots - fresh_count)
+        taken.update(old[:most_retested])
+        possible_reuses += most_retested - least_retested
+        mixed[key] = set(old)
 
     uncertain, lost = {}, {}
     for match in matches:
         key = _console_place(match), console_change(match)
-        if match.group(3) == INFRA_ERROR or key in complete:
+        if match.group(3) == INFRA_ERROR or key in complete or key in mixed:
             continue
         indexes = [i for i in fits[key] if i not in taken]
         edits = {(entries[i].get("original"), entries[i].get("replacement")) for i in indexes}
@@ -830,7 +860,7 @@ def _console_entries(entries, matches, unchanged, reused_indexes, reused):
                 uncertain[key] = old
         elif index in unchanged and entries[index].get("status") != match.group(3):
             lost[index] = match.group(3)
-    return taken, complete, uncertain, lost
+    return taken, complete, uncertain | mixed, lost, possible_reuses, surplus
 
 
 def _change_fits(change, original, replacement):

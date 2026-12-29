@@ -84,6 +84,9 @@ named in `line`, which says it does not hold. When either run has a test named o
 `undecided` is true, `holds` false, `fail_to_pass` empty, and `line` says `CANNOT TELL` and names those tests.
 If the legacy gomutants diagnostic leaves only the shutdown reserve before the comparison starts,
 `holds` is false and `skip_reason` is `diagnostic_budget`. The confirmed main failure remains the verdict.
+If the comparison starts after that diagnostic and reaches the run deadline, a confirmed main baseline failure
+keeps the `FAILED` verdict. The comparison has `holds: false`, `undecided: true`, `timeout: true`, an empty
+`fail_to_pass` list, a deadline reason in `line` and the path to its log in `log`.
 
 `meta.state` is present for a `--full --baseline` run of an adapter with incremental state (see
 [profiles.md](profiles.md#incremental-state)): the files given to this run from an
@@ -349,6 +352,9 @@ made and its result is not known: an unreadable or contradictory record, a loss 
 channel), `memory` or `signal` (its tests died for memory, or of a signal the tool did not send for its own timeout,
 and the adapter has evidence bound to that attempt).
 
+For gomutants, when fresh checkpoints account for all but some console completions of an identical edit,
+the remaining completions are pending with `statusReason` naming their uncheckpointed outcome.
+
 ### Partial results
 
 A run that died among its mutants keeps what the tool wrote on the way. The mutation part says how much that is:
@@ -360,10 +366,10 @@ A run that died among its mutants keeps what the tool wrote on the way. The muta
 | `plan_size` | M, the size of the plan: the mutants the tool chose to test in this run (after `--since`, targets and the split's part), without `Ignored`; `null` when the tool had not written its plan. From a final report: its mutants without `Ignored` and those not selected; per mutant: the tool's plan (each adapter, `adapters.md`); from the counter: the total it recorded. Each part of a split has its own |
 | `done` | K of a counter (only with `counter`) |
 | `reused` | R, the mutants whose result was reused from the incremental state; `null` when unknown or when a refused cache is replaced by the live counter |
-| `cache_reuse_error` | when gomutants refuses recovery because the reuse count cannot confirm the candidates: `count_missing` if the tool did not report a count, or `count_mismatch` if it reported a different count (including zero) |
+| `cache_reuse_error` | when gomutants refuses recovery because the reuse count cannot confirm the candidates: `count_missing` if the tool did not report a count, or `count_mismatch` if it reported a count outside the possible number of reuses (including zero) |
 | `unlisted` | mutants of the plan whose identity is not known: each one is not measured |
 | `incomplete_reason` | one line on why the data is not complete |
-| `ambiguous_console_results` | when gomutants results were recovered from a cache, the number of console completions that could not be attributed to an edit, mutator or resolved group, including zero. A truncated preview or several identical completions may match just one entry carried over from a previous run and still leave its outcome unattributable. When fresh checkpoints account for every completion of an exact edit, unchanged entries can count as reuses if the reported reuse count agrees with the remaining candidates. |
+| `ambiguous_console_results` | when gomutants results were recovered from a cache, the number of console completions that could not be attributed to an edit, mutator or resolved group, including zero. A truncated preview or several identical completions may match just one entry carried over from a previous run and still leave its outcome unattributable. When fresh checkpoints account for every completion of an exact edit, unchanged entries can count as reuses if the reported reuse count agrees with the remaining candidates. For a partly explained group of fresh and unchanged checkpoints of an exact edit, recovery checks the count against the possible number of reuses, retains the fresh checkpoints and leaves ambiguous unchanged results unlisted. |
 | `bound_kernel_oom` | how many attempts the adapter's evidence binds to a kernel OOM kill (one kill each; retries of an attempt once; a managed heap running out is not one) |
 | `work_comparable` | `false` when the mutmut runner did not confirm the source file set used for the run's estimate weight; the result is excluded from future estimates |
 | `unbound_signal` | a signal kill was seen that no attempt is bound to |

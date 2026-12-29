@@ -2132,8 +2132,15 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
         if timeout_stage and not cancelled and _diagnostic_stop(timeout_stage, runner_stages, results, adapter, tests):
             stages.remove(timeout_stage)
             report["meta"].pop("death", None)
-            report["meta"].setdefault("warnings", []).append(
-                "baseline diagnostic incomplete: " + timeout_stage["reason"])
+            if timeout_stage["name"] == "baseline":
+                report["baseline"] = {
+                    "holds": False, "undecided": True, "timeout": True, "fail_to_pass": [],
+                    "line": "baseline: comparison incomplete (%s)" % timeout_stage["reason"],
+                    "log": timeout_stage["log"],
+                }
+            else:
+                report["meta"].setdefault("warnings", []).append(
+                    "baseline diagnostic incomplete: " + timeout_stage["reason"])
         mutation = report["mutation"]
         if run_state == "exited" and not report["meta"].get("death"):
             # the stage ended, its tool not: a non-zero exit with mutants of the plan not run (SC-001)
@@ -2221,7 +2228,7 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
                 # already; a failed stage of another step does not.
                 stages.append(model.new_stage("test", "fail", "test command exited %s without a failing test in its "
                                               "report" % (test_exit or "with no code (an empty exit file)"), log))
-        if plan.get("baseline"):
+        if plan.get("baseline") and report.get("baseline") is None:
             from .baseline import compare
             try:
                 report["baseline"] = compare(adapter, results, plan, runner_stages, tests)
@@ -2230,11 +2237,16 @@ def _finalize_results(report, run_dir, plan, adapter, outcome, cancelled, activi
 
 
 def _diagnostic_stop(stage, runner_stages, results, adapter, tests):
-    """Only a stop of the main diagnostic can leave an earlier, confirmed baseline failure as the verdict."""
+    """Keep the confirmed failure of a legacy baseline through its diagnostic or a comparison deadline."""
     diagnostic = script.BASELINE_DIAGNOSTIC
-    if not adapter.baseline_diagnostic_log or stage["name"] != diagnostic or diagnostic not in runner_stages:
+    if not adapter.baseline_diagnostic_log or diagnostic not in runner_stages:
         return False
-    if not stage.get("stalled") and runner_stages[diagnostic]["status"] not in ("start", script.STAGE_STOPPED):
+    if stage["name"] == "baseline":
+        if (stage.get("stalled") or runner_stages[diagnostic]["status"] != "ok"
+                or runner_stages["baseline"]["status"] not in ("start", script.STAGE_STOPPED)):
+            return False
+    elif stage["name"] != diagnostic or (
+            not stage.get("stalled") and runner_stages[diagnostic]["status"] not in ("start", script.STAGE_STOPPED)):
         return False
     test = runner_stages["test"]
     code = _exit_code(test["exit"])

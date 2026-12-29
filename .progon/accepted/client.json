@@ -1049,6 +1049,50 @@
       "run": "client-mutation-20261226-130959-7d1b"
     },
     {
+      "date": "2026-12-28T21:30:47Z",
+      "digest": "sha256:8a91ac0d3ae29a0417de02d7413582592a7f19ff6652db1ea6baac093ca25773",
+      "fingerprint": {
+        "file": "progon/adapters/gomutants.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:015882ca5c74189cee43054fd993cdc443ce02a28ff7d341af89f9b651c17c09",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        extra_fresh = (key in exact and len(fits[key]) < len(group)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 37,
+            "whole_lines": true
+          },
+          "replacement": "        extra_fresh = (key in exact and len(fits[key]) <= len(group)",
+          "scope": "progon.adapters.gomutants.x__console_entries",
+          "tree": "progon/adapters/gomutants.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/gomutants.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8a91ac0d3ae29a0417de02d7413582592a7f19ff6652db1ea6baac093ca25773",
+      "readable": {
+        "file": "progon/adapters/gomutants.py",
+        "line": 803,
+        "mutator": "mutmut",
+        "replacement": "        extra_fresh = (key in exact and len(fits[key]) <= len(group)",
+        "source": "        extra_fresh = (key in exact and len(fits[key]) < len(group)"
+      },
+      "reason": "At equal counts the fresh-only group can match only its entire status multiset, so it leaves no surplus. For one checkpoint this is the same result as consuming its sole console line. A status mismatch still falls back to the original matching path.",
+      "run": "client-mutation-20261228-203507-32b2-p2"
+    },
+    {
       "date": "2026-12-28T11:40:53Z",
       "digest": "sha256:604e7dea85b2ae8c85cae41367a75d735ca0a77163437a01307806f97f38fb94",
       "fingerprint": {
@@ -3953,6 +3997,138 @@
       },
       "reason": "The CLI passes dry_run explicitly to retention.clean, and retention passes it explicitly to Archive.keep. Neither default affects a supported command.",
       "run": "client-mutation-20261225-151953-6faf"
+    },
+    {
+      "date": "2026-12-28T21:30:39Z",
+      "digest": "sha256:9d4acd50d6c1c55abd616a6db108356b7e8a579a923c96ecc46b468ce12db34a",
+      "fingerprint": {
+        "file": "progon/script.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:520e7400cbc4300b780316bb9fd001112b2ef473e872ff02f45522ffcaedb2c3",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        '      setsid timeout -s KILL \"$progon_diag_left\" \"$@\" > \"$progon_diag_log\" 2>&1 &',",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 23,
+            "whole_lines": true
+          },
+          "replacement": "        '      setsid timeout -s kill \"$progon_diag_left\" \"$@\" > \"$progon_diag_log\" 2>&1 &',",
+          "scope": "progon.script.x__baseline_diagnostic_runner",
+          "tree": "progon/script.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/script.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r9d4acd50d6c1c55abd616a6db108356b7e8a579a923c96ecc46b468ce12db34a",
+      "readable": {
+        "file": "progon/script.py",
+        "line": 530,
+        "mutator": "mutmut",
+        "replacement": "        '      setsid timeout -s kill \"$progon_diag_left\" \"$@\" > \"$progon_diag_log\" 2>&1 &',",
+        "source": "        '      setsid timeout -s KILL \"$progon_diag_left\" \"$@\" > \"$progon_diag_log\" 2>&1 &',"
+      },
+      "reason": "GNU timeout normalizes the signal operand to uppercase, and BusyBox timeout uses a case-insensitive signal lookup. Both implementations send SIGKILL for either spelling.",
+      "run": "client-mutation-20261228-203507-32b2-p5"
+    },
+    {
+      "date": "2026-12-28T21:30:31Z",
+      "digest": "sha256:f97ef0b1b309dd5727d93431ae0fe9f9dbb75c20c40b2aa3e11bff112f6c5c4a",
+      "fingerprint": {
+        "file": "progon/script.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:520e7400cbc4300b780316bb9fd001112b2ef473e872ff02f45522ffcaedb2c3",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        '      kill -KILL \"-$progon_diagnostic_pid\" 2>/dev/null',",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 27,
+            "whole_lines": true
+          },
+          "replacement": "        '      kill -kill \"-$progon_diagnostic_pid\" 2>/dev/null',",
+          "scope": "progon.script.x__baseline_diagnostic_runner",
+          "tree": "progon/script.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/script.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rf97ef0b1b309dd5727d93431ae0fe9f9dbb75c20c40b2aa3e11bff112f6c5c4a",
+      "readable": {
+        "file": "progon/script.py",
+        "line": 534,
+        "mutator": "mutmut",
+        "replacement": "        '      kill -kill \"-$progon_diagnostic_pid\" 2>/dev/null',",
+        "source": "        '      kill -KILL \"-$progon_diagnostic_pid\" 2>/dev/null',"
+      },
+      "reason": "POSIX kill treats symbolic signal names case-insensitively. Both spellings send SIGKILL to the same group or PID.",
+      "run": "client-mutation-20261228-203507-32b2-p5"
+    },
+    {
+      "date": "2026-12-28T21:30:31Z",
+      "digest": "sha256:1b1511034e25c307d34cc84913b9d738aaeab8c89838f1fe5e47c67243aad291",
+      "fingerprint": {
+        "file": "progon/script.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:520e7400cbc4300b780316bb9fd001112b2ef473e872ff02f45522ffcaedb2c3",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        '      while progon_signal_group KILL \"$progon_diagnostic_pid\" &&',",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 30,
+            "whole_lines": true
+          },
+          "replacement": "        '      while progon_signal_group kill \"$progon_diagnostic_pid\" &&',",
+          "scope": "progon.script.x__baseline_diagnostic_runner",
+          "tree": "progon/script.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/script.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r1b1511034e25c307d34cc84913b9d738aaeab8c89838f1fe5e47c67243aad291",
+      "readable": {
+        "file": "progon/script.py",
+        "line": 537,
+        "mutator": "mutmut",
+        "replacement": "        '      while progon_signal_group kill \"$progon_diagnostic_pid\" &&',",
+        "source": "        '      while progon_signal_group KILL \"$progon_diagnostic_pid\" &&',"
+      },
+      "reason": "POSIX kill treats symbolic signal names case-insensitively. Both spellings send SIGKILL to the same group or PID.",
+      "run": "client-mutation-20261228-203507-32b2-p5"
     },
     {
       "date": "2026-12-08T17:13:14Z",

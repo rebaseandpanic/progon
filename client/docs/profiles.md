@@ -641,6 +641,8 @@ the baseline does not hold (`BASELINE NOT CONFIRMED`, exit 1, otherwise); unitte
 without the runner's records and named only by where their lines stand make it `CANNOT TELL`. Not with `--split`.
 If a legacy gomutants diagnostic uses the remaining budget before the comparison starts, progon reports the
 comparison as skipped and keeps the main baseline failure. A comparison that starts is subject to the run deadline.
+If it reaches that deadline after a legacy gomutants diagnostic, progon reports the unfinished comparison and
+keeps `FAILED` when the main baseline failure is confirmed.
 
 ### Running several profiles or kinds together
 
@@ -1440,7 +1442,7 @@ Notes per tool:
   `results/gomutants/baseline-rerun.log`. It asks for Go test JSON events to show progress as tests run and also
   accepts plain output. The diagnostic uses the image's `timeout` and `setsid` utilities and only the remaining run
   time, with time reserved for stopping and recording the outcome. It stops remaining processes in the diagnostic's
-  process group before the comparison can start. If either utility is missing, the report marks the diagnostic
+  Linux session before the comparison can start. If either utility is missing, the report marks the diagnostic
   incomplete. A deadline or stall in this stage keeps `FAILED` (exit 1).
   The report says when the diagnostic is incomplete and lists failures already captured. The message also says
   when the rerun passed (the

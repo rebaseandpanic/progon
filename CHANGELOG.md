@@ -8,6 +8,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: gomutants fallback reports the uncheckpointed outcome for an identical edit when fresh checkpoints distinguish it from the other completions. (progon-652)
+- Fixed: gomutants fallback preserves fresh checkpoints for partly explained identical edits regardless of cache order. (progon-643)
+- Fixed: a confirmed legacy gomutants baseline failure stays FAILED when an already started `--baseline-without` comparison reaches the run deadline. (progon-642)
+- Fixed: legacy gomutants baseline diagnostics also stop children in other process groups of the diagnostic session before a baseline comparison. (progon-640)
 - Fixed: StrykerJS split estimates count setup once per part when combining completed parts and budget refusals. (progon-646)
 - Fixed: StrykerJS automatic splitting keeps one run and asks for a longer timeout when setup leaves too little time for one estimated mutant. (progon-649)
 - Fixed: live Vitest, Jest and Node test progress keeps streaming when saving the failure list fails and publishes missed failures when writing recovers. (progon-647)
