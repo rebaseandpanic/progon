@@ -704,6 +704,27 @@ class BrokerPathTest(ScriptCase):
                 self.assertEqual(self.run_kind(Profile(), profile_path, env_path), (path, docker, probe))
 
 
+class ProgressPassthroughTest(unittest.TestCase):
+    def test_tool_output_passes_through_without_awk(self):
+        sh, cat, head = (shutil.which(name) for name in ("sh", "cat", "head"))
+        if not (sh and cat and head):
+            self.skipTest("the runner needs sh, cat and head for this scenario")
+        with tempfile.TemporaryDirectory() as directory:
+            bin_dir = Path(directory) / "bin"
+            bin_dir.mkdir()
+            (bin_dir / "cat").symlink_to(cat)
+            (bin_dir / "head").symlink_to(head)
+            runner = "\n".join(["set -u", "P=$1", "W=$1", *script._progress_function(GomutantsAdapter()),
+                                "progon_progress"])
+            tool_output = b"Discovering mutants... 1 found\n\n  final tool output\twith no newline"
+
+            result = subprocess.run([sh, "-c", runner, "progress", directory], input=tool_output,
+                                    capture_output=True, env={"PATH": str(bin_dir)}, timeout=HANG_GUARD_SECONDS)
+
+            self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+            self.assertEqual(result.stdout, tool_output)
+
+
 class ScriptTest(ScriptCase):
     def test_green_run_records_stages_and_environment(self):
         profile = Profile()
