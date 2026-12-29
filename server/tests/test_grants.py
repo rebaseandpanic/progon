@@ -1060,6 +1060,35 @@ class SourceStoreAdmissionTest(unittest.TestCase):
                 self.assertEqual(set(recounted), {(True, True)})
                 self.assertEqual(self.records(site, "source-claims"), {document["grant_id"]: (MIB, 0)})
 
+    def test_acquire_keeps_the_ledger_recheck_bounded_if_the_estimate_is_invalidated(self):
+        from progon_server import imagestore, sourcestore
+        site = self.make_site(5120 + 1)
+        path = self.make_store(site)
+        digest, = self.unpinned(site, 1)
+        content = sourcestore.object_path(path, digest)
+        estimate = path / "evictable.json"
+        invalidated = False
+        statvfs, lstat = site.sampled_statvfs, os.lstat
+
+        def measure(room_path):
+            nonlocal invalidated
+            with imagestore.attempt(site.image_store / "ledger.lock", shared=False) as ledger:
+                if not ledger and not invalidated:
+                    estimate.unlink()
+                    invalidated = True
+            return statvfs(room_path)
+
+        def slow_lstat(name, *args, **kwargs):
+            if name == content:
+                site.clock.advance(3)
+            return lstat(name, *args, **kwargs)
+
+        site.sampled_statvfs = measure
+        with mock.patch("os.lstat", side_effect=slow_lstat):
+            self.refusal(site.acquire(key="estimate-invalidated", disk="2"), ["disk_mib"])
+        self.assertTrue(invalidated)
+        self.assertEqual(self.records(site, "source-claims"), {})
+
     def test_acquire_reports_room_with_only_the_sources_it_can_use_on_its_filesystem(self):
         from progon_server import admission, diskledger
 
