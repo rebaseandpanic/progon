@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from progon import script
+from progon import script, state
 from progon.adapters.base import STATE_FAILED, STATE_OK, Export
 from progon.adapters.stryker_js import BUDGET_REPORT, INCREMENTAL, TIMING_REPORT, StrykerJsAdapter, VERSION_FILE
 
@@ -144,7 +144,10 @@ class BudgetAndResumeTest(unittest.TestCase):
         files = json.loads((output / INCREMENTAL).read_text(encoding="utf-8"))["files"]
         self.assertEqual(list(files), ["app.js"])
         self.assertEqual([mutant["id"] for mutant in files["app.js"]["mutants"]], ["0", "1"])
-        self.assertEqual(adapter.combine_resume(checkpoints, self.root / "too-large", selection, 1), [])
+        target = self.root / "too-large"
+        with self.assertRaises(state.TooLarge):
+            adapter.combine_resume(checkpoints, target, selection, 1)
+        self.assertFalse(target.exists())
 
 
 @unittest.skipUnless(shutil.which("sh") and shutil.which("awk") and shutil.which("cksum"), "the fragment runs in sh")
