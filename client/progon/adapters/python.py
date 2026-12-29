@@ -620,7 +620,7 @@ def _from_outcomes(records, file, by_module):
     return tests
 
 
-def _test_id(desc):
+def _test_id(desc, *, parent_only=False):
     """The id unittest gives the test a description names: `test_x (pkg.mod.Class.test_x) (value=2)` →
     `pkg.mod.Class.test_x (value=2)` (before Python 3.11 the parentheses hold `pkg.mod.Class`); None for another."""
     match = re.match(r"^([A-Za-z_]\w*) \(((?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*)\)((?: \[.*\]| \(.*\))*)$",
@@ -628,6 +628,8 @@ def _test_id(desc):
     if not match:
         return None
     method, dotted, rest = match.groups()
+    if parent_only:
+        rest = ""
     if dotted.endswith("." + method):
         return dotted + rest  # Python 3.11 and later: the id itself
     if method in FIXTURE_NAMES:
@@ -797,8 +799,7 @@ def parse_stream(text, by_module=False, facts=None):
             if not sure:
                 extra["unsure"] = True  # named by where its line stands, not by its id
             else:
-                head = re.match(r"^(\S+ \([\w.]+\))", desc)
-                extra["key"] = _test_id(head.group(1)) if indented and head else _test_id(desc)
+                extra["key"] = _test_id(desc, parent_only=True)
             tests.append(model.new_test(name, status, [suite], message=message, trace=trace, filePath=file_path,
                                         line=line_no, rawStatus=result.split(" ", 1)[0], extra=extra or None))
         _block_end(tests, first_index, file, lines, exit_code, ran=ran, running=running, executed=executed,

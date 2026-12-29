@@ -8,6 +8,8 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: text-only unittest results with an unindented subtest suffix match their parent test in baseline comparisons. (progon-807)
+
 - Fixed: StrykerJS can reuse split history for selected files whose names begin with two dots. (progon-788)
 - Fixed: a small complete StrykerJS phase timing no longer hides a broader legacy timing when the separate reference is partial. (progon-779)
 - Fixed: with only legacy StrykerJS timings, split estimates use the sample that measured the most mutants as the reference. (progon-778)

@@ -1148,12 +1148,14 @@ class UnittestRunnerTest(unittest.TestCase):
     def test_only_named_text_outcomes_can_confirm_a_baseline(self):
         header = "PROGON-FILE tests\ntest_a (m.C.test_a) ... "
         passed = parse_stream(header + "ok\nRan 1 test in 0.0s\nPROGON-EXIT 0\n", by_module=True)
-        for outcome, matches, undecided in (
-                ("FAIL", ["m C.test_a"], False),
-                ("\n  test_a (m.C.test_a) (i=1) ... FAIL", ["m C.test_a"], False),
-                ("worker printed\nFAIL", [], True)):
-            with self.subTest(outcome=outcome):
-                failed = parse_stream(header + outcome + "\nRan 1 test in 0.0s\nPROGON-EXIT 1\n",
+        for description, lines, matches, undecided in (
+                ("named test", header + "FAIL", ["m C.test_a"], False),
+                ("indented subtest", header + "\n  test_a (m.C.test_a) (i=1) ... FAIL", ["m C.test_a"], False),
+                ("unindented subtest suffix", "PROGON-FILE tests\ntest_a (m.C.test_a) [case] (i=2) ... FAIL",
+                 ["m C.test_a"], False),
+                ("bare result", header + "worker printed\nFAIL", [], True)):
+            with self.subTest(description=description):
+                failed = parse_stream(lines + "\nRan 1 test in 0.0s\nPROGON-EXIT 1\n",
                                       by_module=True)
 
                 report = self.compare(passed, failed)
