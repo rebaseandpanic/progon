@@ -803,6 +803,30 @@ class GroupCountsTest(unittest.TestCase):
                 self.assertEqual([(part["part"], part["exit"]) for part in view["parts"]], [(1, 2), (2, 0)])
                 self.assertEqual([(m["part"], m["file"]) for m in view["mutants"]], [(2, "a.go")])
 
+    def test_malformed_display_fields_leave_healthy_group_results_visible(self):
+        self.add_part(self.per_mutant(["Survived"], 1, model.COMPLETE))
+        self.add_part(self.per_mutant(["Survived"], 1, model.COMPLETE))
+        damaged = self.runs / self.info["parts"][0]["run_id"] / "report.json"
+        mutant = model.new_mutant("bad", "bad.go", "X", "Survived", 1)
+        failed = model.new_test("failed", model.FAILED, [])
+        cases = []
+        for field in ("mutatorName", "location"):
+            record = dict(mutant)
+            record.pop(field)
+            cases.append({"mutation": model.new_mutation("t", [record], model.COMPLETE, "final")})
+        for fields in ({"message": 42}, {"trace": ["trace"]}, {"extra": {"output": ["output"]}}):
+            cases.append({"results": {"tests": [dict(failed, **fields)]}})
+        cases.append({"meta": {"seconds": "unknown"}})
+        for damage in cases:
+            with self.subTest(damage=damage):
+                model.write_report(damaged, dict(model.new_report({}), **damage))
+                failure, = json.loads(self.show("--failed", "--json"))["stages"]
+                self.assertEqual((failure["part"], failure["name"]), (1, "collection"))
+                summary = json.loads(self.show("--json"))
+                self.assertEqual(summary["exit"], EXIT_INFRASTRUCTURE)
+                self.assertEqual(summary["parts"][1]["report"]["mutation"]["mutants"][0]["status"], "Survived")
+                self.assertIn("a.go", self.show("--survived"))
+
     def test_a_group_of_counters_makes_up_no_reason_why_none_ran(self):
         self.add_part(model.new_mutation("t", [], model.COUNTER, "counter", plan_size=4, done=2))
         self.add_part(model.new_mutation("t", [], model.NONE, "final"))

@@ -11,6 +11,7 @@ See docs/model.md for the full description.
 """
 
 import json
+import math
 from pathlib import Path
 
 from .store import write_json
@@ -316,6 +317,16 @@ def read_report(path):
     return report
 
 
+def _optional_text(record, *keys):
+    return all(record.get(key) is None or isinstance(record[key], str) for key in keys)
+
+
+def _valid_mutant_location(mutant):
+    location = mutant.get("location")
+    start = location.get("start") if isinstance(location, dict) else None
+    return isinstance(start, dict) and isinstance(start.get("line"), int)
+
+
 def validate_report_records(report, path):
     """Reject damaged result records before using a finished group part's report."""
     if any(not isinstance(stage, dict) or not isinstance(stage.get("name"), str)
@@ -332,6 +343,13 @@ def validate_report_records(report, path):
            or any(not isinstance(name, str) for name in test.get("suite") or [])
            for test in report["results"]["tests"]):
         raise ValueError("%s: report tests must contain named test records with a valid status and suite" % path)
+    if any(not _optional_text(test, "message", "trace") or not _optional_text(test.get("extra") or {}, "output")
+           for test in report["results"]["tests"]):
+        raise ValueError("%s: report test messages, traces and output must be text" % path)
+    meta = report.get("meta")
+    seconds = meta.get("seconds") if isinstance(meta, dict) else None
+    if seconds is not None and (not isinstance(seconds, (int, float)) or not math.isfinite(seconds)):
+        raise ValueError("%s: report elapsed time must be a finite number" % path)
     mutation = report.get("mutation")
     if mutation is None:
         return
@@ -341,6 +359,9 @@ def validate_report_records(report, path):
            or (mutant.get("pendingReason") is not None and not isinstance(mutant["pendingReason"], str))
            or mutant.get("status") not in MUTANT_STATUSES for mutant in mutation["mutants"]):
         raise ValueError("%s: report mutants must contain records with an id, file and valid status" % path)
+    if any(not isinstance(mutant.get("mutatorName"), str) or not _valid_mutant_location(mutant)
+           for mutant in mutation["mutants"]):
+        raise ValueError("%s: report mutants must contain a mutator name and start line" % path)
     if mutation.get("completeness") not in COMPLETENESS:
         raise ValueError("%s: report mutation has invalid completeness" % path)
     for key in ("plan_size", "reused", "done"):
