@@ -478,7 +478,7 @@ def _parent_name(desc):
 
 
 def _module_of(desc):
-    """`test_x (pkg.mod.Class.test_x)` → `pkg.mod`, or None."""
+    """Modern and legacy test descriptions give the module before the class, if present."""
     loader_id = _loader_test_id(desc)
     if loader_id is not None:
         return _id_module(loader_id)
@@ -489,12 +489,14 @@ def _module_of(desc):
     match = re.match(r"^(\S+) \(([\w.]+)\)", desc)
     if not match:
         return None
-    parts = match.group(2).split(".")
-    if match.group(1) in ("setUpClass", "tearDownClass"):
+    name, target = match.groups()
+    parts = target.split(".")
+    if name in ("setUpClass", "tearDownClass"):
         return ".".join(parts[:-1]) or None  # pkg.mod.Class
-    if match.group(1) in ("setUpModule", "tearDownModule"):
-        return match.group(2)
-    return ".".join(parts[:-2]) if len(parts) > 2 else None
+    if name in ("setUpModule", "tearDownModule"):
+        return target
+    class_tail = 2 if len(parts) >= 2 and parts[-1] == name else 1
+    return ".".join(parts[:-class_tail]) or None
 
 
 UNITTEST_RUNNER = "python_unittest_runner.py"

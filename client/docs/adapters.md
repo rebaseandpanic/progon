@@ -347,6 +347,9 @@ either side cannot tell (see [model.md](model.md)).
 When a named text result carries a subtest suffix, its baseline key is the parent test ID even if the line is unindented.
 In discovery mode, tests in function-local classes use the same suite from
 their normalized ID in both recorded and text-only results.
+The text collector uses the module before the class for both
+`test_a (pkg.mod.C.test_a)` and the older `test_a (pkg.mod.C)` form.
+If the class has no module in the description, it uses the discover block's label.
 
 When a named test is open and has not printed a subtest result, ordinary
 ellipsis output such as `Connecting ... done` keeps it open, even after

@@ -324,17 +324,19 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                 self.assertEqual((failed["name"], failed["suite"], failed["rawStatus"]), (header, [suite], "ERROR"))
                 self.assertEqual((passed["name"], passed["status"]), ("C.test_a", model.PASSED))
 
-    def test_legacy_and_modern_short_names_keep_their_reported_identity(self):
-        for header, name, key in (
-                ("test_a (deep.pkg.mod.C)", "deep.pkg.mod.C", "deep.pkg.mod.C.test_a"),
-                ("test_a (deep.pkg.mod.C.test_a)", "C.test_a", "deep.pkg.mod.C.test_a"),
-                ("test_a (C.test_a)", "C.test_a", "C.test_a"),
-                ("test_a (C)", "C", "C.test_a")):
+    def test_legacy_and_modern_text_results_keep_their_identity_and_module_suite(self):
+        for header, name, key, suite in (
+                ("test_a (deep.pkg.mod.C)", "deep.pkg.mod.C", "deep.pkg.mod.C.test_a", "deep.pkg.mod"),
+                ("test_a (deep.pkg.mod.C.test_a)", "C.test_a", "deep.pkg.mod.C.test_a", "deep.pkg.mod"),
+                ("test_a (m.C)", "m.C", "m.C.test_a", "m"),
+                ("test_a (C.test_a)", "C.test_a", "C.test_a", "tests"),
+                ("test_a (C)", "C", "C.test_a", "tests")):
             with self.subTest(header=header):
                 result, = parse_stream("PROGON-FILE tests\n" + header + " ... ok\nRan 1 test in 0.0s\n"
                                        "PROGON-EXIT 0\n", by_module=True)
 
                 self.assertEqual((result["name"], result["extra"]["key"]), (name, key))
+                self.assertEqual(result["suite"], [suite])
 
     def test_docstring_failure_section_retains_traceback_and_body_dashes(self):
         heading = "test_write (pkg.mod.C.test_write)"
