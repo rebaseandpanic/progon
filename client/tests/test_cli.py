@@ -2408,6 +2408,19 @@ class ShowSurvivedGroupTest(ShowSurvivedCase):
 
     HIDDEN = "accepted survivors are hidden once the run is finished"
 
+    def test_an_independent_group_exposes_mutation_details_only_by_part(self):
+        group_id = "demo-group"
+        directory = self.group(group_id, [("finished", [self.mutant(1), self.mutant(2, "Timeout")]),
+                                          ("finished", [self.mutant(3, "RuntimeError")])])
+        path = directory / "group.json"
+        store.write_json(path, dict(store.read_json(path), independent=True))
+
+        for view, part, mutant in (("--survived", 1, "1"), ("--timeouts", 1, "2"), ("--errors", 2, "3")):
+            with self.subTest(view=view):
+                code, out, err = self.show(group_id, view, "--json")
+                self.assertEqual((code, out), (EXIT_USAGE, ""), err)
+                self.assertEqual([row["id"] for row in self.document(f"{group_id}-p{part}", view)["mutants"]], [mutant])
+
     def setUp(self):
         super().setUp()
         self.write(self.entry_of(1))

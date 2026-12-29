@@ -1293,8 +1293,9 @@ class PlanTest(unittest.TestCase):
                                          480, phase_timing=(130, 350), target="large.ts:1-10")
 
                 # Both phase samples measured 35 s per tested mutant, within the 40 s after setup.
+                targets = ["large.ts:1-1", "large.ts:2-100"] if narrow_runs == 4 else None
                 with mock.patch.object(model, "read_report", wraps=model.read_report) as read_report:
-                    plan = self.stryker_plan(source, 170)
+                    plan = self.stryker_plan(source, 170, targets=targets)
 
                 self.assertTrue(plan.grouped)
                 self.assertEqual(sum(work["weight"] for work in plan.works), 100)
@@ -1542,6 +1543,33 @@ class PlanTest(unittest.TestCase):
         plan = self.stryker_plan(source, 1800, split=2, targets=targets)
 
         self.assertEqual([work["weight"] for work in plan.works], [1, 1])
+
+    def test_stryker_preserves_the_first_tested_line_of_an_adjacent_saved_range(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 3)
+        lower, upper = "large.ts:1-1", "large.ts:2-3"
+        uncovered = self.stryker_history("a-lower", source, ["NoCoverage"], 30, target=lower)
+        self.save_stryker_coverage_inputs(uncovered, source)
+        self.stryker_history("b-upper", source, ["Killed", "Killed"], 30, first_line=2, target=upper)
+
+        plan = self.stryker_plan(source, 1800, split=2, targets=[lower, upper])
+
+        self.assertEqual(sorted(target for selection in plan.selections for target in selection["targets"]),
+                         [lower, "large.ts:2-2", "large.ts:3-3"])
+        self.assertEqual(sum(work["weight"] for work in plan.works), 3)
+
+    def test_stryker_complete_phases_for_separate_files_keep_both_censuses(self):
+        source = self.root / "large.ts"
+        other = self.root / "other.ts"
+        source.write_text("x++;\n" * 2)
+        other.write_text("y++;\n" * 2)
+        self.stryker_history("a-first", source, ["Killed", "Killed"], 190, phase_timing=(130, 60))
+        self.stryker_history("b-second", other, ["Killed", "Killed"], 190, phase_timing=(130, 60))
+
+        plan = self.stryker_plan(source, 1800, split=2, targets=[source.name, other.name], files={other.name: other})
+
+        self.assertEqual(sorted(work["weight"] for work in plan.works), [2, 2])
+        self.assertEqual({work["basis"] for work in plan.works}, {"mutants"})
 
     def test_stryker_auto_caps_refinement_by_the_number_of_selected_lines(self):
         source = self.root / "large.ts"
