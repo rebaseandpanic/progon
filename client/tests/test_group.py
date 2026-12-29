@@ -46,6 +46,12 @@ class GroupCommandTest(unittest.TestCase):
             patch = mock.patch(name, return_value=value)
             patch.start()
             self.addCleanup(patch.stop)
+        # The launch doubles finish synchronously or leave a state for a nonblocking view to inspect.
+        clock = mock.Mock(wraps=time)
+        clock.sleep.side_effect = AssertionError("waited for a supervisor that the test did not start")
+        patch = mock.patch.object(cli, "time", clock)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def run_cli(self, *args):
         out, err = io.StringIO(), io.StringIO()
