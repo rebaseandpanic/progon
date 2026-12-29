@@ -508,6 +508,18 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(timed.grouped)
         self.assertEqual(timed.works, [{"weight": 10, "basis": "mutants"}])
 
+    def test_stryker_implicit_split_keeps_a_one_part_estimate_as_a_plain_run(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 2)
+        # Both mutants together exceed the actual 0.25 s remaining, but the one-second
+        # planning floor still gives a one-part estimate. Do not start a one-part group.
+        self.stryker_history("timed", source, ["Killed"] * 2, 101, phase_timing=(99.75, 0.375))
+
+        plan = self.stryker_plan(source, 100, split=None)
+
+        self.assertFalse(plan.grouped)
+        self.assertEqual([part["targets"] for part in plan.selections], [["large.ts"]])
+
     def test_stryker_auto_caps_parts_when_their_shared_setup_would_dominate(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 100)
