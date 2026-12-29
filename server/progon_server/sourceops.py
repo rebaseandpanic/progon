@@ -263,14 +263,20 @@ class TransferInput:
             return self.stream.read(size)
         if size < 0:
             return b"".join(iter(lambda: self.read(READ_CHUNK), b""))
+        chunks = []
         while True:
             imagestore.check_stop(self.stop)
             # A bounded nonblocking read returns None when no data is ready and b"" at EOF.
             # Try it before polling: the token read may already have buffered application bytes.
             data = self.stream.read(size)
-            if data is not None:
-                return data
-            self.poller.poll(int(POLL_SECONDS * 1000))
+            if data is None:
+                self.poller.poll(int(POLL_SECONDS * 1000))
+                continue
+            chunks.append(data)
+            # Keep the original buffered read contract. The archive reader probes its compression in one read.
+            if not data or len(data) == size:
+                return b"".join(chunks)
+            size -= len(data)
 
     def readline(self, size=-1):
         if self.poller is None:

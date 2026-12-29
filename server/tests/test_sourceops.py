@@ -1433,6 +1433,29 @@ class ActivationTest(SourceOpsCase):
                 self.assertEqual((code, document["error"]["code"]), expected)
                 self.nothing_begun()
 
+    def test_an_archive_upload_reads_the_gzip_header_across_pipe_fragments(self):
+        body = make_tar([("a.txt", "file", b"from a pipe\n")])
+        paused = Event()
+
+        class FragmentedPipe(io.FileIO):
+            def readinto(self, buffer):
+                length = super().readinto(buffer)
+                if length is None:
+                    paused.set()
+                return length
+
+        read_fd, write_fd = os.pipe()
+        with FragmentedPipe(read_fd, "rb") as reader, ThreadPoolExecutor(max_workers=1) as peer:
+            with io.FileIO(write_fd, "wb") as writer:
+                writer.write(self.grant["token"].encode() + b"\n" + body[:1])
+                future = peer.submit(self.site.call, "upload", "--grant", self.grant["grant_id"], "--token-stdin",
+                                     stdin=reader)
+                self.assertTrue(paused.wait(5))
+                writer.write(body[1:])
+            self.site.ok(future.result(timeout=5))
+
+        self.assertEqual((self.repo() / "a.txt").read_bytes(), b"from a pipe\n")
+
     def test_a_pipe_keeps_the_manifest_and_archive_buffered_after_the_token(self):
         data = b"contents\n"
         body = manifest([("a.txt", "file", data)]) + contents_tar([data])
