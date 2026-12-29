@@ -31,11 +31,25 @@ function failure(s, name) {
 	close(ff)
 }
 
-# A qualified unittest description can start a test while a previous one is open.
-function unittest_header(desc) {
-	if (desc ~ /^(setUpClass|tearDownClass|setUpModule|tearDownModule|unittest\.case\.FunctionTestCase) \([[:alnum:]_.]+\)$/)
+# Keep the ordinary header rules in step with the text collector. Explicit
+# character ranges also work with mawk versions without POSIX character classes.
+function unittest_header(desc, active,    sep, target, suffix, active_target) {
+	if (desc ~ /^(setUpClass|tearDownClass|setUpModule|tearDownModule|unittest\.case\.FunctionTestCase) \([A-Za-z0-9_.]+\)$/)
 		return 1
-	return desc ~ /^[^[:space:]]+ \(([[:alpha:]_][[:alnum:]_]*|<locals>)(\.([[:alpha:]_][[:alnum:]_]*|<locals>))+\)$/
+	if (desc !~ /^[A-Za-z_][A-Za-z0-9_]* \(([A-Za-z_][A-Za-z0-9_]*|<locals>)(\.([A-Za-z_][A-Za-z0-9_]*|<locals>))+\)$/)
+		return 0
+	sep = index(desc, " (")
+	target = substr(desc, sep + 2)
+	suffix = "." substr(desc, 1, sep - 1) ")"
+	if (substr(target, length(target) - length(suffix) + 1) == suffix)
+		return 1
+	sep = index(active, " (")
+	if (!sep)
+		return 1
+	active_target = substr(active, sep + 2)
+	suffix = "." substr(active, 1, sep - 1) ")"
+	sep = length(active_target) - length(suffix) + 1
+	return substr(active_target, sep) != suffix || target == substr(active_target, 1, sep - 1) ")"
 }
 
 # Whether `tail`, what follows the status word `word` on a pytest -v line, ends that line: the reason of a skip or
@@ -192,17 +206,18 @@ mode == "unittest" {
 		writecounts()
 		next
 	}
-	if (unittest_header($0)) {
+	active = opened ? opened_name : ""
+	if (unittest_header($0, active)) {
 		header = $0
 		next
 	}
-	if ($0 ~ /^[^[:space:]]/ && match($0, / \.\.\.( |$)/)) {
+	if ($0 ~ /^[^ \t]/ && match($0, / \.\.\.( |$)/)) {
 		# the test body wrote on the line of its name: its result comes alone on a later line
 		desc = substr($0, 1, RSTART - 1)
-		if (!unittest_header(desc)) {
+		if (!unittest_header(desc, active)) {
 			if (header != "")
 				desc = header
-			else if (opened && unittest_header(opened_name))
+			else if (opened && unittest_header(opened_name, ""))
 				next
 		}
 		opened = 1

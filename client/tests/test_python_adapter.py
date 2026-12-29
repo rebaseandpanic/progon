@@ -684,14 +684,17 @@ class PythonProgressTest(unittest.TestCase):
         self.assertEqual(len(failures), 3)
 
     def test_unittest_ellipsis_output_preserves_the_live_failure_name(self):
-        for following, expected_name, passed in (
-                ("FAIL\n", "test_a (m.C.test_a)", "0"),
-                ("test_b (m.C.test_b) ... started\nFAIL\n", "test_b (m.C.test_b)", "0"),
-                ("test_b (m.C.test_b)\nDocstring ... started\nFAIL\n", "test_b (m.C.test_b)", "0"),
-                ("FAIL\ntest_b (m.C.test_b) ... ok\n", "test_a (m.C.test_a)", "1")):
-            with self.subTest(following=following):
-                stream = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... \nworker (ready)\n"
-                          "Connecting ... \n" + following + "PROGON-EXIT 1\n")
+        for output, following, expected_name, passed in (
+                ("Connecting ... ", "FAIL\n", "test_a (m.C.test_a)", "0"),
+                ("Loading (config.yaml) ... done", "FAIL\n", "test_a (m.C.test_a)", "0"),
+                ("123 (m.C.test_b) ... retrying", "FAIL\n", "test_a (m.C.test_a)", "0"),
+                ("Connecting ... ", "test_b (m.C) ... started\nFAIL\n", "test_b (m.C)", "0"),
+                ("Connecting ... ", "test_b (m.C.test_b) ... started\nFAIL\n", "test_b (m.C.test_b)", "0"),
+                ("Connecting ... ", "test_b (m.C.test_b)\nDocstring ... started\nFAIL\n", "test_b (m.C.test_b)", "0"),
+                ("Connecting ... ", "FAIL\ntest_b (m.C.test_b) ... ok\n", "test_a (m.C.test_a)", "1")):
+            with self.subTest(output=output, following=following):
+                stream = (f"PROGON-FILE tests\ntest_a (m.C.test_a) ... \nworker (ready)\n"
+                          f"{output}\n{following}PROGON-EXIT 1\n")
 
                 counts, failures = self.filter(stream.encode(), "unittest")
 
