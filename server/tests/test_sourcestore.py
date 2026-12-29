@@ -1107,6 +1107,34 @@ class DeadOperationTest(StoreTest):
                 self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
                 self.assertEqual(os.lstat(stored(self.path, sha(self.own))).st_nlink, 2)
 
+    def test_a_reused_asker_pid_only_releases_pins_if_the_grant_did_not_record_the_ask(self):
+        for recorded_op in (None, "other-op", "op1"):
+            with self.subTest(recorded_op=recorded_op):
+                self.setUp()
+                self.make()
+                root = self.site.root
+                legacy = self.op(GID_B, "legacy")
+                self.assertNotIn("asker_pid", json.loads((self.path / "ops" / (legacy + ".json")).read_text()))
+                pid = os.getpid()
+                self.site.ticks[pid] = "41"
+                marker, grant_path = self.grant(GID_A)
+                name = sourcestore.op_begin(self.ctx, root, GID_A, "op1", "ask", marker, grant_path, provisional=True)
+                op = json.loads((self.path / "ops" / (name + ".json")).read_text())
+                self.assertEqual((op["asker_pid"], op["asker_start_ticks"]), (pid, "41"))
+                data = b"content of the ask"
+                self.put(name, "op1", data)
+                self.assertEqual(sourcestore.pin(self.ctx, name, "op1", [sha(data)]), [])
+                pinned = self.path / "pins" / name / sha(data)
+                self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
+                self.assertTrue(pinned.exists())
+                if recorded_op is not None:
+                    grant = json.loads(grant_path.read_text())
+                    grant_path.write_text(json.dumps(dict(grant, source_op={"id": recorded_op})))
+                self.site.ticks[pid] = "42"
+                expected = recorded_op == "op1"
+                self.assertEqual(sourcestore.estimate(self.ctx, self.fs()).inodes, 0 if expected else 1)
+                self.assertEqual(pinned.exists(), expected)
+
 
     def test_a_marker_that_cannot_be_looked_at_or_a_writer_without_its_start_keeps_the_pins(self):
         def unreadable():
@@ -1285,9 +1313,24 @@ class LockWaitTest(StoreTest):
             self.held[0] = False
 
     def test_a_lock_held_past_two_seconds_gives_zero_after_two_seconds(self):
-        start = self.site.clock.now
-        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
-        self.assertAlmostEqual(self.site.clock.now - start, 2.0, delta=1e-6)
+        check = sourcestore.check
+        for setup_elapsed in (0.0, 1.5):
+            with self.subTest(setup_elapsed=setup_elapsed):
+                start = self.site.clock.now
+
+                def checking(*args, **kwargs):
+                    result = check(*args, **kwargs)
+                    self.site.clock.advance(setup_elapsed)
+                    return result
+
+                def reject_overrun(now):
+                    if now - start > 2.0 + 1e-6:
+                        self.fail("the estimate kept waiting after its deadline")
+
+                self.site.on_sleep = reject_overrun
+                with mock.patch.object(sourcestore, "check", side_effect=checking):
+                    self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
+                self.assertAlmostEqual(self.site.clock.now - start, 2.0, delta=1e-6)
 
     def test_a_writer_registration_observes_cancellation_before_waiting_for_the_lock(self):
         record = self.path / "ops" / (self.name + ".json")
@@ -1302,23 +1345,32 @@ class LockWaitTest(StoreTest):
         self.assertEqual(caught.exception.reason, "grant_released")
         self.assertEqual(record.read_bytes(), before)
 
-    def test_a_recount_over_budget_counts_no_space_and_can_be_retried(self):
+    def test_a_recount_at_its_deadline_counts_no_space_and_can_be_retried(self):
         self.release()
         busy = self.path / "busy"
-        busy.touch()
+        estimate = self.path / "evictable.json"
         content = stored(self.path, sha(b"e" * 5000))
         lstat = os.lstat
 
         def slow_lstat(path, *args, **kwargs):
             if path == content:
-                self.site.clock.advance(3)
+                self.site.clock.advance(2)
             return lstat(path, *args, **kwargs)
 
-        with mock.patch("os.lstat", slow_lstat):
-            self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
-            self.assertTrue(busy.exists())
-        self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), fact(self.path))
-        self.assertFalse(busy.exists())
+        for recovering in (True, False):
+            with self.subTest(recovering=recovering):
+                if recovering:
+                    busy.touch()
+                else:
+                    estimate.unlink()
+                with mock.patch("os.lstat", slow_lstat):
+                    self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
+                if recovering:
+                    self.assertTrue(busy.exists())
+                else:
+                    self.assertFalse(estimate.exists())
+                self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), fact(self.path))
+                self.assertFalse(busy.exists())
 
     def test_a_lock_let_go_after_one_point_nine_seconds_gives_the_estimate(self):
         start = self.site.clock.now

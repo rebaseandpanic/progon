@@ -1476,19 +1476,23 @@ class ActivationTest(SourceOpsCase):
                 writer.write(data)
             for label, stream in (("pipe", pipe), ("memory", memory)):
                 with self.subTest(stream=label), sourceops.TransferInput(stream, imagestore.never) as transfer:
+                    if label == "pipe":
+                        self.assertFalse(os.get_blocking(pipe.fileno()))
                     self.assertEqual(transfer.readline(0), b"")
                     self.assertEqual(transfer.readline(3), b"fir")
                     self.assertEqual(transfer.readline(), b"st\n")
                     self.assertEqual(transfer.readline(20), b"second")
                     self.assertEqual(transfer.readline(), b"")
+            self.assertTrue(os.get_blocking(pipe.fileno()))
 
     def test_a_transfer_deadline_stops_the_source_store_lock_wait(self):
         data = b"a\n"
         entries = [("a.txt", "file", data)]
         cases = (("source-put", "op_unwritten", sourceops.PUT_SECONDS, "source_store_unavailable"),
+                 ("source-put", "op_writer", sourceops.PUT_SECONDS, "source_store_unavailable"),
                  ("upload", "fill_begin", runs.UPLOAD_SECONDS, "upload_timeout"))
         for command, operation, seconds, expected in cases:
-            with self.subTest(command=command):
+            with self.subTest(command=command, operation=operation):
                 self.setUp()
                 answer = self.asked(entries)
                 original = getattr(sourcestore, operation)

@@ -379,7 +379,14 @@ class OrderTest(DiskCase):
         def free():
             return 0 if second in self.keys_left() else 4000
 
-        report = imagedisk.evict(self.bound, self.docker, self.device, DOCKER_FS, free, 4000, PROJECT, sleep=quick)
+        inventory = self.docker.image_disk_usage
+
+        def discovery(*args, **kwargs):
+            self.assertLess(free(), 4000, "eviction searched for candidates after reaching the target")
+            return inventory(*args, **kwargs)
+
+        with mock.patch.object(self.docker, "image_disk_usage", side_effect=discovery):
+            report = imagedisk.evict(self.bound, self.docker, self.device, DOCKER_FS, free, 4000, PROJECT, sleep=quick)
 
         self.assertEqual(report["keys"], [first, second])
         self.assertEqual((report["count"], report["freed_bytes"], report["enough"]), (2, 4000, True))
@@ -782,6 +789,41 @@ class ProtectionTest(DiskCase):
         with mock.patch.object(self.docker, "image_disk_usage", side_effect=released):
             room.require("docker", self.docker.info["DockerRootDir"], CAPACITY - 4000)
         self.assertEqual(self.keys_left(), [key])
+
+    def test_eviction_reports_the_exact_target_when_space_recovers_during_discovery(self):
+        key, _ = self.key(1, 4000, 100)
+        available = self.free(DOCKER_FS)()
+        target = available + 1
+        inventory = self.docker.image_disk_usage
+
+        def recovery(*args, **kwargs):
+            nonlocal available
+            available = target
+            return inventory(*args, **kwargs)
+
+        with mock.patch.object(self.docker, "image_disk_usage", side_effect=recovery):
+            report = imagedisk.evict(self.bound, self.docker, self.device, DOCKER_FS,
+                                    lambda: available, target, PROJECT, sleep=quick)
+
+        self.assertIs(report["enough"], True)
+        self.assertEqual((report["count"], report["freed_bytes"], self.keys_left()), (0, 0, [key]))
+
+    def test_eviction_retries_if_a_claim_prevents_candidates_then_expires_during_discovery(self):
+        key, _ = self.key(1, 4000, 100)
+        self.claim(DOCKER_FS, 4000)
+        marker = store.open_path(self.roots[1], "b" * 32)
+        inventory = self.docker.image_disk_usage
+
+        def released(*args, **kwargs):
+            with self.bound.ledger_lock():
+                marker.unlink(missing_ok=True)
+            return inventory(*args, **kwargs)
+
+        with mock.patch.object(self.docker, "image_disk_usage", side_effect=released):
+            report = self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)
+
+        self.assertIs(report["enough"], True)
+        self.assertEqual((report["keys"], self.keys_left()), ([key], []))
 
     def test_disk_pressure_evicts_an_unused_image_from_the_previous_key_format(self):
         tree, builder = "sha256:" + "a" * 64, "sha256:" + "b" * 64
