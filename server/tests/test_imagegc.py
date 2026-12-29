@@ -632,11 +632,11 @@ class ImageGCTest(unittest.TestCase):
             self.assertIsNone(inspect(image_id))
 
     def test_derived_builders_use_fresh_ownership_and_exact_age_and_space_boundaries(self):
-        expired = self.put_derived_builder()
-        young = self.put_derived_builder("1", "b")
-        missing_marker = self.put_derived_builder("2", "c")
-        renamed = self.put_derived_builder("3", "d")
-        unnamed = self.put_derived_builder("4", "e")
+        missing_marker = self.put_derived_builder("0", "c")
+        renamed = self.put_derived_builder("1", "d")
+        unnamed = self.put_derived_builder("2", "e")
+        expired = self.put_derived_builder("3", "a")
+        young = self.put_derived_builder("4", "b")
         self.site.clock.advance(61)
         docker = self.docker
         docker.images["progon-buildkit:" + "a" * 16]["Created"] = store.iso(self.site.clock.now - 60)
