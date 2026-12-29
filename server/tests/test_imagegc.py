@@ -489,11 +489,12 @@ class ImageGCTest(unittest.TestCase):
         grant = store.read_grant(self.site.root, offer["grant_id"])
         cases = ("owned-same-time", "owned", "timestamp-only", "foreign-before", "foreign-after", "unreported",
                  "no-timestamp", "retagged", "other-daemon", "absent-from-inventory", "inventory-timeout",
-                 "inventory-timeout-new-digest", "inventory-timeout-other-daemon")
+                 "inventory-timeout-new-digest", "inventory-timeout-other-daemon",
+                 "inventory-timeout-digest-missing-before")
         daemon = self.docker.info["ID"]
         inventory = self.docker.image_ids
 
-        for case, digit in zip(cases, "1234567890cde", strict=True):
+        for case, digit in zip(cases, "1234567890cdef", strict=True):
             repo = "example.test/" + case
             ref = repo + ":old"
             foreign = repo + "@sha256:" + "f" * 64
@@ -504,8 +505,11 @@ class ImageGCTest(unittest.TestCase):
 
             native.after_pull = None if case == "no-timestamp" else stamp
             preparation.pull(self.site.root, grant, ref, native=native, now=self.site.clock)
+            original_tag_time = native.images[ref].get("Metadata", {}).get("LastTagTime")
             if case == "foreign-before":
                 native.images[ref]["RepoDigests"].append(foreign)
+            if case == "inventory-timeout-digest-missing-before":
+                native.images[ref]["RepoDigests"].clear()
             if case == "retagged":
                 native.images[ref]["Metadata"]["LastTagTime"] = store.iso(self.site.clock.now + 1)
 
@@ -520,7 +524,8 @@ class ImageGCTest(unittest.TestCase):
                     digests[:] = [foreign]
 
             native.after_pull = after_refresh
-            same_digest = case in ("timestamp-only", "inventory-timeout", "inventory-timeout-other-daemon")
+            same_digest = case in ("timestamp-only", "inventory-timeout", "inventory-timeout-other-daemon",
+                                   "inventory-timeout-digest-missing-before")
             native.registry[ref] = (digit, "d" if same_digest else "e")
             if case != "owned-same-time":
                 self.site.clock.advance(10)
@@ -537,13 +542,17 @@ class ImageGCTest(unittest.TestCase):
             image = native.images[ref]
             for name in image["RepoDigests"]:
                 self.docker.images[name] = image
+            if case == "inventory-timeout-digest-missing-before":
+                record = imageownership.read(self.cache / (digit * 64 + ".json"))
+                self.assertEqual(record["last_tag_time"], original_tag_time, case)
 
         self.site.ok(self.site.call("release", *self.site.cred(offer)))
         self.site.clock.advance(600)
-        self.assertEqual(self.gc("--dry-run"), {"eligible": 4, "removed": 0, "retained_unproven_pull": 1})
+        self.assertEqual(self.gc("--dry-run"), {"eligible": 4, "removed": 0, "retained_unproven_pull": 2})
         attempts_before = len(self.docker.removed_by_id)
         self.assertEqual(self.gc()["eligible"], 4)
         self.assertEqual(self.docker.removed_by_id[attempts_before:], ["sha256:" + digit * 64 for digit in "123c"])
+        self.assertIsNotNone(self.docker.image_inspect("sha256:" + "f" * 64))
 
     def test_an_unusable_image_store_does_not_break_pull_or_grant_gc(self):
         grant_id = self.site.grant()["grant_id"]
