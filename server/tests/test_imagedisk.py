@@ -207,6 +207,17 @@ class InventoryTest(DiskCase):
         dev = imagedisk.device(self.bound.path)
         self.assertEqual(document["filesystems"], [{"st_dev": dev, "evictable_bytes": held}])
 
+    def test_strict_evictable_estimate_refuses_unresolved_docker_filesystem(self):
+        self.key(1, 5000, 100)
+        self.context(2, 300, 70)
+        error = ProgonError("docker_unavailable", "daemon info unavailable")
+
+        with mock.patch.object(self.docker, "daemon_info", side_effect=error):
+            with self.assertRaises(ProgonError) as caught:
+                imagedisk.evictable(self.bound, self.docker, self.device, STORE_FS)
+
+        self.assertEqual(caught.exception.code, "docker_unavailable")
+
     def test_supplied_daemon_info_is_enough_to_measure_docker_backing(self):
         self.key(1, 5000, 100, shared=1000)
         error = ProgonError("docker_unavailable", "daemon info unavailable")
@@ -1106,12 +1117,15 @@ class StepsTest(DiskCase):
         self.reserve(peer, gid, STORE_FS, 4000)
         diskledger.claim(self.bound.path, peer, gid, STORE_FS, 3000)
         room = self.room(self.free(STORE_FS)() - 1500)
-        watch = room.watch(imagestore.never, [("store", self.bound.path)])
         shared = dict(self.docker.info, DockerRootDir=str(self.bound.path))
-        transient = ProgonError("docker_unavailable", "daemon info unavailable")
 
-        with mock.patch.object(self.docker, "daemon_info", side_effect=[transient, shared]):
-            self.assertIsNone(watch())
+        failures = {"transport": ProgonError("docker_unavailable", "daemon info unavailable"),
+                    "deadline": imagestore.Stopped("inventory_timeout")}
+        for problem, failure in failures.items():
+            with self.subTest(problem=problem), mock.patch.object(self.docker, "daemon_info",
+                                                                  side_effect=[failure, shared]):
+                watch = room.watch(imagestore.never, [("store", self.bound.path)])
+                self.assertIsNone(watch())
 
     def test_watch_preserves_cancellation_before_the_backing_inventory_starts(self):
         self.key(1, 3000, 100)
