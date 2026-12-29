@@ -2,13 +2,14 @@
 
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import cli, estimate, model, store
+from progon import cli, estimate, model, script, store
 from progon.adapters.gomutants import GomutantsAdapter
 from progon.adapters.stryker_js import StrykerJsAdapter
 from progon.adapters.stryker_net import posix_cksum
@@ -867,6 +868,39 @@ class PlanTest(unittest.TestCase):
         adapter.snapshot_extras(self.profile, parts[source.name], snapshot)
         with self.assertRaises(UsageError):
             adapter.snapshot_extras(self.profile, parts[other.name], snapshot)
+
+    @unittest.skipUnless(all(shutil.which(tool) for tool in ("sh", "awk", "cksum")), "the fragment runs in sh")
+    def test_stryker_split_stops_before_running_the_tool_when_prepare_changes_a_source(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 4)
+        self.stryker_history("previous", source, ["Killed"] * 4, 80)
+        plan = self.stryker_plan(source, 1800, split=2)
+        self.assertTrue(plan.grouped)
+
+        selection = plan.selections[0]
+        adapter = StrykerJsAdapter()
+        tool_marker = self.root / "tool-started"
+        self.profile.options = adapter.validate_options(
+            {"command": ["sh", "-c", 'touch "$1"', "stryker-stub", str(tool_marker)]},
+            lambda key, message: self.fail(message))
+        self.profile.cpu = 1
+        self.profile.memory_mib = 2048
+        paths = script.Paths(repo=str(self.root), results=str(self.root / "results"), scratch=str(self.root / "W"))
+        ctx = script.test_context(self.profile, "stryker-js", paths)
+        Path(paths.progon).mkdir(parents=True)
+        adapter.snapshot_extras(self.profile, selection, self.root)
+        fragment = adapter.test_fragment(self.profile, selection, ctx)
+
+        # Prepare has finished by the time the test fragment starts.
+        source.write_text("x--;\n" * 4)
+        runner = "\n".join(["set -u", "progon_progress() { cat; }", *script.PROGON_TOOL, fragment])
+        subprocess.run(["sh", "-c", runner], cwd=self.root, check=True, capture_output=True, timeout=60)
+
+        _, failures, mutation = adapter.collect(ctx.report_dir, self.profile.options, selection)
+        self.assertEqual([failure.get("cause") for failure in failures], ["mutation_split_source_changed"])
+        self.assertEqual(Path(ctx.exit_file).read_text().strip(), "1")
+        self.assertFalse(tool_marker.exists())
+        self.assertIsNone(mutation)
 
     def test_stryker_auto_requires_a_valid_remaining_budget_and_refusal_cause_for_setup(self):
         source = self.root / "large.ts"
