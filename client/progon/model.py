@@ -352,7 +352,11 @@ def validate_report_records(report, path):
     seconds = meta.get("seconds") if isinstance(meta, dict) else None
     if seconds is not None and (not isinstance(seconds, (int, float)) or not math.isfinite(seconds)):
         raise ValueError("%s: report elapsed time must be a finite number" % path)
-    mutation = report.get("mutation")
+    validate_mutation_records(report.get("mutation"), path)
+
+
+def validate_mutation_records(mutation, path):
+    """Reject damaged mutation records in a decoded cached report."""
     if mutation is None:
         return
     if any(not isinstance(mutant, dict) or not isinstance(mutant.get("id"), str)

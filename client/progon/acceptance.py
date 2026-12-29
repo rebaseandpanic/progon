@@ -481,15 +481,20 @@ def _history_status(run_dir):
 
 
 def _report_state(run_dir):
-    """("ok", report), ("missing", None) or ("unreadable", None) of a run's report.json."""
+    """Report state and decoded document. An unreadable mutation can still have readable metadata."""
     path = Path(run_dir) / "report.json"
     try:
         if not path.is_file():
             return "missing", None
-        return "ok", model.read_report(path)
+        report = model.read_report(path)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
         # A legacy report may fail while its mutation completeness is inferred from its records.
         return "unreadable", None
+    try:
+        model.validate_mutation_records(report.get("mutation"), path)
+    except ValueError:
+        return "unreadable", report
+    return "ok", report
 
 
 def _files_of(report):
@@ -557,9 +562,9 @@ def _run_evidence(run_dir, parts_of_groups, want=None, since=None, memo=None):
     else:
         if run_dir.name in parts_of_groups:
             return None
-        report_state, report = _report_state(run_dir)
+        _, report = _report_state(run_dir)
         meta = (report or {}).get("meta")
-        if report_state != "ok" or not isinstance(meta, dict):
+        if not isinstance(meta, dict):
             return None
         project, kind = meta.get("project"), meta.get("kind")
     if not isinstance(project, str) or not isinstance(kind, str) or (want is not None and (project, kind) != want):
@@ -1093,8 +1098,8 @@ def tail_or_warning(config, ref, report=None, finishing=None, observed=None):
 
 def _read_report(run_dir):
     """The run's report, or None (none, or unreadable)."""
-    _, report = _report_state(run_dir)
-    return report
+    status, report = _report_state(run_dir)
+    return report if status == "ok" else None
 
 
 def drop_command(ref, entry_id):
