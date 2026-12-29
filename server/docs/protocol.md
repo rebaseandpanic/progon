@@ -1310,7 +1310,8 @@ When the free bytes cannot meet even the discounted line, source eviction may be
 The final check always follows source eviction. Short of the line, it evicts there
 (§4 "Eviction") up to the line and no further. Grant-driven image
 eviction takes `evict.lock` exclusive for up to 120 s per attempt, including the wait. It takes `ledger.lock` to
-read the other grants' claims and to settle the requesting grant's own claim by the measured space freed.
+read the other grants' claims, recheck the image step's free-space line before each candidate removal, and settle the
+requesting grant's own claim by the measured space freed.
 Candidate scans, Docker calls and removals run with the ledger available. Ordinary preparation and source
 uploads follow the same order. A candidate is skipped if its removal would leave fewer estimated eligible bytes on that
 filesystem than other grants' live image claims. Before each deletion, eviction rechecks the claims and recalculates

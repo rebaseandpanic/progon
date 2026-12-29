@@ -713,6 +713,49 @@ class ProtectionTest(DiskCase):
             room.require("docker", self.docker.info["DockerRootDir"], CAPACITY - 4000)
         self.assertEqual(self.keys_left(), [])
 
+    def test_an_image_step_counts_a_reserve_published_during_removal(self):
+        self.key(1, 4000, 100)
+        self.key(2, 4000, 200)
+        other = self.roots[1]
+        gid = "b" * 32
+        store.open_path(other, gid).touch()
+        remove = self.docker.untag_image
+
+        def admitted(tag, *args, **kwargs):
+            with self.bound.ledger_lock():
+                diskledger.publish(self.bound.path, other, gid, 4000, fs=DOCKER_FS)
+            return remove(tag, *args, **kwargs)
+
+        room = imagedisk.Room(
+            self.bound, self.docker, "a" * 32, PROJECT, 0,
+            statvfs=lambda path: SimpleNamespace(f_bavail=self.free(self.device(path))(), f_frsize=1),
+            device=self.device)
+        with mock.patch.object(self.docker, "untag_image", side_effect=admitted):
+            room.require("docker", self.docker.info["DockerRootDir"], CAPACITY - 4000)
+        self.assertEqual(self.keys_left(), [])
+
+    def test_an_image_step_keeps_a_candidate_when_a_reserve_ends_during_discovery(self):
+        key, _ = self.key(1, 4000, 100)
+        other = self.roots[1]
+        gid = "b" * 32
+        marker = store.open_path(other, gid)
+        marker.touch()
+        diskledger.publish(self.bound.path, other, gid, 4000, fs=DOCKER_FS)
+        inventory = self.docker.image_disk_usage
+
+        def released(*args, **kwargs):
+            with self.bound.ledger_lock():
+                marker.unlink(missing_ok=True)
+            return inventory(*args, **kwargs)
+
+        room = imagedisk.Room(
+            self.bound, self.docker, "a" * 32, PROJECT, 0,
+            statvfs=lambda path: SimpleNamespace(f_bavail=self.free(self.device(path))(), f_frsize=1),
+            device=self.device)
+        with mock.patch.object(self.docker, "image_disk_usage", side_effect=released):
+            room.require("docker", self.docker.info["DockerRootDir"], CAPACITY - 4000)
+        self.assertEqual(self.keys_left(), [key])
+
     def test_disk_pressure_evicts_an_unused_image_from_the_previous_key_format(self):
         tree, builder = "sha256:" + "a" * 64, "sha256:" + "b" * 64
         previous = imagekey.key_of(tree, builder, {}, {}, format=1)
