@@ -204,12 +204,13 @@ class DiscoverTest(unittest.TestCase):
     def test_discover_timeout_is_a_suite_failure_with_optional_active_test_context(self):
         completed = "PROGON-FILE tests\ntest_b (tests.test_two.TwoTest.test_b) ... ok\n"
         _, no_context = parse_stream(completed + "PROGON-EXIT 124\n", by_module=True)
-        for active_line, active_id in (
+        for active_output, active_id in (
                 ("test_a (tests.test_one.OneTest.test_a) ... ", "tests.test_one.OneTest.test_a"),
                 ("test_a (tests.test_one.OneTest.test_a)", "tests.test_one.OneTest.test_a"),
+                ("Preparing suite ...\ntest_a (tests.test_one.OneTest.test_a)", "tests.test_one.OneTest.test_a"),
                 ("", None)):
-            with self.subTest(active_line=active_line):
-                stream = completed + f"{active_line}\nPROGON-EXIT 124\n"
+            with self.subTest(active_output=active_output):
+                stream = completed + f"{active_output}\nPROGON-EXIT 124\n"
                 passed, timeout = parse_stream(stream, by_module=True)
 
                 self.assertEqual(passed["status"], model.PASSED)
