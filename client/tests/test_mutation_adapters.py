@@ -795,6 +795,40 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
                     self.assertEqual((mutation["completeness"], mutation["reused"], mutation["unlisted"]),
                                      ("partial", 1, 2))
 
+    def test_a_missing_checkpoint_requires_room_and_distinct_matching_completions(self):
+        old = gm_entry(5, 7, "<", "<=", type_="A")
+        fresh = gm_entry(5, 7, "<", "<=", type_="B")
+        edit = "<" + GM_ARROW + "<="
+        for found, numbers, outcomes in ((2, (1, 2), ("KILLED", "LIVED")),
+                                         (3, (1, 2), ("LIVED", "LIVED")),
+                                         (3, (1, 1), ("KILLED", "LIVED")),
+                                         (3, (1, 3), ("KILLED", "LIVED")),
+                                         (3, (0, 1), ("KILLED", "LIVED"))):
+            with self.subTest(found=found, numbers=numbers, outcomes=outcomes):
+                console = [f"Discovering mutants... {found} found", "Cache: 1 mutant outcomes reused"]
+                console.extend(gm_line(number, 2, status, "calc.go:5:7", edit)
+                               for number, status in zip(numbers, outcomes))
+
+                mutation = self.collect([old, fresh], console, given=[old])
+
+                self.assertEqual((mutation["completeness"], mutation["mutants"]), ("none", []))
+                self.assertEqual(mutation["cache_reuse_error"], "count_mismatch")
+
+    def test_a_missing_checkpoint_can_account_for_one_of_several_old_entries(self):
+        old = gm_entry(5, 7, "<", "<=", type_="A")
+        fresh = gm_entry(5, 7, "<", "<=", type_="B")
+        other_old = gm_entry(5, 7, "<", "<=", type_="C")
+        reused_elsewhere = gm_entry(8, 1, ">", ">=", type_="D")
+        console = ["Discovering mutants... 5 found", "Cache: 3 mutant outcomes reused",
+                   gm_line(1, 2, "KILLED", "calc.go:5:7", "<" + GM_ARROW + "<="),
+                   gm_line(2, 2, "LIVED", "calc.go:5:7", "<" + GM_ARROW + "<=")]
+
+        given = [old, other_old, reused_elsewhere]
+        mutation = self.collect([fresh, *given], console, given=given)
+
+        self.assertEqual([(m["mutatorName"], m["status"]) for m in mutation["mutants"]], [("B", "Killed")])
+        self.assertEqual((mutation["completeness"], mutation["reused"], mutation["unlisted"]), ("partial", 3, 4))
+
     def test_a_mixed_group_cannot_explain_more_reuses_than_given_entries(self):
         old = gm_entry(5, 7, "<", "<=", status="TIMED OUT", type_="A")
         fresh = gm_entry(5, 7, "<", "<=", type_="B")
