@@ -133,13 +133,21 @@ class ImageGCTest(unittest.TestCase):
         self.assertIsNotNone(self.docker.image_inspect(peer_image))
         self.assertIsNone(self.docker.image_inspect(owned))
 
-    def test_known_pulls_can_be_removed_when_build_inventory_is_unavailable(self):
+    def test_known_pulls_can_be_removed_when_a_derived_image_cannot_be_inspected(self):
+        builder = self.put_derived_builder()
         image = self.put("example.test/owned:old", "1")
         self.site.clock.advance(61)
-        with mock.patch.object(self.docker, "labelled_image_summaries",
-                               side_effect=ProgonError("docker_unavailable", "Docker timed out")):
+        inspect = self.docker.image_inspect
+
+        def sometimes_unavailable(ref, stop=None):
+            if ref == builder:
+                raise ProgonError("docker_unavailable", "Docker timed out")
+            return inspect(ref, stop=stop)
+
+        with mock.patch.object(self.docker, "image_inspect", side_effect=sometimes_unavailable):
             self.assertEqual(self.gc(), {"eligible": 1, "removed": 1, "partial": True})
         self.assertIsNone(self.docker.image_inspect(image))
+        self.assertIsNotNone(self.docker.image_inspect(builder))
 
     def test_collection_resumes_after_the_image_that_consumed_the_previous_budget(self):
         stuck = self.put("example.test/owned:stuck", "1")
@@ -583,6 +591,29 @@ class ImageGCTest(unittest.TestCase):
         for names in cases:
             for name in names:
                 self.assertIsNotNone(self.docker.image_inspect(name))
+
+    def put_derived_builder(self):
+        root = imagestage.root_hash(self.site.root)
+        labels = {"progon.image.root": root, "progon.buildkit.base": "sha256:" + "e" * 64}
+        tag = "progon-buildkit:" + "a" * 16
+        image_id = "sha256:" + "0" * 64
+        self.docker.images[tag] = {"Id": image_id, "CreatedEpoch": int(self.site.clock.now),
+                                   "Config": {"Labels": labels}}
+        imageownership.note_derived_use(self.cache, self.docker.image_inspect(tag), self.site.clock.now,
+                                        owner_labels=labels)
+        return image_id
+
+    def test_used_derived_builder_is_collected_even_when_label_inventory_times_out(self):
+        image_id = self.put_derived_builder()
+        self.site.clock.advance(61)
+
+        def late_inventory(label, stop):
+            self.site.clock.advance(1)
+            imagestore.check_stop(stop)
+
+        with mock.patch.object(self.docker, "labelled_image_summaries", side_effect=late_inventory, create=True):
+            self.assertEqual(self.gc()["removed"], 1)
+        self.assertIsNone(self.docker.image_inspect(image_id))
 
     def test_a_derived_builder_stays_while_a_key_names_it(self):
         root = imagestage.root_hash(self.site.root)

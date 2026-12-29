@@ -140,11 +140,6 @@ class Docker:
         filters = {"dangling": ["true"], "label": [label]}
         return self._image_query("/images/json?" + urllib.parse.urlencode({"filters": json.dumps(filters)}))
 
-    def labelled_image_summaries(self, label, stop):
-        filters = {"label": [label]}
-        query = urllib.parse.urlencode({"all": "1", "filters": json.dumps(filters)})
-        return self._image_query("/images/json?" + query, stop=stop)
-
     def image_creation_command(self, image_id):
         layers = self._image_query("/images/" + urllib.parse.quote(image_id, safe="") + "/history", missing_ok=True)
         return layers[0].get("CreatedBy") if layers and isinstance(layers[0], dict) else None

@@ -94,7 +94,7 @@ def _has_live_grants(roots, stop):
 
 def _collect(ctx, root, bound, info, now, report, stop, dry_run, previous, position):
     identity = imagestage.root_hash(root)
-    candidates = _candidates(ctx, bound, identity, stop, report)
+    candidates = _candidates(bound, identity, stop)
     if not candidates:
         return
     image_path = imagestore.image_dir(info, ctx.config.docker_image_dir)
@@ -128,14 +128,31 @@ def _collect(ctx, root, bound, info, now, report, stop, dry_run, previous, posit
             ownership = imageownership.read(pull_record) if pull_record is not None else None
             if pull_record is not None and ownership is None:
                 continue
-            image = ctx.docker.image_inspect(image_id, stop=stop)
+            try:
+                image = ctx.docker.image_inspect(image_id, stop=stop)
+            except (OSError, ProgonError):
+                if names is not None:
+                    raise
+                report["partial"] = True
+                continue  # other images can still be checked in this turn
             if image is None:
                 if not dry_run and pull_record is not None:
                     pull_record.unlink(missing_ok=True)
                 if not dry_run and key is not None:
                     _forget_key(bound, key, now)
+                if not dry_run and names is None:
+                    _forget_derived_use(bound, image_id)
                 continue
             actual = imageownership.references(image)
+            if names is None:
+                labels = (image.get("Config") or {}).get("Labels") or {}
+                if (not labels.get("progon.buildkit.base") or not actual
+                        or not any(DERIVED_TAG.fullmatch(name) for name in actual)):
+                    continue
+                created = imagedisk._moment(image.get("Created"))
+                if created > cutoff and imagedisk.available(ctx.statvfs, image_path) >= threshold:
+                    continue
+                names = actual
             if (image.get("Id") != image_id or actual is None or not actual <= names
                     or not _single_name(actual, multiple_digests=ownership is not None)):
                 continue
@@ -159,13 +176,16 @@ def _collect(ctx, root, bound, info, now, report, stop, dry_run, previous, posit
             if key is not None:
                 _forget_key(bound, key, now)
             if pull_record is None and key is None:
-                stamp = bound.path / imageownership.DERIVED_USES / image_id.removeprefix("sha256:")
-                stamp.unlink(missing_ok=True)
+                _forget_derived_use(bound, image_id)
 
 
 def _forget_key(bound, key, now):
     bound.record_path(key).unlink(missing_ok=True)
     imagedisk.touch(bound.keymeta_path(key), now)
+
+
+def _forget_derived_use(bound, image_id):
+    (bound.path / imageownership.DERIVED_USES / image_id.removeprefix("sha256:")).unlink(missing_ok=True)
 
 
 def _single_name(names, *, multiple_digests=False):
@@ -179,7 +199,7 @@ def _single_name(names, *, multiple_digests=False):
     return len(repositories) == 1
 
 
-def _candidates(ctx, bound, identity, stop, report):
+def _candidates(bound, identity, stop):
     result = []
     for path in (bound.path / imageownership.DIRECTORY).glob("*.json"):
         imagestore.check_stop(stop)
@@ -203,32 +223,10 @@ def _candidates(ctx, bound, identity, stop, report):
         names = {tag, tag.rsplit(":", 1)[0] + "@" + image_id}
         used = imagedisk._moment(record.get("used_at"))
         result.append((used, image_id, names, None, key))
-    inventory_deadline = ctx.monotonic() + 1
-
-    def stop_inventory():
-        return stop() or ("label_inventory_timeout" if ctx.monotonic() >= inventory_deadline else None)
-
-    try:
-        built = ctx.docker.labelled_image_summaries(f"{imageownership.ROOT_LABEL}={identity}", stop_inventory)
-    except (OSError, ProgonError, imagestore.Stopped):
-        report["partial"] = True
-        built = []  # the independently known pull records can still be checked in this turn
-    for item in built:
+    for stamp in (bound.path / imageownership.DERIVED_USES).glob("*"):
         imagestore.check_stop(stop)
-        names = imageownership.references(item)
-        if not names or not _single_name(names):
-            continue
-        name = next((name for name in names if "@" not in name), "")
-        image_id = item.get("Id")
-        created = item.get("Created")
-        if not isinstance(image_id, str) or not imageownership.IMAGE_ID.fullmatch(image_id) or type(created) is not int:
-            continue
-        labels = item.get("Labels")
-        if not isinstance(labels, dict) or labels.get(imageownership.ROOT_LABEL) != identity:
-            continue
-        if DERIVED_TAG.fullmatch(name) and labels.get("progon.buildkit.base") and image_id not in builders:
-            stamp = bound.path / imageownership.DERIVED_USES / image_id.removeprefix("sha256:")
+        image_id = "sha256:" + stamp.name
+        if imageownership.IMAGE_ID.fullmatch(image_id) and image_id not in builders:
             with contextlib.suppress(FileNotFoundError):
-                created = max(created, stamp.stat().st_mtime)
-                result.append((created, image_id, names, None, None))
+                result.append((stamp.stat().st_mtime, image_id, None, None, None))
     return sorted(result, key=lambda row: (row[0], row[1]))

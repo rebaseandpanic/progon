@@ -246,47 +246,6 @@ class ImageRemovalTest(unittest.TestCase):
         self.assertEqual(json.loads(parse_qs(path.query)["filters"][0]),
                          {"dangling": ["true"], "label": ["progon.grant"]})
 
-    def test_the_owned_image_inventory_queries_docker_for_the_root_label(self):
-        label = "progon.image.root=1234567890abcdef"
-        images = [{"Id": "sha256:" + "e" * 64, "Created": 42}]
-        with mock.patch("progon_server.docker.DockerClient") as client:
-            request = client.return_value.json
-            request.return_value = images
-            self.assertEqual(Docker().labelled_image_summaries(label, lambda: None), images)
-            method, url = request.call_args.args
-        path = urlsplit(url)
-        self.assertEqual((method, path.path), ("GET", "/images/json"))
-        query = parse_qs(path.query)
-        self.assertEqual(query["all"], ["1"])
-        self.assertEqual(json.loads(query["filters"][0]), {"label": [label]})
-
-    def test_the_owned_image_inventory_stops_before_querying_docker(self):
-        with mock.patch("progon_server.docker.DockerClient") as client, self.assertRaises(Stopped) as stopped:
-            Docker().labelled_image_summaries("progon.image.root", lambda: "budget")
-        self.assertEqual(stopped.exception.reason, "budget")
-        client.assert_not_called()
-
-    def test_the_owned_image_inventory_interrupts_a_socket_waiting_for_a_reply(self):
-        deadline = threading.Event()
-        shutdown = threading.Event()
-        connection = mock.Mock()
-        connection.sock.shutdown.side_effect = lambda _: shutdown.set()
-
-        def wait_for_reply(method, url, *, opened=None):
-            if opened is not None:
-                opened(connection)
-            deadline.set()
-            self.assertTrue(shutdown.wait(10))
-            raise OSError("the response stream was interrupted")
-
-        with mock.patch("progon_server.docker.DockerClient") as client:
-            client.return_value.json.side_effect = wait_for_reply
-            with self.assertRaises(Stopped) as stopped:
-                Docker().labelled_image_summaries("progon.image.root",
-                                                  lambda: "budget" if deadline.is_set() else None)
-        self.assertEqual(stopped.exception.reason, "budget")
-        connection.sock.shutdown.assert_called_once_with(socket.SHUT_RDWR)
-
     def test_recovery_reads_the_newest_image_history_command_or_skips_absent_images(self):
         image_id = "sha256:" + "e" * 64
         command = "/bin/sh -c #(nop)  LABEL progon.grant=g"

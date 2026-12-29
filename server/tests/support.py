@@ -156,10 +156,6 @@ class FakeDocker:
         self._read_every_image()
         return {image["Id"] for image in self.images.values()}
 
-    def labelled_image_summaries(self, label, stop):
-        return [dict(image, Labels=(image.get("Config") or {}).get("Labels"), Created=image.get("CreatedEpoch"))
-                for image_id in self.list_images(label) if (image := self.image_inspect(image_id)) is not None]
-
     def container_image_ids(self, stop=None):
         return {container.get("Image") for container in self.containers.values()}
 
