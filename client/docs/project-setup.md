@@ -236,7 +236,8 @@ runner = "playwright"
 
 Narrowing: `progon app unit -- test/calc.test.js --test-name-pattern 'adds'`, `progon app e2e -- tests/app.spec.ts:12
 --grep 'title' --project chromium`; the traces and screenshots of failed tests: `progon show <run> --failed`.
-Playwright live progress retries a failed failure-list update on the next test event or at the end of the stream.
+JavaScript live progress publishes the first four test outcomes as they arrive, then in batches of up to 32 outcomes
+or about one second, and at the end of the stream. An I/O failure is retried on the next update.
 
 JVM (Gradle or Maven, found from the project's files; JUnit 5/6, Kotest, Spock):
 
@@ -547,7 +548,9 @@ included) would share them; a fingerprint another mutant shares, `Ignored` or no
   Cosmic Ray, whose timeouts are stored as killed and come back as Timeout (its stream says how many); survivors are
   tested again in a baseline. To continue after a timeout or cancel, repeat the same selection on the same source
   with gomutants, StrykerJS or Cosmic Ray. `--fresh` ignores the checkpoint.
-  StrykerJS can divide a file by the recorded mutant spans. A supported StrykerJS run whose planned tests
+  StrykerJS can divide a file by the recorded mutant spans and counts setup once per part. If setup leaves
+  too little time for a mutant, automatic splitting keeps one run and asks for a longer timeout. If setup
+  takes more time than it leaves for mutation tests, automatic splitting uses up to four parts. A supported StrykerJS run whose planned tests
   exceed the time limit stops after its dry run and reports a suggested number of parts.
   In the diff a moved file counts only its edited lines; with `--split`
   and no named targets the parts come from the diff, StrykerJS always takes the diff's ranges; Stryker.NET gets the

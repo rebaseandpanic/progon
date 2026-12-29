@@ -72,6 +72,7 @@ DEFAULT_EVENTS = "reports/mutation/events"  # eventReporter.baseDir's default, r
 EVENT_RE = re.compile(r"^(\d+)-(\w+)\.json$")
 SOURCE_MISMATCH = "split-source-mismatch.txt"
 BUDGET_REPORT = "mutation-budget.json"
+TIMING_REPORT = "mutation-timing.json"
 BUDGET_PLUGIN = "stryker_js_budget.mjs"
 BUDGET_ARGS_MARK = "@PROGON_SJS_BUDGET_ARGS@"
 
@@ -156,17 +157,21 @@ def _literal_ranges(patterns, local):
 def _observed_lines(history, local, checksums, requested):
     """Use one plan per requested span, so a mutant crossing a historical join cannot be missed."""
     from ..estimate import HISTORY
-    weights, crossing, timings = {}, {}, []
+    weights, crossing, timings, inclusive_timings = {}, {}, [], []
     overhead = None
     missing = {(path, first, last) for path, spans in requested.items() for first, last in spans}
     for patterns, counts, previous, timing, setup in history:
         selected = _literal_ranges(patterns, local)
         matching = {path: spans for path, spans in (selected or {}).items()
                     if path in checksums and checksums[path] == previous.get(path)}
-        if matching and timing is not None and len(timings) < HISTORY:
-            timings.append(timing)
-            if overhead is None and setup is not None:
-                overhead = setup
+        if matching and timing is not None:
+            if len(timings) + len(inclusive_timings) < HISTORY:
+                # Legacy timings already include some or all of setup. Use them only when we
+                # have no timing on a mutation-only basis with separate setup evidence.
+                samples = inclusive_timings if setup is None else timings
+                samples.append(timing)
+                if overhead is None and setup is not None:
+                    overhead = setup
         covered = {(path, first, last) for path, first, last in missing
                    if any(a <= first <= last <= b for a, b in matching.get(path, ()))}
         for path, first, last in covered:
@@ -178,9 +183,11 @@ def _observed_lines(history, local, checksums, requested):
                     crossing.setdefault(path, set()).update(range(start + 1, end + 1))
             lines.update((line, measured[line]) for line in range(first, last + 1))
         missing -= covered
-        if not missing and len(timings) >= HISTORY:
+        if not missing and len(timings) + len(inclusive_timings) >= HISTORY:
             break
-    return (weights, crossing, timings, overhead or 0) if not missing else ({}, {}, [], 0)
+    if missing:
+        return {}, {}, [], 0
+    return weights, crossing, timings or inclusive_timings, overhead or 0
 
 
 def _representative_rate(timings):
@@ -298,9 +305,12 @@ class StrykerJsAdapter(MutationAdapter):
             parts = wanted
         elif rate is None:
             parts = estimate.AUTO_PARTS_WITHOUT_ESTIMATE
+        elif estimate.setup_leaves_no_room_for_one_mutant(profile.timeout_seconds, overhead, rate):
+            parts = 1
         else:
             need = count * rate / (estimate.mutation_budget(profile.timeout_seconds, overhead) * estimate.AUTO_FILL)
-            parts = max(1, math.ceil(min(lines, need)))
+            limit = estimate.auto_part_limit(lines, profile.timeout_seconds, overhead)
+            parts = max(1, math.ceil(min(limit, need)))
         # A part can contain several smaller ranges. More units than parts let the partition balance dense
         # intervals against other files with a few mutants each.
         capacity = max(1, count // parts)
@@ -553,6 +563,7 @@ class StrykerJsAdapter(MutationAdapter):
                 '  export PROGON_STRYKER_RUN_STARTED="${progon_run_started:-}"',
                 "  export PROGON_STRYKER_TARGET_FILL=%s" % AUTO_FILL,
                 "  export PROGON_STRYKER_BUDGET=%s" % quote([ctx.report_dir + "/" + BUDGET_REPORT]),
+                "  export PROGON_STRYKER_TIMING=%s" % quote([ctx.report_dir + "/" + TIMING_REPORT]),
                 "  set -- --plugins %s" % quote([",".join([*plugins, plugin])]),
                 "  progon_sjs_budget=,progon-budget",
                 "fi",
@@ -612,6 +623,9 @@ class StrykerJsAdapter(MutationAdapter):
             if changed:
                 result.update(completeness=model.PARTIAL, incomplete_reason="; ".join(filter(None, [
                     result.get("incomplete_reason"), "changed while it was read: %s" % ", ".join(changed)])))
+            timing = read_timing(report_dir, selection, export)
+            if timing is not None:
+                result["mutation_setup_seconds"], result["mutation_execution_seconds"] = timing
             return tests, [], with_reuse(bind_signals(result), selection, options, stream)
         # this run's incremental records (a --baseline run) complete the events' results; never the plan: the file
         # holds what StrykerJS had written, not every mutant of the run
@@ -740,6 +754,21 @@ def _version(report_dir):
         return (Path(report_dir) / VERSION_FILE).read_text(encoding="utf-8").strip() or None
     except OSError:
         return None
+
+
+def read_timing(report_dir, selection, export):
+    if ("budget_plugins" not in (selection or {}) or _version(report_dir) not in SUPPORTED_VERSIONS
+            or changed_inputs(export, report_dir, [TIMING_REPORT])):
+        return None
+    try:
+        value = json.loads((report_dir / TIMING_REPORT).read_text(encoding="utf-8"))
+        setup, execution = value["setup"], value["execution"]
+        if (all(type(n) in (float, int) and math.isfinite(n) for n in (setup, execution))
+                and setup >= 0 and execution > 0):
+            return setup, execution
+    except (OSError, ValueError, KeyError, TypeError, ArithmeticError, RecursionError):
+        pass
+    return None
 
 
 def read_budget(report_dir, selection, export):

@@ -420,6 +420,14 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
             unknown, covers = set(), {}
             if wanted is not None:
                 max_parts = len(units)
+    if (basis == "mutants" and wanted in (None, "auto") and not options.get("no_split")
+            and estimate.setup_leaves_no_room_for_one_mutant(profile.timeout_seconds, overhead, rate)):
+        selection.pop("split_sources_expected", None)
+        work = estimate.work_of(units, basis, unknown, covers)
+        line = ("warning: running as one: setup takes about %s and leaves too little time for one mutant "
+                "at timeout_seconds=%d; raise --timeout"
+                % (estimate.duration(overhead), profile.timeout_seconds))
+        return _Plan([selection], [work], False, [line])
     if wanted is None:
         works = [estimate.work_of(units, basis, unknown, covers) if units else None]
         can_split = units and len(units) > 1 and not options.get("no_split") and not options.get("baseline_without")

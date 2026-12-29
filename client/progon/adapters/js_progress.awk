@@ -81,11 +81,11 @@ function record(s, mark, name) {
 		skip[s]++
 	else {
 		fail[s]++
-		printf "%s\t%s\n", s, name >> ff
-		close(ff)
+		fname[++nf] = s "\t" name
+		failures_dirty = 1
 	}
 	counts_dirty = 1
-	writecounts()
+	publish_progress()
 }
 
 function writefailures(    i, command) {
@@ -94,8 +94,8 @@ function writefailures(    i, command) {
 	command = publish_command(ff)
 	printf "" | command
 	for (i = 1; i <= nf; i++)
-		if (state[forder[i]] == "fail")
-			printf "%s\n", fname[forder[i]] | command
+		if (!(i in failure_id) || state[failure_id[i]] == "fail")
+			printf "%s\n", fname[i] | command
 	failures_dirty = !published(command, ff)
 }
 
@@ -117,16 +117,33 @@ function outcome(s, id, name, kind,    k, was) {
 	else if (kind == "skip") skip[s]++
 	else {
 		fail[s]++
-		if (!(k in fname)) {
-			forder[++nf] = k
-			fname[k] = s "\t" name
+		if (!(k in failed_before)) {
+			failed_before[k] = 1
+			failure_id[++nf] = k
+			fname[nf] = s "\t" name
 		}
 	}
 	counts_dirty = 1
-	writecounts()
 	if (kind == "fail" || was == "fail")
 		failures_dirty = 1
+	publish_progress()
+}
+
+function flush_progress() {
+	writecounts()
 	writefailures()
+	pending_events = 0
+	publication_failed = counts_dirty || failures_dirty
+}
+
+# Make small runs visible immediately, then amortize each full snapshot across a
+# batch of outcomes or until the next clock tick. Retry on the next outcome if
+# either publication failed.
+function publish_progress() {
+	events_seen++
+	pending_events++
+	if (events_seen <= 4 || pending_events >= 32 || publication_failed)
+		flush_progress()
 }
 
 BEGIN {
@@ -141,9 +158,17 @@ BEGIN {
 	runner = ENVIRON["PROGON_JS_RUNNER"]  # the runner whose lines are read; any, when unset
 	counts_dirty = 1
 	writecounts()
+	publication_failed = counts_dirty
 }
 
 {
+	if (FRAMED) {
+		if ($0 == "T") {
+			flush_progress()
+			next
+		}
+		$0 = substr($0, 2)
+	}
 	print
 	fflush()
 	if (runner != "" && runner != "node" && runner != "playwright") {

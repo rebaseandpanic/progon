@@ -295,23 +295,34 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(small.works[0]["weight"], 1)
         self.assertFalse(any("will not finish" in line for line in small.lines))
 
-    def stryker_history(self, name, source, statuses, elapsed, budget=None):
+    def stryker_history(self, name, source, statuses, elapsed, budget=None, *,
+                        options=None, plan_size=None, work_comparable=True, first_line=1, target=None,
+                        test_seconds=None, phase_timing=None):
         source_name = "large.ts"
         path = self.runs / name
         path.mkdir()
         store.write_json(path / "plan.json", {
-            "project": "p", "kind": "m", "adapter": "stryker-js", "options": {}, "timeout_seconds": 1800,
-            "selection": {"targets": [source_name],
+            "project": "p", "kind": "m", "adapter": "stryker-js", "options": options or {},
+            "timeout_seconds": 1800,
+            "selection": {"targets": [target or source_name],
                           "split_sources": {source_name: "%d %d" % posix_cksum(source.read_bytes())}},
         })
         report = model.new_report({"seconds": elapsed})
+        if test_seconds is not None:
+            report["meta"]["mutation_test_seconds"] = test_seconds
         mutants = [model.new_mutant(str(line), source_name, "m", status, line)
-                   for line, status in enumerate(statuses, 1)]
-        for line, mutant in enumerate(mutants, 1):
+                   for line, status in enumerate(statuses, first_line)]
+        for line, mutant in enumerate(mutants, first_line):
             mutant["location"]["end"] = {"line": line}
         partial = "Pending" in statuses
         report["mutation"] = model.new_mutation("stryker-js", mutants, model.PARTIAL if partial else model.COMPLETE,
-                                               "per-mutant", plan_size=len(mutants), reused=0)
+                                               "per-mutant",
+                                               plan_size=len(mutants) if plan_size is None else plan_size, reused=0)
+        if not work_comparable:
+            report["mutation"]["work_comparable"] = False
+        if phase_timing is not None:
+            setup, execution = phase_timing
+            report["mutation"].update(mutation_setup_seconds=setup, mutation_execution_seconds=execution)
         if budget is not None:
             rate, remaining = budget
             report["mutation"].update(seconds_per_mutant_estimate=rate, budget_remaining_seconds=remaining)
@@ -320,19 +331,20 @@ class PlanTest(unittest.TestCase):
             report["stages"].append(dict(model.new_stage("test", "fail"), cancelled=True))
         model.write_report(path / "report.json", report)
 
-    def stryker_plan(self, source, timeout, split="auto", **options):
+    def stryker_plan(self, source, timeout, split="auto", *, targets=None, **options):
         self.profile.timeout_seconds = timeout
         self.profile.options = {}
         self.profile.workdir = "."
         name = "large.ts"
+        targets = targets or [name]
         with mock.patch("progon.snapshot.snapshot_files", return_value={name: source}):
-            return cli._plan(self.config, self.profile, StrykerJsAdapter(), {"targets": [name]},
-                             dict(options, split=split), [name], None)
+            return cli._plan(self.config, self.profile, StrykerJsAdapter(), {"targets": targets},
+                             dict(options, split=split), targets, None)
 
     def test_sparse_stryker_sample_does_not_extrapolate_its_whole_elapsed_time_per_mutant(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)
-        self.stryker_history("complete", source, ["Killed"] * 10, 300)
+        self.stryker_history("complete", source, ["Killed"] * 10, 2000, test_seconds=300)
         self.stryker_history("recent-partial", source, ["Killed"] + ["Pending"] * 9, 500)
 
         plan = self.stryker_plan(source, 1800)
@@ -368,6 +380,24 @@ class PlanTest(unittest.TestCase):
         warned_parts = [int(line.split()[2]) for line in plan.lines if line.startswith("warning: part ")]
         self.assertEqual(warned_parts, [1, 2])
 
+    def test_stryker_retry_does_not_count_completed_parts_initial_test_run_twice(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("a-refusal", source, ["Pending"] * 10, 800, budget=(105, 1000))
+        for name, first, last, phase_timing in (("b-old-part", 1, 5, None), ("c-timed-part", 6, 10, (800, 525))):
+            self.stryker_history(name, source, ["Killed"] * 5, 1325, first_line=first,
+                                 target="large.ts:%d-%d" % (first, last), test_seconds=1125, phase_timing=phase_timing)
+
+        plan = self.stryker_plan(source, 1800)
+
+        self.assertEqual([work["weight"] for work in plan.works], [5, 5])
+        self.assertFalse(any(line.startswith("warning:") for line in plan.lines))
+
+        self.stryker_history("d-slower-part", source, ["Killed"] * 5, 1500, target="large.ts:1-5",
+                             test_seconds=1300, phase_timing=(800, 700))
+        plan = self.stryker_plan(source, 1800)
+        self.assertEqual(len(plan.selections), 3)
+
     def test_stryker_reuses_setup_when_the_previous_run_had_no_remaining_budget(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)
@@ -379,16 +409,79 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(len(plan.selections), 2)
         self.assertEqual([work["weight"] for work in plan.works], [5, 5])
 
-    def test_stryker_auto_leaves_a_changed_file_out_of_the_old_budget_plan(self):
+    def test_stryker_auto_leaves_the_selection_whole_when_setup_leaves_too_little_time(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)
         self.stryker_history("budget-refusal", source, ["Pending"] * 10, 800, budget=(105, 1000))
+        targets = ["large.ts:1-5", "large.ts:6-10"]
+        snapshot = self.root / "snapshot"
+        snapshot.mkdir()
+        (snapshot / "large.ts").write_text("x--;\n" * 10)
+        adapter = StrykerJsAdapter()
+
+        for timeout in (600, 800, 850):
+            for split in (None, "auto"):
+                with self.subTest(timeout=timeout, split=split):
+                    plan = self.stryker_plan(source, timeout, split=split, targets=targets)
+                    self.assertFalse(plan.grouped)
+                    self.assertEqual(plan.selections[0]["targets"], targets)
+                    self.assertEqual(plan.works[0], {"weight": 10, "basis": "mutants"})
+                    self.assertTrue(any("setup" in line and "raise --timeout" in line for line in plan.lines))
+                    self.profile.options = adapter.validate_options({}, lambda key, message: self.fail(message))
+                    adapter.snapshot_extras(self.profile, plan.selections[0], snapshot)
+
+        manual = self.stryker_plan(source, 600, split=2)
+        self.assertEqual([work["weight"] for work in manual.works], [5, 5])
+
+    def test_stryker_auto_caps_parts_when_their_shared_setup_would_dominate(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("budget-refusal", source, ["Pending"] * 100, 800, budget=(105, 1000))
+
+        # A retry has 105 or 106 seconds left for mutation. One mutant fits, but a
+        # hundred runs would each spend 800 seconds preparing the same project.
+        for timeout in (905, 906):
+            with self.subTest(timeout=timeout):
+                plan = self.stryker_plan(source, timeout)
+                self.assertEqual([work["weight"] for work in plan.works], [25, 25, 25, 25])
+                warnings = [line for line in plan.lines if line.startswith("warning:")]
+                self.assertEqual(len(warnings), 4)
+                self.assertTrue(all("raise --timeout" in line for line in warnings))
+
+        self.assertGreater(len(self.stryker_plan(source, 1600).selections), 4)
+
+    def test_stryker_auto_leaves_a_changed_file_out_of_the_old_budget_plan(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("z-stale-refusal", source, ["Pending"] * 10, 800, budget=(105, 1000))
         source.write_text("x--;\n" * 10)
 
         plan = self.stryker_plan(source, 1800)
 
         self.assertFalse(plan.grouped)
         self.assertEqual(plan.selections[0]["targets"], ["large.ts"])
+
+        self.stryker_history("a-compatible", source, ["Killed"] * 10, 300)
+        plan = self.stryker_plan(source, 1800)
+        self.assertFalse(plan.grouped)
+        self.assertEqual(plan.works[0]["weight"], 10)
+        self.assertNotIn("setup", plan.lines[0])
+
+    def test_stryker_auto_ignores_incompatible_timing_and_census(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("a-compatible", source, ["Pending"] * 10, 800, budget=(105, 1000))
+        cases = (
+            ("different options", {"options": {"workers": 2}}),
+            ("incomplete census", {"plan_size": 10}),
+            ("incomparable work", {"work_comparable": False}),
+        )
+        for index, (case, history_options) in enumerate(cases):
+            with self.subTest(case=case):
+                self.stryker_history("z-%d" % index, source, ["Pending"], 800,
+                                     budget=(400, 1000), **history_options)
+                plan = self.stryker_plan(source, 1800)
+                self.assertEqual([work["weight"] for work in plan.works], [5, 5])
 
     def test_stryker_auto_preserves_files_missing_from_the_previous_mutant_plan(self):
         source = self.root / "large.ts"

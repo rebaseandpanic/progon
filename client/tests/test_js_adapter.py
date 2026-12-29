@@ -792,7 +792,7 @@ class JsProgressTest(unittest.TestCase):
                                           "  \u2713 a test's own output\n", "playwright")
         self.assertEqual((counts, failures), ([], []))
 
-    def live(self, failed_command=None):
+    def live(self, failed_command=None, *, test_runner=None, framed=False):
         """A running filter, fed line by line (one runner's console, as in a run): feed(line) returns once the filter
         has passed the line through, so the line before it is published."""
         directory = Path(tempfile.mkdtemp(prefix="progon JS's "))
@@ -800,6 +800,8 @@ class JsProgressTest(unittest.TestCase):
         program = directory / "progress.awk"
         program.write_text(JsAdapter().progress_awk())
         env = os.environ.copy()
+        if test_runner:
+            env["PROGON_JS_RUNNER"] = test_runner
         if failed_command:
             real = shutil.which(failed_command)
             if real is None:
@@ -814,15 +816,17 @@ class JsProgressTest(unittest.TestCase):
         # as the runner runs it: mawk reads its input line by line only with -W interactive
         version = subprocess.run(["awk", "-W", "version"], capture_output=True, text=True).stdout
         flags = ["-W", "interactive"] if "mawk" in version else []
-        runner = subprocess.Popen(["awk"] + flags + ["-v", "P=%s" % directory, "-v", "SUFFIX=", "-f", str(program)],
+        runner = subprocess.Popen(["awk"] + flags + ["-v", "P=%s" % directory, "-v", "SUFFIX=",
+                                                      "-v", "FRAMED=%d" % framed, "-f", str(program)],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
         self.addCleanup(runner.wait)
         self.addCleanup(runner.stdin.close)
 
-        def feed(line):
-            runner.stdin.write(line + "\n")
+        def feed(line, *, tick=False):
+            runner.stdin.write(("T" if tick else "L" + line if framed else line) + "\n")
             runner.stdin.flush()
-            self.assertEqual(runner.stdout.readline(), line + "\n")
+            if not tick:
+                self.assertEqual(runner.stdout.readline(), line + "\n")
         def finish():
             runner.stdin.close()
             self.assertEqual(runner.wait(timeout=10), 0)
@@ -834,6 +838,125 @@ class JsProgressTest(unittest.TestCase):
         feed("noise")
         self.assertEqual((directory / "failures.tsv").read_text(), "test/a.test.js\tx\n")
         self.assertEqual((directory / "counts.tsv").read_text(), "test/a.test.js\t0\t1\t0\t-\n")
+
+    def test_a_burst_publishes_complete_live_snapshots_and_flushes_at_eof(self):
+        directory, feed, finish = self.live(test_runner="playwright")
+        counts = directory / "counts.tsv"
+        failures = directory / "failures.tsv"
+        feed("PROGON-PW fail\tflaky\ta.spec.js [c]\tflaky test")
+        for i in range(3):
+            feed(f"PROGON-PW pass\tearly-{i}\ta.spec.js [c]\tearly")
+        feed("output after the first results")
+        with counts.open() as first_snapshot, failures.open() as first_failures:
+            feed("PROGON-PW pass\tflaky\ta.spec.js [c]\tflaky test")
+            for i in range(31):
+                feed(f"PROGON-PW pass\tburst-{i}\tb.spec.js [c]\tburst")
+            for i in range(5):
+                feed(f"PROGON-PW skip\tlast-{i}\tb.spec.js [c]\tlast")
+            feed("output after the burst")
+            self.assertEqual(counts.read_text(), "a.spec.js [c]\t4\t0\t0\t-\nb.spec.js [c]\t31\t0\t0\t-\n")
+            self.assertEqual(failures.read_text(), "")
+            self.assertEqual(first_snapshot.read(), "a.spec.js [c]\t3\t1\t0\t-\n")
+            self.assertEqual(first_failures.read(), "a.spec.js [c]\tflaky test\n")
+        finish()
+        self.assertEqual(counts.read_text(), "a.spec.js [c]\t4\t0\t0\t-\nb.spec.js [c]\t31\t0\t5\t-\n")
+
+    def test_a_clock_tick_publishes_the_pending_counts_and_failures(self):
+        directory, feed, _ = self.live(test_runner="node", framed=True)
+        counts = directory / "counts.tsv"
+        failures = directory / "failures.tsv"
+        for i in range(4):
+            feed(f"PROGON-NODE pass test/a.test.js\tpass-{i}")
+        feed("PROGON-NODE fail test/b.test.js\tfailed during a burst")
+        feed("T")  # a tool can print a literal T; only a framed tick flushes the burst
+        self.assertEqual(counts.read_text(), "test/a.test.js\t4\t0\t0\t-\n")
+        self.assertFalse(failures.exists())
+        feed("", tick=True)
+        feed("output when the tool resumes")
+        self.assertEqual(counts.read_text(), "test/a.test.js\t4\t0\t0\t-\ntest/b.test.js\t0\t1\t0\t-\n")
+        self.assertEqual(failures.read_text(), "test/b.test.js\tfailed during a burst\n")
+
+    @unittest.skipUnless(shutil.which("node"), "the JavaScript progress clock requires Node")
+    def test_the_clock_emits_ticks_during_a_pause_and_preserves_a_split_console_line(self):
+        import selectors
+
+        with tempfile.TemporaryDirectory() as work, selectors.DefaultSelector() as ready:
+            name, code = JsAdapter().progress_input()
+            clock = Path(work) / name
+            clock.write_text(code)
+            with subprocess.Popen(["node", str(clock)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  bufsize=0) as program:
+                try:
+                    program.stdin.write(b"output \xff")
+                    ready.register(program.stdout, selectors.EVENT_READ)
+                    self.assertTrue(ready.select(10), "the clock did not forward the partial line")
+                    self.assertEqual(program.stdout.read(len(b"Loutput \xff")), b"Loutput \xff")
+                    program.stdin.write(b" continued\n")
+                    output = bytearray()
+                    while b"\nT\n" not in output:
+                        self.assertTrue(ready.select(10), "the clock did not send a tick while stdin was open")
+                        data = program.stdout.read(4096)
+                        self.assertTrue(data, "the clock stopped before sending a tick")
+                        output.extend(data)
+                    self.assertTrue(output.startswith(b" continued\nT\n"))
+                    program.stdin.close()
+                    self.assertEqual(program.wait(timeout=10), 0)
+                finally:
+                    if program.poll() is None:
+                        program.kill()
+
+    def test_project_node_preloads_do_not_run_in_the_progress_clock(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)
+            node = path / "node"
+            started = path / "clock-started"
+            node.write_text(
+                '#!/bin/sh\n'
+                ': > "$CLOCK_STARTED"\n'
+                '[ -s "$1" ] && [ -z "${NODE_OPTIONS:-}" ] || exit 1\n'
+                'case "$1" in *.mjs) ;; *) exit 2 ;; esac\n'
+                'printf "T\\n"\n'
+                'while IFS= read -r line; do printf "L%s\\n" "$line"; done\n')
+            node.chmod(0o755)
+            script = "\n".join(['set -u', 'P="$1"', 'W="$1"'] + _progress_function(JsAdapter()) + ["progon_progress"])
+            line = "PROGON-NODE pass test/a.test.js\tx\n"
+            run = subprocess.run(["sh", "-c", script + '\nprintf "%s\\n" "$NODE_OPTIONS"',
+                                  "progress", work], input=line, text=True, capture_output=True,
+                                 env=dict(os.environ, NODE_OPTIONS="--require ./project-preload.cjs",
+                                          CLOCK_STARTED=str(started),
+                                          PATH=work + os.pathsep + os.environ.get("PATH", os.defpath)),
+                                 check=True, timeout=30)
+            self.assertEqual(run.stdout, line + "--require ./project-preload.cjs\n")
+            self.assertTrue(started.is_file())
+            self.assertEqual((path / "counts.tsv").read_text(), "test/a.test.js\t1\t0\t0\t-\n")
+
+    def test_javascript_failures_recover_after_a_failed_write(self):
+        cases = (
+            ("node", None, "PROGON-NODE fail test/a.test.js\tfirst", "PROGON-NODE fail test/a.test.js\tsecond",
+             "PROGON-NODE pass test/a.test.js\tthird"),
+            ("vitest", None, " × test/a.test.js > first 1ms", " × test/a.test.js > second 1ms",
+             " ✓ test/a.test.js > third 1ms"),
+            ("jest", "FAIL test/a.test.js", "  ✕ first (1 ms)", "  ✕ second (1 ms)", "  ✓ third (1 ms)"),
+        )
+        for runner, header, first, second, passed in cases:
+            for at_eof in (False, True):
+                with self.subTest(runner=runner, at_eof=at_eof):
+                    directory, feed, finish = self.live(test_runner=runner)
+                    failures = directory / "failures.tsv"
+                    # Obstruct both direct writes and replacement of a complete snapshot.
+                    failures.mkdir()
+                    if header:
+                        feed(header)
+                    feed(first)
+                    feed(second)
+                    feed("output during the failure")
+                    failures.rmdir()
+                    if at_eof:
+                        finish()
+                    else:
+                        feed(passed)
+                        feed("output after recovery")
+                    self.assertEqual(failures.read_text().splitlines(), ["test/a.test.js\tfirst", "test/a.test.js\tsecond"])
 
     def test_playwright_files_are_written_before_the_end_of_the_console(self):
         directory, feed, _ = self.live()

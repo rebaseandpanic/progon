@@ -242,7 +242,14 @@ def line_history(runs_dir, profile, tool):
             if any(path == "?" or not first or last < first for path, first, last in counts):
                 continue
             weighted = _weight_measured(report, plan, {"weight": len(mutants)})
-            seconds = report["meta"].get("mutation_test_seconds") or report["meta"].get("seconds")
+            setup = mutation.get("mutation_setup_seconds")
+            execution = mutation.get("mutation_execution_seconds")
+            overhead = None
+            if (type(setup) in (int, float) and math.isfinite(setup) and setup >= 0
+                    and type(execution) in (int, float) and math.isfinite(execution) and execution > 0):
+                seconds, overhead = execution, setup
+            else:
+                seconds = report["meta"].get("mutation_test_seconds") or report["meta"].get("seconds")
             rate = seconds / weighted if weighted and seconds else mutation.get("seconds_per_mutant_estimate")
             timing = None
             if rate is not None and math.isfinite(rate) and rate > 0:
@@ -250,7 +257,6 @@ def line_history(runs_dir, profile, tool):
                 timing = (rate, fraction)
             remaining = mutation.get("budget_remaining_seconds")
             timeout = plan.get("timeout_seconds")
-            overhead = None
             if (timing is not None and type(remaining) in (float, int) and type(timeout) is int
                     and 0 <= remaining < timeout and any(stage.get("cause") == "mutation_budget_exceeded"
                                                          for stage in report["stages"])):
@@ -272,6 +278,16 @@ def mutation_budget(timeout_seconds, overhead):
     return max(1, timeout_seconds - overhead)
 
 
+def setup_leaves_no_room_for_one_mutant(timeout_seconds, overhead, rate):
+    """True when measured setup leaves less time than the estimated cost of one mutant."""
+    return overhead > 0 and rate is not None and timeout_seconds - overhead < rate
+
+
+def auto_part_limit(max_parts, timeout_seconds, overhead):
+    """Keep the default part cap when more time would be spent setting up than testing."""
+    return min(max_parts, AUTO_MAX_PARTS) if overhead > timeout_seconds - overhead else max_parts
+
+
 def parts_for(units, rate, timeout_seconds, covers=None, *, max_parts=AUTO_MAX_PARTS, overhead=0):
     """(number of parts, explanation) for `--split auto`. The count is from the units' own weights, the work the parts
     run apart (what two units share runs in each part that has one of them); the figures said are those of the parts
@@ -279,7 +295,7 @@ def parts_for(units, rate, timeout_seconds, covers=None, *, max_parts=AUTO_MAX_P
     is estimated over the timeout."""
     from .group import partition
     total = sum(weight for _, weight in units)
-    most = min(len(units), max_parts)
+    most = min(len(units), auto_part_limit(max_parts, timeout_seconds, overhead))
     if rate is None:
         count = min(len(units), AUTO_PARTS_WITHOUT_ESTIMATE)
         return count, ("no earlier finished run or usable partial progress of this kind to estimate from; %d part(s)"

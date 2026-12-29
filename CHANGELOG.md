@@ -8,6 +8,10 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: StrykerJS split estimates count setup once per part when combining completed parts and budget refusals. (progon-646)
+- Fixed: StrykerJS automatic splitting keeps one run and asks for a longer timeout when setup leaves too little time for one estimated mutant. (progon-649)
+- Fixed: live Vitest, Jest and Node test progress keeps streaming when saving the failure list fails and publishes missed failures when writing recovers. (progon-647)
+- Changed: live JavaScript progress batches snapshot writes during large runs and publishes pending updates during quiet periods and at the end of the stream. (progon-648)
 - Fixed: group parts with nothing to mutate no longer displace measured runs in cache retention. (progon-629)
 - Fixed: group summaries no longer infer why no mutants ran from incomplete mutation data. (progon-630)
 - Fixed: mutation retries can use another matching checkpoint when a checkpoint is unreadable or exceeds the snapshot budget. (progon-639)

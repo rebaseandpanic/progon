@@ -1095,6 +1095,9 @@ test is "no test executed" (playwright runs with `--pass-with-no-tests`, so that
 The runner's own per-test timeout applies (vitest, jest and Playwright have one in their
 configuration); `timeout_seconds` bounds the whole run. vitest's verbose output
 does not list skipped tests, so live progress counts them only at the end.
+All four runners publish complete live snapshots after each of the first four test outcomes, then after each
+batch of 32 outcomes, on a one-second timer between console lines, and at the end of the stream. The console is
+forwarded line by line. The filter retries a failed publication on the next update.
 
 **Node test runner** (`runner = "node"`): `node --enable-source-maps --test` with progon's reporter, which records
 each test as Node completes it into the run's results (the report is made of these records) and prints one line per
@@ -2109,7 +2112,12 @@ progon also checks the test plan immediately after the initial test run. If the 
 the remaining run time at the observed duration and concurrency, it stops before testing mutants and reports
 the projected time and number of parts, or asks for more time if a single mutant already exceeds the budget.
 The projection assumes the selected tests run for their full observed durations. For matching literal file
-and line selections, `--split auto` uses the saved mutant counts and the setup time observed at a budget refusal.
+and line selections, `--split auto` uses the saved mutant counts and setup time from the budget reporter.
+Completed runs with this reporter measure mutation execution separately. Among the five most recent comparable
+timings, a separate execution timing or a budget projection takes precedence over timings that include setup.
+When the observed setup leaves too little time for one estimated mutant, automatic splitting keeps one run
+and warns to raise the timeout. When setup takes more time than it leaves for mutations, automatic splitting
+uses the default cap of four parts. An explicit part count is still used as given.
 When the planner has a more representative timing sample, a partial run's rate applies to the share it measured.
 The most complete comparable sample estimates the rest. A budget projection counts as a timing estimate for
 its full plan.

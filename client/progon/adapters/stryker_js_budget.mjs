@@ -16,6 +16,10 @@ class BudgetReporter {
   }
 
   onMutationTestingPlanReady({ mutantPlans }) {
+    this.mutationStarted = performance.now();
+    const started = Number(process.env.PROGON_STRYKER_RUN_STARTED);
+    this.setup = started > 0 ? Math.max(Date.now() / 1000 - started, process.uptime()) : process.uptime();
+
     const pending = mutantPlans.filter(({ plan, runOptions }) =>
       plan === 'Run' && runOptions.testFilter?.length !== 0);
     if (!pending.length || pending.some(({ netTime }) => !Number.isFinite(netTime) || netTime < 0)) {
@@ -35,9 +39,7 @@ class BudgetReporter {
     const longest = pending.reduce((maximum, { netTime }) => Math.max(maximum, netTime), 0) / 1000;
     const projected = Math.max(total / workers, longest);
     const timeout = Number(process.env.PROGON_STRYKER_TIMEOUT);
-    const started = Number(process.env.PROGON_STRYKER_RUN_STARTED);
-    const elapsed = started > 0 ? Math.max(Date.now() / 1000 - started, process.uptime()) : process.uptime();
-    const remaining = Math.max(0, timeout - elapsed);
+    const remaining = Math.max(0, timeout - this.setup);
     if (!(projected > remaining)) {
       return;
     }
@@ -59,6 +61,18 @@ class BudgetReporter {
       mutants,
     }));
     process.exit(0);
+  }
+
+  onMutationTestReportReady() {
+    if (this.mutationStarted === undefined) {
+      return;
+    }
+    const execution = (performance.now() - this.mutationStarted) / 1000;
+    try {
+      writeFileSync(process.env.PROGON_STRYKER_TIMING, JSON.stringify({ setup: this.setup, execution }));
+    } catch {
+      // Timing is optional; a write failure must not interfere with the test report.
+    }
   }
 }
 

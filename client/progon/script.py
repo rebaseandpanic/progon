@@ -1008,16 +1008,39 @@ def _progress_function(adapter):
     if program is None:
         return ["progon_progress() { cat; }"]
     # The awk program is written once to the scratch directory, then used as a filter.
-    return [
+    lines = [
         "cat > \"$W/progress.awk\" <<'PROGON_AWK_EOF'",
         program.rstrip("\n"),
         "PROGON_AWK_EOF",
         "# mawk block-buffers input read from a pipe unless -W interactive is given.",
         "PROGON_AWK_FLAGS=",
         "case \"$(awk -W version 2>&1 | head -n 1)\" in *mawk*) PROGON_AWK_FLAGS='-W interactive' ;; esac",
+    ]
+    progress_input = getattr(adapter, "progress_input", None)
+    if progress_input is not None:
+        filename, content = progress_input()
+        source = '"$W"/' + q(filename)
+        lines += [
+            "cat > %s <<'PROGON_PROGRESS_INPUT_EOF'" % source,
+            content.rstrip("\n"),
+            "PROGON_PROGRESS_INPUT_EOF",
+        ]
+    lines += [
         "progon_progress() {",
         "  if command -v awk >/dev/null 2>&1; then",
-        "    awk $PROGON_AWK_FLAGS -v P=\"$P\" -v SUFFIX=\"${PROGON_COUNTS_SUFFIX:-}\" -f \"$W/progress.awk\"",
+    ]
+    command = 'awk $PROGON_AWK_FLAGS -v P="$P" -v SUFFIX="${PROGON_COUNTS_SUFFIX:-}" -f "$W/progress.awk"'
+    if progress_input is not None:
+        lines += [
+            "    if command -v node >/dev/null 2>&1; then",
+            "      NODE_OPTIONS= node %s | %s -v FRAMED=1" % (source, command),
+            "    else",
+            "      " + command,
+            "    fi",
+        ]
+    else:
+        lines.append("    " + command)
+    return lines + [
         "  else",
         "    cat",
         "  fi",
