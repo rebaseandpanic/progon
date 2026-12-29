@@ -41,6 +41,7 @@ import math
 import posixpath
 import re
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 from .. import death, model, state
@@ -157,8 +158,14 @@ def _literal_ranges(patterns, local):
 
 def _coverage_key(profile, files):
     from ..resume import snapshot_inputs_key
-    keys = ("workdir", "image", "image_build", "image_setup", "prepare", "env", "fixture", "network")
-    return snapshot_inputs_key(files, {key: getattr(profile, key, None) for key in keys})
+    keys = ("workdir", "image", "image_build", "image_setup", "prepare", "env", "network")
+    settings = {key: getattr(profile, key, None) for key in keys}
+    settings["fixtures"] = [vars(fixture) for fixture in getattr(profile, "fixture", ())]
+    description = getattr(profile, "image_description", None)
+    if description is not None:
+        build = description.document()
+        settings["image_folders"] = [build["final"], sorted((folder["name"], folder["tree"]) for folder in build["folders"])]
+    return snapshot_inputs_key(files, settings)
 
 
 def _observed_lines(history, local, checksums, requested, coverage_key):
@@ -175,6 +182,19 @@ def _observed_lines(history, local, checksums, requested, coverage_key):
             selected = _literal_ranges(patterns, local)
             matching = {path: spans for path, spans in (selected or {}).items()
                         if path in checksums and checksums[path] == previous.get(path)}
+            has_coverage_key = matching and uncovered and isinstance(saved_coverage, str)
+            if has_coverage_key and current_coverage is None:
+                current_coverage = coverage_key() or ""
+            if not current_coverage or current_coverage != saved_coverage:
+                uncovered = {}
+                if has_coverage_key and timing is not None:
+                    # The execution rate is still evidence. The old share of
+                    # mutants with tests no longer limits the work that can run.
+                    if timing.projected_rate is not None:
+                        timing = replace(timing, rate=timing.projected_rate)
+                    elif timing.density < 1:
+                        timing = replace(timing, rate=timing.rate / timing.density,
+                                         fraction=timing.size / timing.census, density=1)
             if matching and timing is not None:
                 # Legacy projections cannot displace legacy measurements that can anchor a phase timing.
                 if setup is None:
@@ -188,10 +208,6 @@ def _observed_lines(history, local, checksums, requested, coverage_key):
                     timings.append(timing)
             covered = {(path, first, last) for path, first, last in missing
                        if any(a <= first <= last <= b for a, b in matching.get(path, ()))}
-            if covered and uncovered and isinstance(saved_coverage, str) and current_coverage is None:
-                current_coverage = coverage_key() or ""
-            if not current_coverage or current_coverage != saved_coverage:
-                uncovered = {}
             for path, first, last in covered:
                 lines = weights.setdefault(path, {})
                 measured = Counter()

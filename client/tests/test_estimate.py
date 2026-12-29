@@ -15,6 +15,7 @@ from progon.adapters.python import PythonAdapter
 from progon.adapters.stryker_js import StrykerJsAdapter
 from progon.adapters.stryker_net import posix_cksum
 from progon.errors import UsageError
+from progon.profile import Fixture
 from progon.summary import unmeasured_reason, summary_lines
 
 
@@ -222,7 +223,8 @@ class PlanTest(unittest.TestCase):
         self.runs.mkdir()
         self.config = mock.Mock(runs_dir=str(self.runs))
         self.profile = mock.Mock(project="p", kind="m", workdir=".", timeout_seconds=7200,
-                                 limits={"max_timeout_seconds": 7200}, selection={"default": ["./..."]})
+                                 limits={"max_timeout_seconds": 7200}, selection={"default": ["./..."]},
+                                 fixture=(), image_description=None)
         files = {}
         for name in ("a", "b", "c", "d"):
             path = self.root / (name + ".go")
@@ -356,6 +358,18 @@ class PlanTest(unittest.TestCase):
         with mock.patch("progon.snapshot.snapshot_files", return_value={name: source, **(files or {})}):
             return cli._plan(self.config, self.profile, StrykerJsAdapter(), {"targets": targets},
                              dict(options, split=split), targets, None)
+
+    def save_stryker_coverage_inputs(self, run, source):
+        adapter = StrykerJsAdapter()
+        self.profile.sources = []
+        self.profile.options = adapter.validate_options({}, lambda key, message: self.fail(message))
+        src = self.root / (run.name + "-snapshot")
+        src.mkdir()
+        shutil.copy2(source, src / source.name)
+        saved = store.read_json(run / "plan.json")
+        adapter.snapshot_extras(self.profile, saved["selection"], src)
+        store.write_json(run / "plan.json", saved)
+        return src
 
     def test_sparse_stryker_sample_does_not_extrapolate_its_whole_elapsed_time_per_mutant(self):
         source = self.root / "large.ts"
@@ -614,23 +628,33 @@ class PlanTest(unittest.TestCase):
         statuses = ["Pending"] * 100 + ["NoCoverage"] * 900
         run = self.stryker_history("budget-refusal", source, statuses, 300, budget=(10, 900),
                                    budget_mutants=100, original_timeout=1200)
-        self.profile.sources = []
+        fixture = {"name": "db", "image": "test-db:1"}
+        self.profile.fixture = [Fixture(fixture)]
+        build = {"final": "runner", "folders": [{"name": "runner", "tree": "saved-tree"}]}
+        self.profile.image_description = mock.Mock()
+        self.profile.image_description.document.return_value = build
         adapter = StrykerJsAdapter()
-        self.profile.options = adapter.validate_options({}, lambda key, message: self.fail(message))
-        src = self.root / "snapshot"
-        src.mkdir()
-        shutil.copy2(source, src / source.name)
-        saved = store.read_json(run / "plan.json")
-        adapter.snapshot_extras(self.profile, saved["selection"], src)
-        store.write_json(run / "plan.json", saved)
+        src = self.save_stryker_coverage_inputs(run, source)
 
         # 100 scheduled mutants need 1000 s with 900 s available. Two parts
         # can each test 50 of them while still visiting all 1000 locations.
+        self.profile.fixture = [Fixture(fixture)]  # a separately loaded profile has a different object
         plan = self.stryker_plan(source, 1200)
         self.assertEqual([work["weight"] for work in plan.works], [50, 950])
         selected = {target for part in plan.selections for target in part["targets"]}
         self.assertEqual(selected, {"large.ts:1-50", "large.ts:51-1000"})
         self.assertFalse(any(line.startswith("warning:") for line in plan.lines))
+
+        self.profile.fixture = [Fixture(dict(fixture, image="test-db:2"))]
+        replanned = self.stryker_plan(source, 1200, split=2)
+        self.assertEqual([work["weight"] for work in replanned.works], [500, 500])
+        self.profile.fixture = [Fixture(fixture)]
+
+        self.profile.image_description.document.return_value = dict(
+            build, folders=[{"name": "runner", "tree": "changed-tree"}])
+        replanned = self.stryker_plan(source, 1200, split=2)
+        self.assertEqual([work["weight"] for work in replanned.works], [500, 500])
+        self.profile.image_description.document.return_value = build
 
         # A new test can cover the other 900 mutants without changing the source.
         added = self.root / "large.test.ts"
@@ -642,6 +666,25 @@ class PlanTest(unittest.TestCase):
         self.profile.options = adapter.validate_options({}, lambda key, message: self.fail(message))
         with self.assertRaises(UsageError):
             adapter.snapshot_extras(self.profile, plan.selections[0], src)
+
+    def test_stryker_does_not_size_a_retry_from_stale_no_coverage_outcomes(self):
+        source = self.root / "large.ts"
+        cases = ((["Killed"] * 50 + ["Pending"] * 50, {"phase_timing": (300, 500), "timed_out": True}),
+                 (["Pending"] * 100, {"budget": (10, 900), "budget_mutants": 100, "original_timeout": 1200}))
+        for index, (statuses, timing) in enumerate(cases):
+            with self.subTest(timing=timing):
+                source.write_text(f"x += {index};\n" * 1000)
+                run = self.stryker_history(f"past-{index}", source, statuses + ["NoCoverage"] * 900, 800, **timing)
+                self.save_stryker_coverage_inputs(run, source)
+                self.assertEqual(len(self.stryker_plan(source, 1200).selections), 2)
+
+                added = self.root / "large.test.ts"
+                added.write_text("test('covers the rest', coverTheRest);\n")
+                # With no usable evidence that the other mutations are still uncovered,
+                # the planner allows 1000 tests at 10 s each and 900 s per part after setup.
+                replanned = self.stryker_plan(source, 1200, files={added.name: added})
+                self.assertEqual(len(replanned.selections), 19)
+                self.assertEqual(sum(work["weight"] for work in replanned.works), 1000)
 
     def test_stryker_partial_execution_does_not_charge_uncovered_mutants_for_tests(self):
         source = self.root / "large.ts"
