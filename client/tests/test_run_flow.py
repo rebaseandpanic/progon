@@ -222,6 +222,27 @@ class RunFlowCase(unittest.TestCase):
 
 
 class RunFlowTest(RunFlowCase):
+    def test_unreadable_checkpoint_does_not_prevent_runner_start(self):
+        image = "sha256:" + "a" * 64
+        retry = {"source": "retry", "fresh": False, "files": ["checkpoint.json"], "room": 1024}
+        store.write_json(self.run_dir / "plan.json", dict(PLAN, resume=retry))
+        previous = self.run_dir.parent / "previous"
+        retained = previous / "results" / resume.DIRECTORY
+        retained.mkdir(parents=True)
+        (retained / "checkpoint.json").symlink_to("missing-checkpoint")
+        model.write_report(previous / "report.json", model.new_report({
+            "resume": {"key": [retry["source"], image], "measured": 1},
+        }))
+        fake = FakeServer(self.clock, dict(default_replies(), image=ok(image_id=image, pulled=True)))
+        code, report = self.run_with(fake)
+        self.assertEqual(code, EXIT_GREEN)
+        self.assertIn("start", fake.commands())
+        self.assertFalse(report["meta"].get("resume_restored"))
+        self.assertNotIn(".progon-run/resume/checkpoint.json", archive_members(fake.stdin["upload"]))
+        reason = resume.UnreadableCheckpoint().reason
+        self.assertTrue(reason)
+        self.assertEqual(sum(reason in line for line in self.lines), 1)
+
     def test_green_run_follows_the_protocol_and_releases(self):
         shutil.rmtree(self.run_dir / "src")
         make_tree(str(self.run_dir / "src"))  # the reference src/ of the archive's literal members

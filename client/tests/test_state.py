@@ -5,6 +5,7 @@ bytes; the mutation report is the real gomutants report of tests/samples/go-muta
 """
 
 import errno
+import fcntl
 import json
 import os
 import shlex
@@ -20,12 +21,12 @@ from progon import cli, group, images, model, resume, script, state, store
 from progon.adapters.base import STATE_FAILED, STATE_OK, Adapter
 from progon.adapters.cosmic_ray import STATE_TREE, CosmicRayAdapter
 from progon.adapters.gomutants import GomutantsAdapter
-from progon.adapters.stryker_js import StrykerJsAdapter
+from progon.adapters.stryker_js import INCREMENTAL, StrykerJsAdapter
 from progon.config import Config
 from progon.errors import EXIT_INFRASTRUCTURE, EXIT_USAGE, ProgonError
 from progon.orchestrate import _keep_state, prepare
 from progon.profile import load_profile
-from progon.snapshot import refuse_secret, secret_of
+from progon.snapshot import copy_checked, refuse_secret, secret_of
 
 FIXTURES = Path(__file__).parent / "fixtures" / "mutation"
 
@@ -228,6 +229,189 @@ class PrepareTest(unittest.TestCase):
         self.assertEqual(error.exception.stage, "config")
         self.assertFalse(refused.exists())
 
+    def test_repartitioned_retry_distinguishes_staging_and_merged_size_from_no_match(self):
+        run = store.create_run_dir(self.config.runs_dir, "retry")
+        image = "sha256:" + "a" * 64
+        plan = {"resume": {"fresh": False, "source": "retry", "scope": "all", "files": [INCREMENTAL]},
+                "selection": {"targets": ["app.js"]}}
+        adapter = StrykerJsAdapter()
+
+        def candidate(key, line):
+            previous = store.create_run_dir(self.config.runs_dir, "%s-%d" % (key, line))
+            checkpoint = previous / "results" / resume.DIRECTORY
+            checkpoint.mkdir(parents=True)
+            mutant = {"id": str(line), "status": "Killed", "mutatorName": "NumberLiteral", "replacement": "0",
+                      "location": {"start": {"line": line, "column": 1}, "end": {"line": line, "column": 2}}}
+            contents = json.dumps({"files": {"app.js": {"source": "1;\n2;\n", "mutants": [mutant]}}}).encode()
+            (checkpoint / INCREMENTAL).write_bytes(contents)
+            report = model.new_report({"resume": {"key": [key, image], "scope": ["all", image], "measured": 1}})
+            model.write_report(previous / "report.json", report)
+            return contents
+
+        left, right = candidate("left", 1), candidate("right", 2)
+        for room in (min(len(left), len(right)) - 1, max(len(left), len(right))):
+            with self.subTest(room=room):
+                target = run / "refused"
+                with self.assertRaises(state.TooLarge):
+                    resume.restore(run, plan, image, target, max_bytes=room, adapter=adapter)
+                self.assertFalse(target.exists())
+
+        target = run / "unselected"
+        unselected = dict(plan, selection={"targets": ["other.js"]})
+        self.assertEqual(resume.restore(run, unselected, image, target, max_bytes=max(len(left), len(right)),
+                                        adapter=adapter), [])
+        self.assertFalse(target.exists())
+
+        exact = candidate("retry", 1)
+        fallback = run / "fallback"
+        self.assertEqual(resume.restore(run, plan, image, fallback, max_bytes=len(exact), adapter=adapter),
+                         [INCREMENTAL])
+        self.assertEqual((fallback / INCREMENTAL).read_bytes(), exact)
+
+        blocked = store.create_run_dir(self.config.runs_dir, "blocked")
+        (blocked / INCREMENTAL).write_bytes(left)
+        report = model.new_report({"resume": {"key": ["previous", image], "scope": ["blocked", image],
+                                             "measured": 1}})
+        model.write_report(blocked / "report.json", report)
+        is_dir = Path.is_dir
+
+        def search(path):
+            if path == blocked / "results" / resume.DIRECTORY:
+                raise PermissionError(errno.EACCES, "permission denied", str(path))
+            return is_dir(path)
+
+        blocked_plan = dict(plan, resume=dict(plan["resume"], scope="blocked", source="new-part"))
+        with mock.patch.object(Path, "is_dir", search), self.assertRaises(resume.UnreadableCheckpoint):
+            resume.restore(run, blocked_plan, image, run / "blocked", adapter=adapter)
+        self.assertFalse((run / "blocked").exists())
+
+    def test_retry_skips_a_checkpoint_with_a_read_error_and_surfaces_a_destination_error(self):
+        run, _ = self.prepare("mutation", baseline=False)
+        plan = store.read_json(run / "plan.json")
+        filename = "gomutants-cache.json"
+        image = "sha256:" + "a" * 64
+        read_failure = OSError(errno.EIO, "read failed")
+
+        def candidate(key, measured):
+            previous = store.create_run_dir(self.config.runs_dir, key)
+            checkpoint = previous / "results" / resume.DIRECTORY
+            checkpoint.mkdir(parents=True)
+            native = checkpoint / filename
+            native.write_bytes(CACHE)
+            report = model.new_report({"resume": {"key": [plan["resume"]["source"], image], "measured": measured}})
+            model.write_report(previous / "report.json", report)
+            return native
+
+        candidate("usable", 1)
+        unreadable_path = candidate("read-failure", 2)
+        unreadable = unreadable_path.stat().st_ino
+        fdopen = os.fdopen
+
+        def open_source(fd, mode, *args, **kwargs):
+            handle = fdopen(fd, mode, *args, **kwargs)
+            if mode == "rb" and os.fstat(fd).st_ino == unreadable:
+                handle.read = mock.Mock(side_effect=read_failure)
+            return handle
+
+        target = run / "retry"
+        with mock.patch.object(os, "fdopen", side_effect=open_source):
+            with self.assertRaises(ProgonError) as error:
+                copy_checked(unreadable_path, run / "copy", None, "is a checkpoint source")
+            self.assertEqual(error.exception.stage, "snapshot")
+            self.assertIn(str(unreadable_path), error.exception.reason)
+            self.assertEqual(resume.restore(run, plan, image, target), [filename])
+        self.assertEqual((target / filename).read_bytes(), CACHE)
+
+        os_open = os.open
+        write_failure = PermissionError(errno.EACCES, "destination is not writable")
+
+        def open_destination(path, flags, *args, **kwargs):
+            if flags & os.O_WRONLY and Path(path).name == filename:
+                raise write_failure
+            return os_open(path, flags, *args, **kwargs)
+
+        target = run / "destination-failure"
+        with mock.patch.object(os, "open", side_effect=open_destination), self.assertRaises(PermissionError) as error:
+            resume.restore(run, plan, image, target)
+        self.assertIs(error.exception, write_failure)
+        self.assertFalse(target.exists())
+
+    def test_unreadable_checkpoint_is_reported_only_for_a_matching_execution(self):
+        run, _ = self.prepare("mutation", baseline=False)
+        plan = store.read_json(run / "plan.json")
+        previous = store.create_run_dir(self.config.runs_dir, "unreadable")
+        checkpoint = previous / "results" / resume.DIRECTORY
+        checkpoint.mkdir(parents=True)
+        (checkpoint / "gomutants-cache.json").symlink_to("missing-file")
+        image = "sha256:" + "a" * 64
+        report = model.new_report({"resume": {"key": [plan["resume"]["source"], image], "measured": 1}})
+        model.write_report(previous / "report.json", report)
+        target = run / "retry"
+        changed_image = "sha256:" + "b" * 64
+        self.assertEqual(resume.restore(run, plan, changed_image, target), [])
+
+        with self.assertRaises(ProgonError) as unreadable:
+            resume.restore(run, plan, image, target)
+        self.assertIsInstance(unreadable.exception, resume.UnreadableCheckpoint)
+        self.assertFalse(target.exists())
+
+        is_dir = Path.is_dir
+
+        def search(path):
+            if path == checkpoint:
+                raise PermissionError(errno.EACCES, "permission denied", str(path))
+            return is_dir(path)
+
+        with mock.patch.object(Path, "is_dir", search):
+            self.assertEqual(resume.restore(run, plan, changed_image, target), [])
+            with self.assertRaises(resume.UnreadableCheckpoint):
+                resume.restore(run, plan, image, target)
+        self.assertFalse(target.exists())
+
+    def test_retry_ignores_damaged_metadata_and_uses_the_most_measured_eligible_checkpoint(self):
+        run = store.create_run_dir(self.config.runs_dir, "retry")
+        filename = "cache.json"
+        image = "sha256:" + "a" * 64
+        plan = {"resume": {"fresh": False, "source": "retry", "files": [filename]}}
+
+        def candidate(key, data):
+            previous = store.create_run_dir(self.config.runs_dir, key)
+            checkpoint = previous / "results" / resume.DIRECTORY
+            checkpoint.mkdir(parents=True)
+            (checkpoint / filename).write_text(key)
+            (previous / "report.json").write_text(data)
+            return previous
+
+        def metadata(source="retry", **fields):
+            return {"resume": dict(key=[source, image], **fields)}
+
+        bad_json = candidate("bad-json", "{")
+        bad_group = candidate("bad-group", json.dumps(model.new_report(metadata(measured=90, group=["invalid"]))))
+        # This part kept a checkpoint before its report lost its result sections. Its retry metadata still
+        # identifies the interruption, so the finished sibling's checkpoint is eligible.
+        partial = candidate("group-p1", json.dumps({"schema": model.SCHEMA, "meta": metadata(
+            source="other-part", measured=1, group="group", complete=False)}))
+        complete = candidate("group-p2", json.dumps(model.new_report(metadata(
+            measured=4, group="group", complete=True))))
+        fewer_results = candidate("other", json.dumps(model.new_report(metadata(measured=2))))
+        iterdir = Path.iterdir
+
+        def ordered(path):
+            if path == self.config.runs_dir:
+                return iter((run, bad_json, bad_group, partial, fewer_results, complete))
+            return iterdir(path)
+
+        target = run / "restored"
+        with mock.patch.object(Path, "iterdir", ordered):
+            self.assertEqual(resume.restore(run, plan, image, target), [filename])
+            # A shared scope alone does not require the merge path when the eligible checkpoints are exact.
+            scoped_plan = dict(plan, resume=dict(plan["resume"], scope="pool"))
+            scoped_target = run / "restored-with-scope"
+            self.assertEqual(resume.restore(run, scoped_plan, image, scoped_target, adapter=StrykerJsAdapter()),
+                             [filename])
+        self.assertEqual((target / filename).read_text(), complete.name)
+        self.assertEqual((scoped_target / filename).read_text(), complete.name)
+
     def test_completed_part_is_restored_only_if_its_group_was_interrupted(self):
         from progon.adapters.gomutants import read_cache
 
@@ -406,6 +590,27 @@ class PrepareTest(unittest.TestCase):
                 self.assertFalse(plan({"fresh": True}).grouped)
                 retry = store.create_run_dir(self.config.runs_dir, "retry-" + stage["name"])
                 self.assertEqual(resume.restore(retry, saved_plan, image, retry / "kept"), ["gomutants-cache.json"])
+
+    def test_partition_can_use_a_checkpoint_beside_an_unsearchable_run(self):
+        from progon.snapshot import snapshot_files
+
+        profile = load_profile(self.profile_file, "mutation")
+        scope, _, _ = self.completed_checkpoint(profile)
+        sibling = store.create_run_dir(self.config.runs_dir, "saved-p2")
+        failed = model.new_report({})
+        failed["stages"].append(model.new_stage("test", "fail"))
+        model.write_report(sibling / "report.json", failed)
+        denied = store.create_run_dir(self.config.runs_dir, "zzz-unsearchable") / "results" / resume.DIRECTORY
+        is_dir = Path.is_dir
+
+        def search(path):
+            if path == denied:
+                raise PermissionError(errno.EACCES, "permission denied", str(path))
+            return is_dir(path)
+
+        with mock.patch.object(Path, "is_dir", search):
+            self.assertEqual(resume.previous_partition(self.config, profile, scope, snapshot_files(profile.sources),
+                                                       []), 2)
 
     def test_partition_skips_checkpoints_with_different_build_inputs_or_git_history(self):
         from progon.snapshot import snapshot_files
@@ -688,6 +893,125 @@ class DirectoryStateTest(unittest.TestCase):
         self.assertEqual(plan["state"]["restored"], ["mutants.out/", "cache.json"])
         assert_context(self, run_dir, DirectoryStateAdapter.name)
 
+    def test_restore_keeps_missing_entries_quiet_but_reports_source_probe_failures(self):
+        target = self.directory / "restored"
+        self.assertEqual(state.restore(self.kept, ["missing.json", "missing/"], target), [])
+        self.assertFalse(target.exists())
+
+        lstat, stat = os.lstat, os.stat
+        fallback = self.directory / "fallback"
+        state.save(self.directory / "exported", ["cache.json", "mutants.out/"], fallback)
+        probes = {"cache.json": self.kept / "cache.json", "mutants.out/": self.kept / "mutants.out.d"}
+        for name, source in probes.items():
+            with self.subTest(name=name):
+                def deny_probe(probe):
+                    def check(path, *args, **kwargs):
+                        if path in (source, str(source)):
+                            raise PermissionError(errno.EACCES, "permission denied", str(path))
+                        return probe(path, *args, **kwargs)
+                    return check
+
+                refused = self.directory / ("restore-" + source.name)
+                with mock.patch.object(os, "lstat", side_effect=deny_probe(lstat)), \
+                        mock.patch.object(os, "stat", side_effect=deny_probe(stat)):
+                    with self.assertRaises(ProgonError) as error:
+                        state.restore(self.kept, [name], refused)
+                    copied, origins = state.restore_first([self.kept, fallback], [name], target)
+                self.assertEqual(error.exception.stage, "snapshot")
+                self.assertIn(name.rstrip("/"), error.exception.reason)
+                self.assertFalse(refused.exists())
+                self.assertEqual(copied, [name])
+                self.assertEqual(origins[name], fallback)
+
+    def test_directory_restore_identifies_where_listing_and_stat_fail(self):
+        source = generation(self.kept)
+        inode = source.stat().st_ino
+        listdir, stat = os.listdir, os.stat
+
+        def list_entries(path):
+            if isinstance(path, int) and os.fstat(path).st_ino == inode:
+                raise OSError(errno.EIO, "cannot list source")
+            return listdir(path)
+
+        def stat_entry(path, *args, **kwargs):
+            if path == "outcomes.json" and kwargs.get("dir_fd") is not None:
+                raise OSError(errno.EIO, "cannot stat entry")
+            return stat(path, *args, **kwargs)
+
+        for operation, call, path in (("listdir", list_entries, source),
+                                      ("stat", stat_entry, source / "outcomes.json")):
+            with self.subTest(operation=operation):
+                with mock.patch.object(os, operation, side_effect=call), self.assertRaises(ProgonError) as error:
+                    state.restore(self.kept, ["mutants.out/"], self.directory / operation)
+                self.assertEqual(error.exception.stage, "snapshot")
+                self.assertIn(str(path), error.exception.reason)
+
+    def test_restore_keeps_later_entries_when_an_entry_is_missing_or_disappears(self):
+        partial = self.directory / "partial"
+        self.assertEqual(state.restore(self.kept, ["missing.json", "cache.json"], partial), ["cache.json"])
+        self.assertEqual((partial / "cache.json").read_bytes(), CACHE)
+
+        stat = os.stat
+
+        def disappeared(path, *args, **kwargs):
+            if path == "cache.json" and kwargs.get("dir_fd") is not None:
+                raise FileNotFoundError(errno.ENOENT, "no such file", path)
+            return stat(path, *args, **kwargs)
+
+        restored = self.directory / "restored"
+        with mock.patch.object(os, "stat", side_effect=disappeared):
+            self.assertEqual(state.restore(self.kept, ["cache.json", "mutants.out/"], restored), ["mutants.out/"])
+        self.assertEqual(tree(restored), {name: data for name, data in KEPT_TREE.items() if name != "cache.json"})
+
+    def test_restore_reports_a_source_stat_error_after_an_entry_was_found(self):
+        stat = os.stat
+
+        def denied(path, *args, **kwargs):
+            if path == "cache.json" and kwargs.get("dir_fd") is not None:
+                raise PermissionError(errno.EACCES, "permission denied", path)
+            return stat(path, *args, **kwargs)
+
+        with mock.patch.object(os, "stat", side_effect=denied), self.assertRaises(ProgonError) as error:
+            state.restore(self.kept, ["cache.json"], self.directory / "refused")
+        self.assertEqual(error.exception.stage, "snapshot")
+        self.assertIn(str(self.kept / "cache.json"), error.exception.reason)
+
+    def test_restore_reports_a_generation_lookup_failure_under_the_read_lock(self):
+        pointer = self.kept / "mutants.out.d" / "current"
+        flock, read_text = fcntl.flock, Path.read_text
+        read_locked = False
+
+        def lock(fd, operation):
+            nonlocal read_locked
+            flock(fd, operation)
+            if operation == fcntl.LOCK_SH:
+                read_locked = True
+
+        def denied(path, *args, **kwargs):
+            if path == pointer and read_locked:
+                raise PermissionError(errno.EACCES, "permission denied", str(path))
+            return read_text(path, *args, **kwargs)
+
+        with mock.patch.object(fcntl, "flock", side_effect=lock), mock.patch.object(Path, "read_text", denied), \
+                self.assertRaises(ProgonError) as error:
+            state.restore(self.kept, ["mutants.out/"], self.directory / "refused")
+        self.assertEqual(error.exception.stage, "snapshot")
+        self.assertIn(str(pointer.parent), error.exception.reason)
+
+    def test_restore_reports_a_failure_opening_the_source_lock(self):
+        source_lock = self.kept / "mutants.out.d" / "lock"
+        os_open = os.open
+
+        def denied(path, *args, **kwargs):
+            if path == source_lock:
+                raise PermissionError(errno.EACCES, "permission denied", str(path))
+            return os_open(path, *args, **kwargs)
+
+        with mock.patch.object(os, "open", side_effect=denied), self.assertRaises(ProgonError) as error:
+            state.restore(self.kept, ["mutants.out/"], self.directory / "refused")
+        self.assertEqual(error.exception.stage, "snapshot")
+        self.assertIn(str(source_lock.parent), error.exception.reason)
+
     def test_the_snapshot_with_a_kept_directory_survives_the_upload_archive(self):
         from progon import archive
         import io
@@ -772,6 +1096,22 @@ class DirectoryStateTest(unittest.TestCase):
         self.assertEqual(state.restore(self.kept, ["mutants.out/", "cache.json"], target), ["mutants.out/", "cache.json"])
         # The log of the earlier run is gone with its generation; the file the run did not write stays as it was.
         self.assertEqual(tree(target), {"mutants.out/outcomes.json": b"rewritten\n", "cache.json": CACHE})
+
+    def test_a_save_can_replace_an_unreadable_generation_pointer(self):
+        pointer = self.kept / "mutants.out.d" / "current"
+        read_text = Path.read_text
+
+        def denied(path, *args, **kwargs):
+            if path == pointer:
+                raise PermissionError(errno.EACCES, "permission denied", str(path))
+            return read_text(path, *args, **kwargs)
+
+        updated = {"mutants.out/outcomes.json": b'{"outcomes": ["new"]}\n'}
+        with mock.patch.object(Path, "read_text", denied):
+            self.assertEqual(self.save_tree(updated), ["mutants.out/"])
+        target = self.directory / "restored"
+        self.assertEqual(state.restore(self.kept, ["mutants.out/"], target), ["mutants.out/"])
+        self.assertEqual(tree(target), updated)
 
     def test_the_previous_generation_stays_for_a_reader_and_the_one_before_it_goes(self):
         first = generation(self.kept)

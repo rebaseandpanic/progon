@@ -669,6 +669,8 @@ quota wait leaves the other parts going. By default the command waits for every 
 the overall verdict and one line per part with its profile, kind, run id, counters and failure
 cause when available. In descending precedence, the verdicts are configuration error,
 infrastructure failure, timeout, failed tests or other non-green result, and green.
+A finished part with an unreadable report is a collection failure. The group still shows
+the results of its other parts.
 
 Put `--background` before the first `--part` to return the group id after launch. Use
 `progon status <group>`, `progon wait <group>`, `progon show <group> --failed`, or
@@ -1939,7 +1941,9 @@ checkpoint. Changes to the image build inputs or the included Git history allow 
 Use `--split auto`
 to plan the parts again. A StrykerJS group can reuse matching outcomes when the same selection is repartitioned.
 An exact retry can carry verified Survived outcomes. The client skips missing, unreadable or oversized checkpoints,
-then tries other matching checkpoints. It remeasures outcomes it cannot restore. StrykerJS also remeasures mutants whose results only reached the event stream
+then tries other matching checkpoints. If a read failure or the remaining `snapshot.max_mib` budget prevents
+reuse, the client says so and remeasures. The budget also applies to the merged checkpoint of a repartitioned retry.
+StrykerJS also remeasures mutants whose results only reached the event stream
 before the run stopped. If a group's part timed out, was cancelled or encountered an infrastructure failure, its
 completed siblings can also supply checkpoints to retries with matching selections and resolved images.
 `--fresh` ignores the checkpoint, and `incremental = false` disables the feature. Checkpoints follow the

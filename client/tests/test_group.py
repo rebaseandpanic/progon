@@ -13,8 +13,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import cli, group, images, model, retention, store
+from progon import cli, group, images, model, orchestrate, retention, store
 from progon.config import Config
+from progon.errors import EXIT_INFRASTRUCTURE
 
 
 class GroupCommandTest(unittest.TestCase):
@@ -278,7 +279,9 @@ class GroupCommandTest(unittest.TestCase):
         self.assertEqual(notified.read_text().splitlines(), [status["group_id"] + " 2"])
 
     def test_a_finished_part_without_a_readable_report_preserves_the_siblings_result(self):
-        for damaged_report in (None, "{"):
+        malformed = model.new_report({})
+        malformed["mutation"] = []
+        for damaged_report in (None, "{", json.dumps({"schema": model.SCHEMA}), json.dumps(malformed)):
             with self.subTest(damaged_report=damaged_report):
                 def finish(config, run_dir):
                     plan = store.read_json(run_dir / "plan.json")
@@ -302,6 +305,89 @@ class GroupCommandTest(unittest.TestCase):
                 self.assertEqual(code, 0, out + err)
                 failure, = json.loads(out)["stages"]
                 self.assertEqual((failure["part"], failure["name"], failure["status"]), (1, "collection", "fail"))
+
+    def test_a_group_with_a_structurally_damaged_report_notifies_with_both_results(self):
+        notified = self.record_notifications()
+
+        def finish(config, run_dir):
+            plan = store.read_json(run_dir / "plan.json")
+            report = model.new_report({"run_id": run_dir.name})
+            if plan["project"] == "api":
+                del report["results"]
+            else:
+                report["results"]["tests"].append(model.new_test("ran", model.PASSED, []))
+            model.write_report(run_dir / "report.json", report)
+            store.update_state(run_dir, status="finished")
+            if plan["project"] == "main":
+                orchestrate._notify(config, run_dir, plan, 0)
+
+        with mock.patch("progon.orchestrate.start_background", side_effect=finish):
+            code, out, err = self.run_cli("--group", "--background", "--part", "api", "unit",
+                                          "--part", "main", "integration")
+        self.assertEqual(code, 0, out + err)
+        code, out, err = self.run_cli("status", "last", "--json")
+        self.assertEqual(code, 0, out + err)
+        status = json.loads(out)
+        self.assertEqual(notified.read_text().splitlines(), [status["group_id"] + " 2"])
+        self.assertEqual([part["exit"] for part in status["parts"]], [2, 0])
+
+    def cached_wait_group(self, second_state):
+        group_id = "group-run-cached"
+        directory = self.config.groups_dir / group_id
+        directory.mkdir(parents=True)
+        parts = []
+        for number, (project, status) in enumerate((("api", {"status": "finished"}), ("service", second_state)), 1):
+            run = store.create_run_dir(self.config.runs_dir, "%s-p%d" % (group_id, number))
+            parts.append({"part": number, "run_id": run.name, "project": project,
+                          "kind": "unit", "selection_text": ""})
+            store.update_state(run, **status)
+            if status["status"] == "finished":
+                report = model.new_report({})
+                report["results"]["tests"].append(model.new_test("ran", model.PASSED, []))
+                model.write_report(run / "report.json", report)
+        store.write_json(directory / group.GROUP_FILE, {"group_id": group_id, "parts": parts, "independent": True})
+        return directory
+
+    def test_wait_discards_finished_parts_when_the_group_leaves_the_cache(self):
+        directory = self.cached_wait_group({"status": "finished"})
+        settled_state = store.settled_state
+
+        def retire_group(run_dir):
+            if run_dir.name.endswith("-p2"):
+                directory.rename(directory.with_name(".retired"))
+            return settled_state(run_dir)
+
+        with mock.patch.object(store, "settled_state", side_effect=retire_group), \
+                mock.patch("progon.cli.time.sleep", side_effect=AssertionError("waited for a retired group")):
+            code, out, err = self.run_cli("wait", directory.name)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE, out + err)
+        line, = out.splitlines()
+        self.assertIn(directory.name, line)
+        self.assertIn("stage=collection", line)
+        self.assertEqual(err, "")
+
+    def test_wait_cannot_report_a_verdict_for_a_group_with_an_unidentified_supervisor(self):
+        pid = os.getpid()
+        directory = self.cached_wait_group({"status": "running", "pid": pid})
+        part_id = directory.name + "-p2"
+        with mock.patch("progon.cli.time.sleep", side_effect=AssertionError("waited for an unidentified process")):
+            code, out, err = self.run_cli("wait", directory.name)
+        self.assertEqual(code, EXIT_INFRASTRUCTURE, out + err)
+        lines = out.splitlines()
+        self.assertEqual(len(lines), 1, out)
+        self.assertIn(part_id, lines[0])
+        self.assertIn(str(pid), lines[0])
+        code, out, err = self.run_cli("status", directory.name, "--json")
+        self.assertEqual(code, 0, err)
+        status = json.loads(out)
+        self.assertIsNone(status["exit"])
+        self.assertEqual(status["status"], "unknown")
+        self.assertEqual([part["exit"] for part in status["parts"]], [0, None])
+        code, out, err = self.run_cli("show", directory.name, "--failed", "--json")
+        self.assertEqual(code, 0, err)
+        failure, = json.loads(out)["stages"]
+        self.assertEqual((failure["part"], failure["name"], failure["status"]), (2, "collection", "fail"))
+        self.assertIn(str(pid), failure["reason"])
 
     def test_cache_keeps_a_group_that_holds_a_projects_latest_result(self):
         def finish_group(name, when, keys):

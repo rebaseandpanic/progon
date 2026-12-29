@@ -12,6 +12,7 @@ import re
 import shutil
 import stat
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 
 from . import links
@@ -296,6 +297,16 @@ class TooLarge(Exception):
     """A file `copy_checked` refused because it is larger than the bytes left (`max_bytes`)."""
 
 
+@contextmanager
+def reading_source(path):
+    """Classify source I/O failures separately from failures to write a snapshot."""
+    try:
+        yield
+    except (OSError, UnicodeError) as exc:
+        reason = exc.strerror if isinstance(exc, OSError) else None
+        raise ProgonError("snapshot", "cannot read %s: %s" % (path, reason or exc)) from None
+
+
 def copy_checked(src, dst, secret, where, advice=None, follow=False, dir_fd=None, max_bytes=None, dst_dir_fd=None):
     """Copy the regular file `src` to `dst` with its mode and times, refusing it when it is `secret`.
 
@@ -306,12 +317,11 @@ def copy_checked(src, dst, secret, where, advice=None, follow=False, dir_fd=None
     and a link in its place is not written through. `max_bytes`: a larger file raises TooLarge before anything is
     written. Returns the size copied.
     """
-    try:
+    with reading_source(src):
         fd = os.open(src, os.O_RDONLY | (0 if follow else getattr(os, "O_NOFOLLOW", 0)), dir_fd=dir_fd)
-    except OSError as exc:
-        raise ProgonError("snapshot", "cannot read %s: %s" % (src, exc.strerror or exc)) from None
     try:
-        info = os.fstat(fd)
+        with reading_source(src):
+            info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             raise ProgonError("snapshot", "%s is no longer a regular file" % src)
         if secret is not None:
@@ -322,11 +332,13 @@ def copy_checked(src, dst, secret, where, advice=None, follow=False, dir_fd=None
             raise TooLarge(info.st_size)
         copied = 0
         flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC | (os.O_NOFOLLOW if dst_dir_fd is not None else 0)
-        out = os.open(dst, flags, 0o600, dir_fd=dst_dir_fd)
-        with os.fdopen(os.dup(fd), "rb") as source, os.fdopen(out, "wb") as target:
+        with reading_source(src):
+            source = os.fdopen(fd, "rb", closefd=False)
+        with source, os.fdopen(os.open(dst, flags, 0o600, dir_fd=dst_dir_fd), "wb") as target:
             os.fchmod(target.fileno(), info.st_mode & 0o777)
             while True:
-                chunk = source.read(1024 * 1024)
+                with reading_source(src):
+                    chunk = source.read(1024 * 1024)
                 if not chunk:
                     break
                 copied += len(chunk)

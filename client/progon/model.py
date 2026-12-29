@@ -302,9 +302,17 @@ def read_report(path):
         raise ValueError("%s: not a report (a JSON %s)" % (path, type(report).__name__))
     if report.get("schema") != SCHEMA:
         raise ValueError("%s: unsupported report schema %r" % (path, report.get("schema")))
+    if not isinstance(report.get("stages"), list):
+        raise ValueError("%s: report stages must be an array" % path)
+    results = report.get("results")
+    if not isinstance(results, dict) or not isinstance(results.get("tests"), list):
+        raise ValueError("%s: report results must contain a tests array" % path)
     mutation = report.get("mutation")
-    if mutation is not None and "completeness" not in mutation:
-        mutation["completeness"] = completeness(mutation)
+    if mutation is not None:
+        if not isinstance(mutation, dict) or not isinstance(mutation.get("mutants"), list):
+            raise ValueError("%s: report mutation must contain a mutants array" % path)
+        if "completeness" not in mutation:
+            mutation["completeness"] = completeness(mutation)
     return report
 
 

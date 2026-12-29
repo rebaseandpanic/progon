@@ -92,22 +92,33 @@ def _store(kept, name):
     return Path(kept) / (_plain(name) + ".d")
 
 
-def _generations(store):
+def _generations(store, *, strict=False):
     """(current, previous) generation names of a kept directory, or (None, None)."""
     try:
         if not stat.S_ISDIR(os.lstat(store).st_mode):
             return None, None
         lines = (Path(store) / POINTER).read_text().split()
+    except FileNotFoundError:
+        return None, None
     except OSError:
+        if strict:
+            raise
         return None, None
     names = [n for n in lines[:2] if GENERATION_RE.match(n)]
     return (names + [None, None])[:2] if names else (None, None)
 
 
-def _present(source, name):
+def _present(source, name, *, strict=False):
     if is_directory(name):
-        return _generations(_store(source, name))[0] is not None
-    return os.path.lexists(Path(source) / name)  # a link or anything else there is refused, not passed over
+        return _generations(_store(source, name), strict=strict)[0] is not None
+    path = Path(source) / name
+    if not strict:
+        return os.path.lexists(path)
+    try:
+        path.lstat()  # a link there is refused, not passed over
+    except FileNotFoundError:
+        return False
+    return True
 
 
 def directory(home, project, kind):
@@ -171,7 +182,7 @@ def restore(source, names, target, secret=None, max_bytes=None):
     run. More than
     `max_bytes` in all raises TooLarge as soon as it is exceeded.
     """
-    from .snapshot import TooLarge as FileTooLarge, copy_checked
+    from .snapshot import TooLarge as FileTooLarge, copy_checked, reading_source
     copied = []
     left = [max_bytes]
 
@@ -185,14 +196,17 @@ def restore(source, names, target, secret=None, max_bytes=None):
             left[0] -= size
 
     for name in names:
-        if not _present(source, name):
-            continue
+        with reading_source(Path(source) / name):
+            if not _present(source, name, strict=True):
+                continue
         Path(target).mkdir(parents=True, exist_ok=True)
         if is_directory(name):
             store = _store(source, name)
-            lock = _locked(store, fcntl.LOCK_SH)  # no generation is removed while this run reads one
+            with reading_source(store):
+                lock = _locked(store, fcntl.LOCK_SH)  # no generation is removed while this run reads one
             try:
-                current = _generations(store)[0]
+                with reading_source(store):
+                    current = _generations(store, strict=True)[0]
                 if current is None:
                     continue
                 _restore_tree(store / current, Path(target) / _plain(name), copy)
@@ -202,10 +216,11 @@ def restore(source, names, target, secret=None, max_bytes=None):
             path = Path(source) / name
             folder = _open_directory(source)  # the state directory itself is no link either
             try:
-                try:
-                    mode = os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode
-                except FileNotFoundError:
-                    continue
+                with reading_source(path):
+                    try:
+                        mode = os.stat(name, dir_fd=folder, follow_symlinks=False).st_mode
+                    except FileNotFoundError:
+                        continue
                 if not stat.S_ISREG(mode):
                     _refuse(path)  # a link is not followed: kept state holds no links
                 copy(name, Path(target) / name, "is the kept state file %s" % path, dir_fd=folder)
@@ -229,13 +244,18 @@ def _open_directory(path):
 
 
 def _restore_tree(top, target, copy):
+    from .snapshot import reading_source
+
     target.mkdir()
     root = _open_directory(top)
 
     def walk(fd, base, into):
-        for name in sorted(os.listdir(fd)):
+        with reading_source(base):
+            names = sorted(os.listdir(fd))
+        for name in names:
             path = base / name
-            mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+            with reading_source(path):
+                mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
             if stat.S_ISDIR(mode):
                 (into / name).mkdir()
                 try:

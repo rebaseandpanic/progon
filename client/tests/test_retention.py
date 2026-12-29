@@ -957,6 +957,40 @@ class LiveRunsTest(RetentionCase):
 
 
 class GroupsTest(RetentionCase):
+    def test_group_age_keeps_and_then_retires_parts_with_missing_metadata(self):
+        for n in range(5):
+            self.cache.run("recent-%d" % n, 1)
+        manifestless = self.config.groups_dir / "preparing"
+        manifestless.mkdir()
+        plan_only = self.cache.run("preparing-p1", 30, group="preparing")
+        recent = NOW - DAY
+        os.utime(manifestless, (recent, recent))
+
+        manifest_only = self.cache.run("published-p1", 30)
+        (manifest_only / "plan.json").unlink()
+        old = NOW - 30 * DAY
+        os.utime(manifest_only, (old, old))
+        published = self.cache.group("published", [manifest_only.name])
+        manifest = published / "group.json"
+        info = store.read_json(manifest)
+        info["independent"] = True
+        info["parts"].append({"run_id": "missing-run"})
+        store.write_json(manifest, info)
+        os.utime(manifest, (old, old))
+        summary = published / "summary.txt"
+        summary.write_text("finished\n")
+        os.utime(summary, (recent, recent))
+
+        result = self.clean()
+        self.assertEqual((result.runs, result.groups), (0, 0))
+        self.assertTrue(all(path.is_dir() for path in (manifestless, published, plan_only, manifest_only)))
+
+        os.utime(manifestless, (old, old))
+        os.utime(summary, (old, old))
+        result = self.clean()
+        self.assertEqual((result.runs, result.groups), (0, 2))
+        self.assertFalse(any(path.exists() for path in (manifestless, published, plan_only, manifest_only)))
+
     def test_a_blocked_group_raw_cleanup_does_not_spend_the_budget_before_group_retirement(self):
         from progon import acceptance
 

@@ -47,6 +47,20 @@ class VerdictTest(unittest.TestCase):
                  model.new_test("TestHang", model.FAILED, ["p"], rawStatus="timeout")]
         self.assertEqual(verdict(report(tests))[0], EXIT_TIMEOUT)
 
+    def test_group_part_failure_names_the_counted_timeout_after_passed_and_parent_tests(self):
+        tests = passing(1) + [
+            model.new_test("TestParent", model.FAILED, ["p"], extra={"hasChildren": True, "descendantFailed": True}),
+            model.new_test("TestHang", model.OTHER, ["p"], rawStatus="timeout", filePath="timeouts.py", line=10),
+        ]
+        reason = summary.part_failure(report(tests))
+        self.assertIn("TestHang", reason)
+        self.assertIn("timeouts.py:10", reason)
+
+    def test_group_part_failure_carries_the_recorded_no_work_reason(self):
+        data = report()
+        data["meta"]["nothing_to_mutate"] = "No changed source in app.py"
+        self.assertEqual(summary.part_failure(data), "No changed source in app.py")
+
     def test_infrastructure_wins(self):
         tests = [model.new_test("TestHang", model.FAILED, ["p"], rawStatus="timeout")]
         stages = [model.new_stage("fixture", "fail", "pg not ready")]
@@ -83,7 +97,7 @@ class MutationVerdictTest(unittest.TestCase):
         mutation = model.new_mutation("t", [mutant], model.COMPLETE, "final")
         reason = summary.part_failure(report(mutation=mutation))
         self.assertIsInstance(reason, str)
-        self.assertTrue(reason)
+        self.assertIn("NoCoverage", reason)
 
     PLAN_WITH_PENDING = [model.new_mutant("1", "a.go", "X", "Killed", 3), model.new_mutant("2", "a.go", "X", "Survived", 4),
                          model.new_mutant("3", "a.go", "X", "Pending", 5, pending_reason="result lost")]

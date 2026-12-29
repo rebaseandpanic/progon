@@ -8,6 +8,11 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: mutation retries explain when matching checkpoints could not be read and no fallback was usable. (progon-683)
+- Fixed: mutation retries skip checkpoints that fail while reading and report failures writing the new snapshot. (progon-682)
+- Fixed: repartitioned mutation retries explain when the snapshot limit prevented checkpoint reuse and still try matching exact checkpoints. (progon-679)
+- Fixed: mutation split planning skips unsearchable past checkpoint directories and can still use accessible checkpoints. (progon-678)
+- Fixed: an independent group reports a finished part with missing or malformed result sections as a collection failure and still shows its siblings' results. (progon-676)
 - Fixed: gomutants fallback preserves unrelated fresh checkpoints when an uncheckpointed completion looks identical to a reused edit. (progon-702)
 - Fixed: StrykerJS split estimates can use separate setup and execution times from interrupted parts with a recovered mutant plan. (progon-684)
 - Fixed: StrykerJS split estimates prefer separate phase timings even when newer cached runs include setup in their durations. (progon-685)

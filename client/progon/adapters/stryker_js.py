@@ -511,7 +511,7 @@ class StrykerJsAdapter(MutationAdapter):
             return []
         content = json.dumps(document).encode()
         if max_bytes is not None and len(content) > max_bytes:
-            return []
+            raise state.TooLarge(len(content))
         target.mkdir(parents=True, exist_ok=True)
         (target / INCREMENTAL).write_bytes(content)
         return [INCREMENTAL]

@@ -1,14 +1,16 @@
 """Source snapshot from real git working trees."""
 
+import errno
 import os
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from progon.errors import ProgonError
-from progon.snapshot import build_snapshot, repository_name, strip_credentials
+from progon.snapshot import build_snapshot, copy_checked, repository_name, strip_credentials
 
 
 def git(repo, *args):
@@ -18,6 +20,22 @@ def git(repo, *args):
 
 def files_under(root):
     return sorted(str(p.relative_to(root)) for p in Path(root).rglob("*") if p.is_file())
+
+
+class SourceReadErrorTest(unittest.TestCase):
+    def test_source_open_and_descriptor_failures_identify_the_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.txt"
+            source.write_text("source")
+            target = Path(directory) / "target.txt"
+            for operation in ("open", "fstat", "fdopen"):
+                with self.subTest(operation=operation):
+                    with mock.patch.object(os, operation, side_effect=OSError(errno.EIO, "I/O error")), \
+                            self.assertRaises(ProgonError) as error:
+                        copy_checked(source, target, None, "is a snapshot source")
+                    self.assertEqual(error.exception.stage, "snapshot")
+                    self.assertIn(str(source), error.exception.reason)
+                    self.assertFalse(target.exists())
 
 
 class StripCredentialsTest(unittest.TestCase):
