@@ -610,6 +610,22 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(plan.grouped)
         self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
 
+    def test_stryker_looks_for_a_broader_legacy_reference_after_small_complete_phases(self):
+        source = self.root / "large.ts"
+        for small_runs in (1, 4):
+            with self.subTest(small_runs=small_runs):
+                source.write_text(f"x += {small_runs};\n" * 100)
+                self.stryker_history(f"a-legacy-{small_runs}", source, ["Killed"] * 100, 1130)
+                self.stryker_history(f"b-phase-{small_runs}", source, ["Killed"] * 10 + ["Pending"] * 90,
+                                     480, phase_timing=(130, 350))
+                for index in range(small_runs):
+                    self.stryker_history(f"c-complete-{small_runs}-{index}", source, ["Killed"] * 2,
+                                         131, phase_timing=(130, 1), target="large.ts:1-2")
+
+                plan = self.stryker_plan(source, 1800)
+
+                self.assertEqual([work["weight"] for work in plan.works], [50, 50])
+
     def test_stryker_can_plan_from_a_full_window_of_complete_phase_timings(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)

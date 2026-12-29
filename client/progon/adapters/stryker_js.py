@@ -188,9 +188,10 @@ def _observed_lines(history, local, checksums, requested):
         if not missing:
             if checked >= TIMING_LOOKBACK and len(timings) + len(inclusive_timings) >= HISTORY:
                 break
-            if len(timings) == HISTORY and (len(inclusive_timings) == HISTORY
-                                           or any(fraction == 1 for _, fraction, _, _ in timings)):
-                break
+            if len(timings) == HISTORY:
+                _, reference_fraction, _ = max(map(_timing_rank, timings))
+                if len(inclusive_timings) == HISTORY or reference_fraction == 1:
+                    break
     if missing:
         return {}, {}, [], [], 0
     return weights, crossing, timings, inclusive_timings, overhead
@@ -207,12 +208,11 @@ def _representative_rate(timings, inclusive_timings, overhead):
         timings, inclusive_timings = inclusive_timings, []
     if not timings:
         return None, 0
-    most_measured, _, reference = max(map(_timing_rank, timings))
-    most_observed = max(fraction for _, fraction, _, _ in timings)
+    reference_size, reference_fraction, reference = max(map(_timing_rank, timings))
     legacy_references = []
     for rate, fraction, measured, elapsed in inclusive_timings:
         size = round(measured or 0)
-        if fraction > most_observed and size > most_measured and elapsed is not None:
+        if fraction > reference_fraction and size > reference_size and elapsed is not None:
             # Setup includes preparation before the test stage. Deduct it from
             # whole-run time, then cap the estimate at the original rate so time
             # spent outside the runner cannot inflate the legacy reference.
