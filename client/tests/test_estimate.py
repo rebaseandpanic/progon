@@ -982,6 +982,20 @@ class PlanTest(unittest.TestCase):
                 self.assertEqual(sorted(work["weight"] for work in plan.works), expected)
                 self.assertTrue(all(work["basis"] == "mutants" for work in plan.works))
 
+    def test_stryker_disjoint_ranges_keep_their_own_saved_census(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 11)
+        lower, upper = "large.ts:2-4", "large.ts:8-11"
+        self.stryker_history("a-upper", source, ["Killed"] * 2, 20, first_line=8, target=upper)
+        self.stryker_history("b-lower", source, ["Killed"] * 2, 20, first_line=2, target=lower)
+
+        plan = self.stryker_plan(source, 1800, split=2, targets=[lower, upper])
+
+        self.assertCountEqual(
+            [(part["targets"], work["weight"]) for part, work in zip(plan.selections, plan.works, strict=True)],
+            [([lower], 2), ([upper], 2)],
+        )
+
     @unittest.skipUnless(shutil.which("git"), "the source is tracked in a git fixture")
     def test_stryker_reuses_split_history_for_a_double_dot_source_name(self):
         checkout = self.root / "checkout"
