@@ -865,6 +865,402 @@
       "run": "server-mutation-20261226-152420-2625-p4"
     },
     {
+      "date": "2026-12-29T06:51:42Z",
+      "digest": "sha256:d959ddcb79f587140bf9325ea3e3f5d226cee8f9c9afb7011a02b6d02fe22009",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:f9ae8209ae20a93c76773a592368904be263c414d233e7bc341ff0139de5dd33",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "               fs=None, allow_unresolved_docker=False, require_docker_location=False):",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 1,
+            "whole_lines": true
+          },
+          "replacement": "               fs=None, allow_unresolved_docker=True, require_docker_location=False):",
+          "scope": "progon_server.imagedisk.x_candidates",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rd959ddcb79f587140bf9325ea3e3f5d226cee8f9c9afb7011a02b6d02fe22009",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 126,
+        "mutator": "mutmut",
+        "replacement": "               fs=None, allow_unresolved_docker=True, require_docker_location=False):",
+        "source": "               fs=None, allow_unresolved_docker=False, require_docker_location=False):"
+      },
+      "reason": "The sole production caller using this default is snapshot, which leaves fs unset. With fs unset the filesystem comparison disables allow_unresolved either way. The filesystem-targeted caller supplies allow_unresolved_docker explicitly.",
+      "run": "server-mutation-20261229-045641-d98a-p1"
+    },
+    {
+      "date": "2026-12-29T06:51:44Z",
+      "digest": "sha256:4e39df9306d17cc9dd6cbd25f1727b22228d55cce5d65a1b7a217a9ab6db61d2",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:e48c9fe2b3f2f33cca3babee4545496dd9d12cedb005666277c1dc4e161e5f6b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                          \"used\": _mtime(bound.manifest_path(digest)), \"image_id\": digest, \"projects\": []})",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 7,
+            "whole_lines": true
+          },
+          "replacement": "                          \"used\": _mtime(bound.manifest_path(digest)), \"image_id\": digest, \"PROJECTS\": []})",
+          "scope": "progon_server.imagedisk.x__store_candidates",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r4e39df9306d17cc9dd6cbd25f1727b22228d55cce5d65a1b7a217a9ab6db61d2",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 161,
+        "mutator": "mutmut",
+        "replacement": "                          \"used\": _mtime(bound.manifest_path(digest)), \"image_id\": digest, \"PROJECTS\": []})",
+        "source": "                          \"used\": _mtime(bound.manifest_path(digest)), \"image_id\": digest, \"projects\": []})"
+      },
+      "reason": "Eviction reads the projects field only for a Docker key image. OCI roots and folders never expose their projects value in the eviction report, and estimates and removal do not use that field.",
+      "run": "server-mutation-20261229-045641-d98a-p3"
+    },
+    {
+      "date": "2026-12-29T06:51:44Z",
+      "digest": "sha256:b5603cbf4110e551e33ceb3abd51ee1aa988212f2c717f3ceec811ad9f99484c",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:e48c9fe2b3f2f33cca3babee4545496dd9d12cedb005666277c1dc4e161e5f6b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                          \"used\": _mtime(bound.manifest_path(digest)), \"image_id\": digest, \"projects\": []})",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 7,
+            "whole_lines": true
+          },
+          "replacement": "                          \"used\": _mtime(bound.manifest_path(digest)), \"image_id\": digest, \"XXprojectsXX\": []})",
+          "scope": "progon_server.imagedisk.x__store_candidates",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb5603cbf4110e551e33ceb3abd51ee1aa988212f2c717f3ceec811ad9f99484c",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 161,
+        "mutator": "mutmut",
+        "replacement": "                          \"used\": _mtime(bound.manifest_path(digest)), \"image_id\": digest, \"XXprojectsXX\": []})",
+        "source": "                          \"used\": _mtime(bound.manifest_path(digest)), \"image_id\": digest, \"projects\": []})"
+      },
+      "reason": "Eviction reads the projects field only for a Docker key image. OCI roots and folders never expose their projects value in the eviction report, and estimates and removal do not use that field.",
+      "run": "server-mutation-20261229-045641-d98a-p3"
+    },
+    {
+      "date": "2026-12-29T06:51:44Z",
+      "digest": "sha256:00c542c58c1e33c69bceaebb246ce1bd88ff20584e4e1caf1f5b4a453960d32a",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:e48c9fe2b3f2f33cca3babee4545496dd9d12cedb005666277c1dc4e161e5f6b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                          \"image_id\": record[\"image_id\"] if record is not None else None, \"projects\": []})",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 12,
+            "whole_lines": true
+          },
+          "replacement": "                          \"image_id\": record[\"image_id\"] if record is not None else None, \"PROJECTS\": []})",
+          "scope": "progon_server.imagedisk.x__store_candidates",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r00c542c58c1e33c69bceaebb246ce1bd88ff20584e4e1caf1f5b4a453960d32a",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 166,
+        "mutator": "mutmut",
+        "replacement": "                          \"image_id\": record[\"image_id\"] if record is not None else None, \"PROJECTS\": []})",
+        "source": "                          \"image_id\": record[\"image_id\"] if record is not None else None, \"projects\": []})"
+      },
+      "reason": "Eviction reads the projects field only for a Docker key image. OCI roots and folders never expose their projects value in the eviction report, and estimates and removal do not use that field.",
+      "run": "server-mutation-20261229-045641-d98a-p3"
+    },
+    {
+      "date": "2026-12-29T06:51:44Z",
+      "digest": "sha256:80577d9fb837288b86b33eba937ae0707cac6fa5b89b208a1aaf6d3ac03320ad",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:e48c9fe2b3f2f33cca3babee4545496dd9d12cedb005666277c1dc4e161e5f6b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                          \"image_id\": record[\"image_id\"] if record is not None else None, \"projects\": []})",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 12,
+            "whole_lines": true
+          },
+          "replacement": "                          \"image_id\": record[\"image_id\"] if record is not None else None, \"XXprojectsXX\": []})",
+          "scope": "progon_server.imagedisk.x__store_candidates",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r80577d9fb837288b86b33eba937ae0707cac6fa5b89b208a1aaf6d3ac03320ad",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 166,
+        "mutator": "mutmut",
+        "replacement": "                          \"image_id\": record[\"image_id\"] if record is not None else None, \"XXprojectsXX\": []})",
+        "source": "                          \"image_id\": record[\"image_id\"] if record is not None else None, \"projects\": []})"
+      },
+      "reason": "Eviction reads the projects field only for a Docker key image. OCI roots and folders never expose their projects value in the eviction report, and estimates and removal do not use that field.",
+      "run": "server-mutation-20261229-045641-d98a-p3"
+    },
+    {
+      "date": "2026-12-29T06:51:44Z",
+      "digest": "sha256:239f9e4c1242dd5bcb11297fe2c507bfb183fa7db83384e6d0a94e760ac724b9",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:e48c9fe2b3f2f33cca3babee4545496dd9d12cedb005666277c1dc4e161e5f6b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"projects\": []})",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 22,
+            "whole_lines": true
+          },
+          "replacement": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"XXprojectsXX\": []})",
+          "scope": "progon_server.imagedisk.x__store_candidates",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r239f9e4c1242dd5bcb11297fe2c507bfb183fa7db83384e6d0a94e760ac724b9",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 176,
+        "mutator": "mutmut",
+        "replacement": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"XXprojectsXX\": []})",
+        "source": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"projects\": []})"
+      },
+      "reason": "Eviction reads the projects field only for a Docker key image. OCI roots and folders never expose their projects value in the eviction report, and estimates and removal do not use that field.",
+      "run": "server-mutation-20261229-045641-d98a-p3"
+    },
+    {
+      "date": "2026-12-29T06:51:45Z",
+      "digest": "sha256:2f0eb3027c459ebef1f5ad0d2c737b2b59ef04987c38cdcccc21ecf4069bf1a5",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:e48c9fe2b3f2f33cca3babee4545496dd9d12cedb005666277c1dc4e161e5f6b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"projects\": []})",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 22,
+            "whole_lines": true
+          },
+          "replacement": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"IMAGE_ID\": None, \"projects\": []})",
+          "scope": "progon_server.imagedisk.x__store_candidates",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r2f0eb3027c459ebef1f5ad0d2c737b2b59ef04987c38cdcccc21ecf4069bf1a5",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 176,
+        "mutator": "mutmut",
+        "replacement": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"IMAGE_ID\": None, \"projects\": []})",
+        "source": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"projects\": []})"
+      },
+      "reason": "For a folder, protection uses only the tree name and removal uses only the content path. No consumer reads the image_id field of a folder candidate.",
+      "run": "server-mutation-20261229-045641-d98a-p3"
+    },
+    {
+      "date": "2026-12-29T06:51:44Z",
+      "digest": "sha256:a0979909c534df3898387d261c4e1c767eb1ebee5874da8edb6700405822c3fc",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:e48c9fe2b3f2f33cca3babee4545496dd9d12cedb005666277c1dc4e161e5f6b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"projects\": []})",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 22,
+            "whole_lines": true
+          },
+          "replacement": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"PROJECTS\": []})",
+          "scope": "progon_server.imagedisk.x__store_candidates",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra0979909c534df3898387d261c4e1c767eb1ebee5874da8edb6700405822c3fc",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 176,
+        "mutator": "mutmut",
+        "replacement": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"PROJECTS\": []})",
+        "source": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"projects\": []})"
+      },
+      "reason": "Eviction reads the projects field only for a Docker key image. OCI roots and folders never expose their projects value in the eviction report, and estimates and removal do not use that field.",
+      "run": "server-mutation-20261229-045641-d98a-p3"
+    },
+    {
+      "date": "2026-12-29T06:51:45Z",
+      "digest": "sha256:cf9ce8e490d94298583c39fb9bc72c1a7cb4b281259cea12b2d581a64b7b85ab",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:e48c9fe2b3f2f33cca3babee4545496dd9d12cedb005666277c1dc4e161e5f6b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"projects\": []})",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 22,
+            "whole_lines": true
+          },
+          "replacement": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"XXimage_idXX\": None, \"projects\": []})",
+          "scope": "progon_server.imagedisk.x__store_candidates",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rcf9ce8e490d94298583c39fb9bc72c1a7cb4b281259cea12b2d581a64b7b85ab",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 176,
+        "mutator": "mutmut",
+        "replacement": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"XXimage_idXX\": None, \"projects\": []})",
+        "source": "                          \"used\": _mtime(imagecontext.meta_path(bound, tree)), \"image_id\": None, \"projects\": []})"
+      },
+      "reason": "For a folder, protection uses only the tree name and removal uses only the content path. No consumer reads the image_id field of a folder candidate.",
+      "run": "server-mutation-20261229-045641-d98a-p3"
+    },
+    {
       "date": "2026-12-28T19:51:09Z",
       "digest": "sha256:0e0b7b04d219046ee066b67df523896f5798c6087cf5022fbd2b57cac3a781a2",
       "fingerprint": {
@@ -1041,6 +1437,50 @@
       "run": "server-mutation-20261228-191553-18d6"
     },
     {
+      "date": "2026-12-29T06:51:48Z",
+      "digest": "sha256:bc39dea16fe49a637438b9f43b01330904c4be5eb760c45bec3d906536eb1e57",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:b0d6d37b9099127babbe9e0273e5921a429f829788c9e278354d7b5a6f06fb4a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                       require_location=False):",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 1,
+            "whole_lines": true
+          },
+          "replacement": "                       require_location=True):",
+          "scope": "progon_server.imagedisk.x__docker_candidates",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rbc39dea16fe49a637438b9f43b01330904c4be5eb760c45bec3d906536eb1e57",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 181,
+        "mutator": "mutmut",
+        "replacement": "                       require_location=True):",
+        "source": "                       require_location=False):"
+      },
+      "reason": "Both production callers of the private Docker inventory helper pass require_location explicitly. Its default value is never used.",
+      "run": "server-mutation-20261229-045641-d98a-p4"
+    },
+    {
       "date": "2026-12-25T11:14:11Z",
       "digest": "sha256:68e2c1ef9708174f9a2c762990ba89c473ea492cec0a9d45cdd6bbb5c90965eb",
       "fingerprint": {
@@ -1083,6 +1523,138 @@
       },
       "reason": "All production eviction paths omit the optional daemon info argument. candidates receives None with or without this mutant and obtains daemon info when it needs it.",
       "run": "server-mutation-20261225-095022-f0de-p4"
+    },
+    {
+      "date": "2026-12-29T06:51:43Z",
+      "digest": "sha256:6a543568e14e2add36fb6fc3f13c49b4977ebae00047f29fdb90bc1dafcc7f98",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:a4a62b55ba40660d7f251ae7c7242d30a6debb4bb0136ba09ddc044cf4199d91",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    with bound.evict_lock(shared=False, stop=stop, sleep=sleep):",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 8,
+            "whole_lines": true
+          },
+          "replacement": "    with bound.evict_lock(shared=None, stop=stop, sleep=sleep):",
+          "scope": "progon_server.imagedisk.x_evict",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r6a543568e14e2add36fb6fc3f13c49b4977ebae00047f29fdb90bc1dafcc7f98",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 317,
+        "mutator": "mutmut",
+        "replacement": "    with bound.evict_lock(shared=None, stop=stop, sleep=sleep):",
+        "source": "    with bound.evict_lock(shared=False, stop=stop, sleep=sleep):"
+      },
+      "reason": "False and None both select the exclusive branch of the flock helper. Both take and release the same exclusive eviction lock.",
+      "run": "server-mutation-20261229-045641-d98a-p2"
+    },
+    {
+      "date": "2026-12-29T06:51:46Z",
+      "digest": "sha256:273d500ef83b957f5d3854d25ba1b1edeade073754d3e91772109fb4b77b301d",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:f85e776ae3da911589422f496a3c3b41e95341f8af59f1295bec2b48b98d7bd9",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        local = available_options(sorted(_store_candidates(bound, store_fs, records, stop, sleep),",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 9,
+            "whole_lines": true
+          },
+          "replacement": "        local = available_options(sorted(_store_candidates(bound, None, records, stop, sleep),",
+          "scope": "progon_server.imagedisk.x__eviction_options",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r273d500ef83b957f5d3854d25ba1b1edeade073754d3e91772109fb4b77b301d",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 359,
+        "mutator": "mutmut",
+        "replacement": "        local = available_options(sorted(_store_candidates(bound, None, records, stop, sleep),",
+        "source": "        local = available_options(sorted(_store_candidates(bound, store_fs, records, stop, sleep),"
+      },
+      "reason": "The local scan is already selected for the target filesystem. Within eviction the local candidate's fs field is not read for ordering, eligibility, removal, measurement, or ledger settlement.",
+      "run": "server-mutation-20261229-045641-d98a-p3"
+    },
+    {
+      "date": "2026-12-29T06:51:47Z",
+      "digest": "sha256:db77764906d9de4506580c5a6e0e7f2fb297202246784aea794a769ffd6f1440",
+      "fingerprint": {
+        "file": "progon_server/imagedisk.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:f85e776ae3da911589422f496a3c3b41e95341f8af59f1295bec2b48b98d7bd9",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                return local[:1]",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 14,
+            "whole_lines": true
+          },
+          "replacement": "                return local[:2]",
+          "scope": "progon_server.imagedisk.x__eviction_options",
+          "tree": "progon_server/imagedisk.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagedisk.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rdb77764906d9de4506580c5a6e0e7f2fb297202246784aea794a769ffd6f1440",
+      "readable": {
+        "file": "progon_server/imagedisk.py",
+        "line": 364,
+        "mutator": "mutmut",
+        "replacement": "                return local[:2]",
+        "source": "                return local[:1]"
+      },
+      "reason": "The caller examines whether the result is empty and reads its first item. This branch always starts with a nonempty local list, so returning one or two of its items selects the same candidate.",
+      "run": "server-mutation-20261229-045641-d98a-p3"
     },
     {
       "date": "2026-12-26T17:36:04Z",
