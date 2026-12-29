@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: unittest output containing an ellipsis no longer hides the open test in timeout diagnostics or takes over its bare result in text-only reports. (progon-758)
 - Fixed: unittest discovery retains the active test in suite timeout diagnostics when test output resembles a test header. (progon-736)
 - Fixed: StrykerJS split estimates keep a fully measured small legacy range from overriding a separate timing that measured more mutants. (progon-733)
 - Fixed: on Python 3.14, mutation retries explain a matching checkpoint that cannot be searched. (progon-710)

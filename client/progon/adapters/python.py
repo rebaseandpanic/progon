@@ -732,8 +732,15 @@ def parse_stream(text, by_module=False, facts=None):
                 continue
             if opened:
                 desc = opened.group("desc")
-                if header is not None and _test_id(desc) is None:
-                    desc = header
+                if _test_id(desc) is None:
+                    if open_desc is not None and _test_id(open_desc) is not None and not (
+                            header and "." in header and _test_id(header) is not None):
+                        # Ordinary ellipses cannot replace an open test. A qualified header can start a
+                        # docstring pair even when the previous test never printed its own result.
+                        header = None
+                        continue
+                    if header is not None:
+                        desc = header
                 open_desc = desc
                 open_sure = header is None and _test_id(desc) is not None
                 header = None

@@ -72,6 +72,29 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
         self.assertIn("ran 4 tests", lost["message"])
         self.assertIn("test_d (tests.daemon.m.C.test_d) ... noise", lost["extra"]["output"].splitlines())
 
+    def test_ellipsis_output_does_not_take_over_a_bare_result(self):
+        for output in ("Connecting ... done", "worker (ready)\nConnecting ... "):
+            with self.subTest(output=output):
+                text = (f"PROGON-FILE tests\ntest_a (m.C.test_a) ... \n{output}\nok\n"
+                        "Ran 1 test in 0.0s\nOK\nPROGON-EXIT 0\n")
+
+                result, = parse_stream(text, by_module=True)
+
+                self.assertEqual((result["name"], result["status"]), ("C.test_a", model.PASSED))
+                self.assertTrue(result["extra"]["unsure"])
+
+    def test_next_docstring_can_open_a_test_after_an_unfinished_parent(self):
+        for previous in ("", "  test_a (m.C.test_a) (i=1) ... FAIL\n"):
+            with self.subTest(previous=previous):
+                text = (f"PROGON-FILE tests\ntest_a (m.C.test_a) ... \n{previous}"
+                        "test_b (m.C.test_b)\nLoad the rows ... worker started\n"
+                        "PROGON-EXIT 124\n")
+
+                timeout = parse_stream(text, by_module=True)[-1]
+
+                self.assertEqual(timeout["rawStatus"], "timeout")
+                self.assertEqual(timeout["extra"].get("lastActiveTest"), "m.C.test_b")
+
     def test_failing_subtests_are_not_counted_as_lost(self):
         text = ("PROGON-FILE t\ntest_x (m.C.test_x) ... \n  test_x (m.C.test_x) (i=1) ... FAIL\n"
                 "\n" + "-" * 70 + "\nRan 1 test in 0.0s\n\nFAILED (failures=1)\n\nPROGON-EXIT 1\n")
@@ -224,7 +247,7 @@ class DiscoverTest(unittest.TestCase):
 
     def test_discover_timeout_keeps_the_open_test_after_header_like_output(self):
         active_id = "tests.test_one.OneTest.test_a"
-        for output in ("worker (ready)", "retry (3)"):
+        for output in ("worker (ready)", "retry (3)", "Connecting ... done", "worker (ready)\nconnecting ... "):
             with self.subTest(output=output):
                 stream = (f"PROGON-FILE tests\ntest_a ({active_id}) ... \n"
                           f"{output}\nPROGON-EXIT 124\n")
