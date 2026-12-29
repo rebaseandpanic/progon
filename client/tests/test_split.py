@@ -577,9 +577,14 @@ class GroupResultTest(unittest.TestCase):
         damaged = self.runs / first / "report.json"
         report = model.read_report(damaged)
         build = report["meta"]["image_build"]
-        for fields in ({"logs": "log"}, {"logs": ["log"]}, {"logs": [{"size": 20}]},
+        for fields in ({"logs": "log"}, {"logs": {}}, {"logs": ["log"]}, {"logs": [{"size": 20}]},
                        {"logs": [{"folder": "ci", "size": 20}], "log_incomplete": ["ci"]},
-                       {"log_incomplete": 3}, {"log_incomplete": [None]}, {"error": {"folder": []}}):
+                       {"logs": [{"folder": "invalid folder", "kept": 3, "size": 10}]},
+                       {"logs": [{"folder": "ci", "kept": False, "size": 10}]},
+                       {"logs": [{"folder": "ci", "kept": 0, "size": False}]},
+                       {"logs": [{"folder": "ci", "kept": 11, "size": 10}]},
+                       {"log_incomplete": 3}, {"log_incomplete": [None]}, {"final": []},
+                       {"error": {"folder": []}}, {"error": {"folder": "invalid folder"}}):
             with self.subTest(fields=fields):
                 model.write_report(damaged, dict(report, meta=dict(report["meta"], image_build=dict(build, **fields))))
 
@@ -589,6 +594,12 @@ class GroupResultTest(unittest.TestCase):
                 self.assertTrue(any(line.startswith("part 1 " + first + ": no report") for line in lines))
                 self.assertTrue(any(line.startswith("part 2 " + second + ":") for line in lines))
                 self.assertTrue(any("b" * 64 in line for line in lines))
+
+        failed_build = {"error": {"code": "image_build_failed", "folder": "ci", "tail": ["Step 1 failed"]}}
+        model.write_report(damaged, dict(report, meta=dict(report["meta"], image_build=failed_build)))
+        code, lines = self.show_build_log()
+        self.assertEqual(code, 0)
+        self.assertTrue(any(line.endswith("Step 1 failed") for line in lines))
 
     def test_the_image_the_parts_ran_on(self):
         image = {"reference": "golang:1.27", "id": "sha256:" + "a" * 64, "digest": "golang@sha256:" + "b" * 64,
@@ -951,16 +962,23 @@ class GroupCountsTest(unittest.TestCase):
         damaged = self.runs / first / "report.json"
         report = model.read_report(damaged)
         cases = (
+            ("run_id", []),
             ("export", "export"), ("export", {"declared": 1}),
             ("export", {"marker": "partial"}), ("export", {"marker": {"unmatched": [1]}}),
+            ("export", {"marker": {"skipped": {}}}),
             ("export", {"marker": {"changed": [{}]}}), ("export", {"marker": {"changed": [[]]}}),
-            ("export", {"marker": {"skipped_total": "5"}}),
-            ("broker", "broker"), ("broker", {"refused": 1, "dropped": False}),
+            ("export", {"marker": {"skipped_total": "5"}}), ("export", {"marker": {"skipped_total": -1}}),
+            ("broker", "broker"), ("broker", {"refused": "one"}), ("broker", {"refused": 1, "dropped": False}),
+            ("broker", {"refused": 1, "by": [], "dropped": "no"}),
             ("broker", {"refused": 1, "by": [["budget_exceeded", 403]], "dropped": False}),
             ("broker", {"refused": 1, "by": [], "dropped": False, "relay": {"events": 1}}),
+            ("broker", {"refused": 0, "benign": [[1, 404, 3]]}),
+            ("broker", {"refused": 0, "benign": [["not_found", 404, -3]]}),
             ("broker", {"refused": 0, "latest": [1]}), ("broker", {"refused": 0, "containers": [1]}),
             ("runner_cpu", {"state": "corrupt"}),
         )
+        cases += tuple((field, []) for field in ("image", "image_build", "death", "files", "runner_memory",
+                                                 "runner_cpu", "export", "broker"))
         for field, value in cases:
             with self.subTest(field=field, value=value):
                 model.write_report(damaged, dict(report, meta=dict(report["meta"], **{field: value})))
@@ -973,13 +991,24 @@ class GroupCountsTest(unittest.TestCase):
                 self.assertEqual((failure["part"], failure["reason_code"]), (1, "unreadable_report"))
 
         # Older cached parts may omit their own identifier and optional fields inside the diagnostics.
-        legacy = {"export": {"marker": {"changed": ["repo/result"]}}, "broker": {"refused": 0},
-                  "runner_cpu": {"state": "none"}}
-        model.write_report(damaged, dict(report, meta=legacy))
-        view = self.show("--infra")
-        self.assertIn("run " + first, view)
-        self.assertIn("run " + second, view)
-        self.assertIsNotNone(json.loads(self.show("--infra", "--json"))["parts"][0]["infra"])
+        broker = {"refused": 4, "by": [["budget_exceeded", 403, 4]], "dropped": False,
+                  "benign": [["not_found", 404, 3]]}
+        with_relay = dict(broker, by=[["budget_exceeded", 403, 3], ["relay_busy", None, 1]],
+                          relay={"events": 1, "connections": 7})
+        for state, digest, shown, changed in (
+                ("none", broker, "budget_exceeded 403 ×4", ["repo/result"]),
+                ("unavailable", with_relay, "7 relay connection(s)", [{"path": "repo/result"}])):
+            with self.subTest(state=state):
+                legacy = {"export": {"marker": {"changed": changed}}, "broker": digest,
+                          "runner_cpu": {"state": state}}
+                model.write_report(damaged, dict(report, meta=legacy))
+                view = self.show("--infra")
+                self.assertIn("run " + first, view)
+                self.assertIn("run " + second, view)
+                self.assertIn("not_found 404 ×3", view)
+                self.assertIn(shown, view)
+                part = json.loads(self.show("--infra", "--json"))["parts"][0]
+                self.assertEqual(part["infra"]["runner_cpu"]["state"], state)
 
     def test_a_group_of_counters_makes_up_no_reason_why_none_ran(self):
         self.add_part(model.new_mutation("t", [], model.COUNTER, "counter", plan_size=4, done=2))

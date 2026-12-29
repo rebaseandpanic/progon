@@ -747,6 +747,25 @@ class PlanTest(unittest.TestCase):
                 self.assertEqual(len(replanned.selections), 19)
                 self.assertEqual(sum(work["weight"] for work in replanned.works), 1000)
 
+    def test_stryker_stale_coverage_blends_the_partial_measurement_over_the_full_census(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-legacy", source, ["Killed"] * 100, 2130)
+        run = self.stryker_history("b-partial", source, ["Killed"] * 8 + ["Pending"] * 2 + ["NoCoverage"] * 90,
+                                   410, phase_timing=(130, 280))
+        self.save_stryker_coverage_inputs(run, source)
+        added = self.root / "large.test.ts"
+        added.write_text("test('covers the rest', coverTheRest);\n")
+        files = {added.name: added}
+
+        # Eight measured mutants at 35 s and 92 at the 20 s reference give a
+        # 21.2 s fit estimate and 2120 s of expected execution.
+        tight = self.stryker_plan(source, 151, files=files)
+        self.assertFalse(tight.grouped)
+        self.assertTrue(any("setup" in line and "raise --timeout" in line for line in tight.lines))
+        self.assertTrue(self.stryker_plan(source, 152, files=files).grouped)
+        self.assertFalse(self.stryker_plan(source, 3800, files=files).grouped)
+
     def test_stryker_keeps_explicit_parts_when_only_one_line_can_run_tests(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 100)
@@ -1151,6 +1170,20 @@ class PlanTest(unittest.TestCase):
 
         self.assertFalse(plan.grouped)
         self.assertTrue(any("setup" in line and "raise --timeout" in line for line in plan.lines))
+
+    def test_stryker_fit_blends_a_slower_partial_phase_into_its_legacy_reference(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-legacy", source, ["Killed"] * 100, 1130)
+        self.stryker_history("b-partial", source, ["Killed"] * 8 + ["Pending"] * 2 + ["NoCoverage"] * 90, 410,
+                             phase_timing=(130, 280))
+
+        # A phase at 35 s covers eight of the ten scheduled mutants. Its 30 s
+        # blended rate is just above the 29 s left for a test.
+        tight = self.stryker_plan(source, 159)
+        self.assertFalse(tight.grouped)
+        self.assertTrue(any("setup" in line and "raise --timeout" in line for line in tight.lines))
+        self.assertTrue(self.stryker_plan(source, 161).grouped)
 
     def test_stryker_complete_census_with_uncovered_mutants_is_a_full_scope_reference(self):
         source = self.root / "large.ts"
