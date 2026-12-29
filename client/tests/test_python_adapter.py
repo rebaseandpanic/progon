@@ -211,6 +211,20 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
 
         self.assertEqual((result["name"], result["status"]), ("m.A", model.PASSED))
 
+    def test_interrupted_modern_test_keeps_its_bare_failure_after_legacy_shaped_output(self):
+        prefix = "PROGON-FILE tests\ntest_a (m.A.test_a) ... \n"
+        for marker, expected in (("", []), ("PROGON-EXIT 137\n", ["file-failed"]),
+                                 ("PROGON-EXIT 124\n", ["timeout"])):
+            for pending in ("", "Connecting ... ok\n"):
+                with self.subTest(marker=marker, pending=pending):
+                    stream = prefix + pending + "worker (pool.main) ... helper (pool.aux)\nFAIL\n" + marker
+
+                    named, *diagnostics = parse_stream(stream, by_module=True)
+
+                    self.assertEqual((named["name"], named["status"]), ("A.test_a", model.FAILED))
+                    self.assertEqual(named["rawStatus"], "FAIL")
+                    self.assertEqual([test["rawStatus"] for test in diagnostics], expected)
+
     def test_timeout_keeps_a_completed_joined_result_after_an_earlier_run_summary(self):
         stream = ("PROGON-FILE tests\ntest_a (m.A) ... ok\nRan 1 test in 0.0s\nOK\n"
                   "test_b (m.B) ... test_c (m.C) ... ok\nPROGON-EXIT 124\n")
@@ -1142,6 +1156,16 @@ class PythonProgressTest(unittest.TestCase):
 
                 self.assertEqual(counts["tests"], ("0", "1", "0", "1"))
                 self.assertEqual(failures, ["tests\t" + expected])
+
+    def test_unittest_live_keeps_bare_failure_after_legacy_shaped_output(self):
+        stream = (b"PROGON-FILE tests\ntest_a (m.A.test_a) ... \n"
+                  b"worker (pool.main) ... helper (pool.aux)\nFAIL\n")
+        for marker, done in ((b"", "0"), (b"PROGON-EXIT 137\n", "1"), (b"PROGON-EXIT 124\n", "1")):
+            with self.subTest(marker=marker):
+                counts, failures = self.filter(stream + marker, "unittest")
+
+                self.assertEqual(counts["tests"], ("0", "1", "0", done))
+                self.assertEqual(failures, ["tests\ttest_a (m.A.test_a)"])
 
     def test_unittest_ellipsis_output_preserves_the_live_failure_name(self):
         for output, following, expected_name, passed in (

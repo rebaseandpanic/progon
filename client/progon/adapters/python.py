@@ -723,7 +723,7 @@ def _is_subtest(desc, parent):
             and SUBTEST_SUFFIX_RE.fullmatch(desc, len(parent)) is not None)
 
 
-def _legacy_join(line, header):
+def _legacy_join(line, header, active=None):
     """A legacy opening followed on the same line by another plausible header."""
     opened = OPEN_RE.match(line)
     if opened is None:
@@ -737,6 +737,8 @@ def _legacy_join(line, header):
         return None
     tail = opened.group("noise")
     following = OPEN_RE.match(tail)
+    if following is None and active is not None and not _qualified_header(desc, active):
+        return None  # unrelated legacy-shaped output cannot end an open modern test
     if _qualified_header(following.group("desc") if following else tail):
         return parent, tail
     return None
@@ -793,7 +795,7 @@ def parse_stream(text, by_module=False, facts=None):
             if failed_subtest_parents:
                 line, header = _after_hidden_subtests(line, header, failed_subtest_parents)
             if interrupted:
-                joined = _legacy_join(line, header)
+                joined = _legacy_join(line, header, open_desc if open_desc not in sub_parents else None)
                 if joined:
                     # The interruption can cut off the failure headings that explain this line.
                     header = None
