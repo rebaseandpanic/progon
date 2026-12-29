@@ -1295,6 +1295,43 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual("team/retained:1" in self.site.docker.images, external_name)
                 self.assertNotIn("images_left", self.site.stored(self.grant))
 
+    def test_terminal_peer_grants_finish_stacked_cleanup_with_unrelated_work_pending(self):
+        for peer_first in (False, True):
+            with self.subTest(peer_first=peer_first):
+                self.setUp()
+                tags, step = self.stacked_builds()
+                docker = self.site.docker
+                child = docker.images[tags[1]]
+                write_job(self.site.root, "b" * 24, self.gid, state="succeeded", kind="build",
+                          image_id=child["Id"], grant_steps=[step], grant_steps_complete=False)
+                unrelated = "sha256:" + "4" * 64
+                docker.images[unrelated] = {"Id": unrelated, "Config": {"Labels": dict(self.labels)}}
+                docker.images_in_use.add(unrelated)
+                self.built("d" * 24, unrelated, seq=3)
+
+                peer = Site(self, toml=self.site.toml)
+                peer.docker = docker
+                offer = peer.grant()
+                peer_id = offer["grant_id"]
+                peer_tag = "pg-%s/load:1" % peer_id[:12]
+                docker.images[peer_tag] = child
+                write_job(peer.root, "c" * 24, peer_id, state="succeeded", kind="load",
+                          images=[{"id": child["Id"]}])
+                write_job(peer.root, "a" * 24, peer_id, state="failed", kind="build")
+
+                sites = [(self.site, self.cred), (peer, peer.cred(offer))]
+                if peer_first:
+                    sites.reverse()
+                for site, credentials in sites:
+                    site.ok(site.call("release", *credentials))
+                for _ in range(3):
+                    for site, _ in sites:
+                        site.ok(site.call("gc"))
+
+                for ref in (*tags, peer_tag, step, child["Id"]):
+                    self.assertIsNone(docker.image_inspect(ref), ref)
+                self.assertIsNotNone(docker.image_inspect(unrelated))
+
     def test_a_build_whose_record_lost_its_result_is_walked_down_from_its_tag(self):
         # its process ended after the daemon tagged the result and before the record named it
         final, grant_step, run_step = self.grant_build()

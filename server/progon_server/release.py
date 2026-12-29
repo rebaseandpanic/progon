@@ -854,23 +854,54 @@ def _peer_images(ctx, checkpoint=None, *, recovery_store=None):
                 if checkpoint is not None:
                     checkpoint()
                 images.update(buildcache.read(root, strict=True))
-                owns_images = {}
+                pending_images = {}
                 for job in preparation.list_jobs(root, strict=True, checkpoint=checkpoint):
                     found = set(_job_images(job, strict=True))
                     if not found or found <= images:
                         continue
                     gid = job.get("grant_id")
                     if store.valid_grant_id(gid):
-                        if gid not in owns_images:
+                        if gid not in pending_images:
                             if checkpoint is not None:
                                 checkpoint()
                             grant = store.read_grant(root, gid)
-                            owns_images[gid] = (grant is None or not grants.is_terminal(grant)
-                                                or grant.get("cleanup_pending") or grant.get("images_left"))
-                        if not owns_images[gid]:
-                            continue  # retained preparation history of a cleaned grant
+                            pending_images[gid] = (
+                                _pending_peer_images(ctx, grant, checkpoint)
+                                if grant is not None and grants.is_terminal(grant) and not grant.get("cleanup_pending")
+                                else None
+                            )
+                        if pending_images[gid] is not None:
+                            found.intersection_update(pending_images[gid])
                     images.update(found)
     return images
+
+
+def _pending_peer_images(ctx, grant, checkpoint):
+    """The images a finished peer still has work for, independent of its preparation history."""
+    left = grant.get("images_left")
+    if left is None:
+        return set()
+    if not isinstance(left, dict):
+        raise ValueError("invalid pending grant images")
+    images, tags, discovery = left.get("images", {}), left.get("tags", []), left.get("discovery", {})
+    if not isinstance(images, dict) or not isinstance(tags, list) or not isinstance(discovery, dict):
+        raise ValueError("invalid pending grant images")
+    candidates = discovery.get("candidates", [])
+    if not isinstance(candidates, list) or not all(isinstance(image_id, str) for image_id in candidates):
+        raise ValueError("invalid pending grant image candidates")
+    pending = set(images).union(candidates)
+    for tag in tags:
+        if not isinstance(tag, str):
+            raise ValueError("invalid pending grant image tag")
+        if checkpoint is not None:
+            checkpoint()
+        info = ctx.docker.image_inspect(tag)
+        if info is not None:
+            image_id = info.get("Id")
+            if not isinstance(image_id, str) or not IMAGE_ID.fullmatch(image_id):
+                raise ValueError("invalid pending grant image ID")
+            pending.add(image_id)
+    return pending
 
 
 def _ours(grant, found):
