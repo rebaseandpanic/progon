@@ -359,6 +359,9 @@ result. A later bare result takes precedence. The next qualified test or a
 `Ran N` count with a missing result can supply enough context to use a
 single candidate outcome for the open test. That outcome has unsure
 identity. A timeout without that context leaves the result unknown.
+An indented subtest repeats the open parent's description with a message or
+parameters. This also applies to tests in function-local classes. A
+qualified next header ends any pending subtest description.
 A bare result can finish an open test only if it starts at the left margin,
 and its identity after output remains unsure.
 

@@ -210,6 +210,44 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
         self.assertEqual(subtest["extra"]["subtestOf"], "C.test_x")
         self.assertEqual(subtest["extra"]["key"], "m.C.test_x")
 
+    def test_indented_log_outcomes_do_not_create_subtests(self):
+        text = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... \n"
+                "  step ... FAIL\n  test_b (m.C.test_b) (i=1) ... ERROR\nok\n"
+                "Ran 1 test in 0.0s\nOK\nPROGON-EXIT 0\n")
+
+        passed, = parse_stream(text, by_module=True)
+
+        self.assertEqual((passed["name"], passed["status"]), ("C.test_a", model.PASSED))
+        self.assertNotIn("subtestOf", passed["extra"])
+
+    def test_local_subtest_docstring_does_not_replace_its_name(self):
+        parent = "test_a (m.make.<locals>.C.test_a)"
+        for outcome, unsure in ((" ... FAIL", False), ("\nReads (v2) ... FAIL", True)):
+            with self.subTest(outcome=outcome):
+                text = (f"PROGON-FILE tests\n{parent}\nReads (v2) ... \n"
+                        f"  {parent} [case] (i=1){outcome}\n"
+                        "Ran 1 test in 0.0s\nFAILED (failures=1)\nPROGON-EXIT 1\n")
+
+                failed, = parse_stream(text, by_module=True)
+
+                self.assertEqual((failed["name"], failed["status"]), (parent + " [case] (i=1)", model.FAILED))
+                self.assertEqual(failed["extra"]["subtestOf"], parent)
+                self.assertEqual(failed["extra"].get("key"), None if unsure else "m.make.<locals>.C.test_a")
+
+    def test_qualified_next_test_discards_a_subtest_without_a_result(self):
+        for pending in ("", "\nReads (v2) ... writing"):
+            with self.subTest(pending=pending):
+                text = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... \n"
+                        f"  test_a (m.C.test_a) (i=1){pending}\n"
+                        "test_b (m.C.test_b)\nNext case ... ok\n"
+                        "Ran 2 tests in 0.0s\nPROGON-EXIT 0\n")
+
+                passed, missing = parse_stream(text, by_module=True)
+
+                self.assertEqual((passed["name"], passed["status"]), ("C.test_b", model.PASSED))
+                self.assertNotIn("subtestOf", passed["extra"])
+                self.assertEqual(missing["rawStatus"], "count-mismatch")
+
     def test_subtest_docstrings_keep_their_parent_when_output_interrupts_a_result(self):
         text = ("PROGON-FILE tests\n"
                 "test_a (m.C.test_a)\n"

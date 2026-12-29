@@ -42,10 +42,9 @@ OPEN_RE = re.compile(r"^(?P<desc>\S.*?) \.\.\. ?(?P<noise>.*)$")
 BARE_RESULT_RE = re.compile(r"^(?P<result>ok|FAIL|ERROR|skipped (?P<reason>'.*'|\".*\")|expected failure|unexpected success)$")
 # A test with a docstring is printed as two lines: `test_x (mod.Class.test_x)`, then `First docstring line ... ok`.
 HEADER_RE = re.compile(r"^\S+ \((?:[\w.]|<locals>)+\)$")
-# So is a subtest of such a test, its header indented: `  test_x (mod.Class.test_x) [b] (i=2)`, then the docstring's
-# first line with the result, not indented.
-SUB_HEADER_RE = re.compile(r"^\s+(\S+ \([\w.]+\)(?: .*)?)$")
-OPEN_END_RE = re.compile(r" \.\.\. ?$")  # a line whose result is still to come
+# An indented subtest repeats the parent's description before its message and/or parameters.
+SUBTEST_SUFFIX = r"(?: \[.*\]| \(.*\))"
+SUBTEST_SUFFIX_RE = re.compile(SUBTEST_SUFFIX + "+")
 DOTTED_RE = re.compile(r"\([\w.]+\)")
 DETAIL_RE = re.compile(r"^(?P<kind>FAIL|ERROR|UNEXPECTED SUCCESS): (?P<desc>.+)$")
 RAN_RE = re.compile(r"^Ran (\d+) tests? in ")
@@ -451,7 +450,7 @@ def _file_failure_fields(lines):
 def _parent_name(desc):
     """The short name of the test a subtest's description belongs to: `test_x (pkg.mod.Class.test_x) [b] (i=2)` →
     `Class.test_x` (a subtest's message in brackets and its parameters are its own)."""
-    match = re.match(r"^(\S+ \([\w.]+\))", desc)
+    match = re.match(r"^(\S+ \((?:[\w.]|<locals>)+\))", desc)
     return _short_name(match.group(1)) if match else desc.split(" (", 1)[0]
 
 
@@ -623,7 +622,8 @@ def _from_outcomes(records, file, by_module):
 def _test_id(desc, *, parent_only=False):
     """The id unittest gives the test a description names: `test_x (pkg.mod.Class.test_x) (value=2)` →
     `pkg.mod.Class.test_x (value=2)` (before Python 3.11 the parentheses hold `pkg.mod.Class`); None for another."""
-    match = re.match(r"^([A-Za-z_]\w*) \(((?:[A-Za-z_]\w*\.)*[A-Za-z_]\w*)\)((?: \[.*\]| \(.*\))*)$",
+    match = re.match(r"^([A-Za-z_]\w*) \(((?:(?:[A-Za-z_]\w*|<locals>)\.)*[A-Za-z_]\w*)\)("
+                     + SUBTEST_SUFFIX + r"*)$",
                      desc.split("\n", 1)[0])
     if not match:
         return None
@@ -670,6 +670,11 @@ def _qualified_header(desc):
     return len(parts) > 1 and all(part.isidentifier() or part == "<locals>" for part in parts)
 
 
+def _is_subtest(desc, parent):
+    return (parent is not None and desc.startswith(parent)
+            and SUBTEST_SUFFIX_RE.fullmatch(desc, len(parent)) is not None)
+
+
 def parse_stream(text, by_module=False, facts=None):
     """unittest verbose stream → tests. With `by_module` (discover mode) the suite is each test's module. `facts`
     (read_facts): a failure's message and place as unittest held them, where progon's runner recorded them; the
@@ -711,9 +716,10 @@ def parse_stream(text, by_module=False, facts=None):
             match = RESULT_RE.match(stripped)
             opened = OPEN_RE.match(line) if not match else None
             summary = RAN_RE.match(line)
-            next_header = not indented and (
-                _test_id(match.group("desc")) if match else
-                _qualified_header(opened.group("desc") if opened else line))
+            next_header = not indented and _qualified_header(
+                (match or opened).group("desc") if match or opened else line)
+            if next_header or summary:
+                sub_header = sub_open = None
             if candidates and (summary or next_header):
                 if len(candidates) == 1 and (not summary or int(summary.group(1)) > top_level + len(sub_parents)):
                     result, reason = next(iter(candidates))
@@ -726,6 +732,8 @@ def parse_stream(text, by_module=False, facts=None):
             if match or bare:
                 if match:
                     desc = match.group("desc")
+                    if indented and not _is_subtest(desc, open_desc):
+                        continue
                     sure = _test_id(desc) is not None
                     if (not sure and not indented and open_desc is not None and open_desc not in sub_parents
                             and sub_header is None and sub_open is None and not _qualified_header(header)):
@@ -736,11 +744,10 @@ def parse_stream(text, by_module=False, facts=None):
                     # (a docstring may hold parentheses: "Reads rows (v2)."), or a line of output that looked like a
                     # header before a test's own line: the text cannot tell which, so neither is sure
                     if (sub_header is not None or header is not None) and not indented:
-                        if not sure:
-                            if sub_header is not None:
-                                desc, indented = sub_header, True  # a subtest's docstring line
-                            else:
-                                desc = header
+                        if sub_header is not None:
+                            desc, indented = sub_header, True  # a subtest's docstring line
+                        elif not sure:
+                            desc = header
                         sure = False
                 elif sub_open is not None:
                     desc, match, indented, sure = sub_open, bare, True, False
@@ -778,10 +785,8 @@ def parse_stream(text, by_module=False, facts=None):
             if HEADER_RE.match(line):
                 header = line
                 continue
-            sub = SUB_HEADER_RE.match(line)
-            if sub and open_desc is not None and not OPEN_END_RE.search(line) and _test_id(sub.group(1)):
-                # an indented id without its result (its message and parameters may hold " ... " too)
-                sub_header = sub.group(1)
+            if indented and _is_subtest(stripped, open_desc):
+                sub_header = stripped
                 continue
             if summary:
                 ran = int(summary.group(1))
