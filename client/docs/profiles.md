@@ -2160,6 +2160,7 @@ When the planner has a more representative timing sample, a partial run's rate a
 Among separate timings, the planner estimates the remaining share from the sample covering the most mutants,
 then the largest fraction of its plan. A budget projection is ranked by the number of mutants whose
 tests informed it. For older reports that omit this number, the planner uses the pending mutant count.
+Saved rates without measured outcomes or a budget refusal that identifies scheduled work do not affect timing.
 The planner spreads the projected execution time over the full historical census when sizing parts, including
 locations with no test coverage. The per-scheduled-mutant estimate still informs the check that one mutant fits.
 For an interrupted execution timing, the planner also spreads the estimate over the full census, treating explicit

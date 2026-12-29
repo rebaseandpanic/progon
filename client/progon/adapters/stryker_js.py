@@ -208,7 +208,7 @@ def _observed_lines(history, local, checksums, requested):
 
 
 def _timing_rank(timing):
-    return round(timing.size or 0), timing.fraction, timing.rate
+    return round(timing.size), timing.fraction, timing.rate
 
 
 def _representative_rate(timings, inclusive_timings, overhead, census_size):
@@ -224,7 +224,7 @@ def _representative_rate(timings, inclusive_timings, overhead, census_size):
                         and reference_timing.projected_rate is None)
     legacy_references = []
     for timing in inclusive_timings:
-        size = round(timing.size or 0)
+        size = round(timing.size)
         broader_complete = timing.fraction == 1 and narrow_reference
         if (size > reference_size and (timing.fraction > reference_fraction or broader_complete)
                 and timing.elapsed is not None):

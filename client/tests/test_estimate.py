@@ -677,6 +677,24 @@ class PlanTest(unittest.TestCase):
 
         self.assertEqual([work["weight"] for work in plan.works], [5, 5])
 
+    def test_stryker_ignores_saved_rates_without_measured_or_projected_work(self):
+        source = self.root / "large.ts"
+        for index, phase in enumerate((None, (100, 500))):
+            with self.subTest(phase=phase):
+                source.write_text(f"x += {index};\n" * 100)
+                run = self.stryker_history(f"interrupted-{index}", source, ["Pending"] * 100,
+                                           600, phase_timing=phase, timed_out=True)
+                path = run / "report.json"
+                report = model.read_report(path)
+                report["mutation"]["seconds_per_mutant_estimate"] = 100
+                model.write_report(path, report)
+
+                # The report identifies all 100 locations but did not measure any
+                # mutant or record a budget refusal that could support the rate.
+                self.assertFalse(self.stryker_plan(source, 1800, split=None).grouped)
+                plan = self.stryker_plan(source, 1800)
+                self.assertEqual([work["weight"] for work in plan.works], [50, 50])
+
     def test_stryker_subsecond_mutant_fits_when_setup_leaves_less_than_a_second(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)
