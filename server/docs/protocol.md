@@ -2044,7 +2044,8 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   image identity and ancestry checks, tag order, the cursor and ancestors blocked by a refusal or a peer hold.
   Before untagging or adopting a family, GC inspects the relevant image names within the current turn. A moved
   tag is planned again before it is removed. If an inspect spends the remaining budget, only previously verified
-  work can be completed in that turn. A nonzero `build_cache.inspect_budget_deferred` counts the grant turns
+  work can be completed in that turn. The next turn can resume at an independent family while the deferred
+  family's ancestors remain pending. A nonzero `build_cache.inspect_budget_deferred` counts the grant turns
   whose final inspect spent the remaining budget.
   Each pass resumes under the same time limit and atomically saves its progress. A tag whose removal was
   refused has its names and ancestry checked again on the next attempt. GC rotates through grants with pending

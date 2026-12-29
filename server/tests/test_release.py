@@ -602,6 +602,29 @@ class ReleaseTest(unittest.TestCase):
             self.assertIsNotNone(docker.image_inspect(ref))
         self.assertEqual(self.untagged, [])
 
+    def test_a_slow_image_family_does_not_block_independent_tags_on_later_turns(self):
+        tags, step, accept = self.refused_tags()
+        independent = "pg-%s/extra:1" % self.gid[:12]
+        other = "sha256:" + "4" * 64
+        docker = self.site.docker
+        docker.images[independent] = {"Id": other, "Config": {"Labels": dict(self.labels)}}
+        self.built("e" * 24, other, seq=3)
+        self.site.ok(self.site.call("release", *self.cred))
+        accept()
+        inspect = docker.image_inspect
+
+        def sometimes_slow(ref, stop=None):
+            if ref == tags[1]:
+                self.site.clock.advance(3)
+            return inspect(ref, stop=stop)
+
+        with mock.patch.object(docker, "image_inspect", side_effect=sometimes_slow):
+            for _ in range(5):
+                self.site.ok(self.site.call("gc"))
+        self.assertIsNone(docker.image_inspect(independent))
+        for ref in (*tags, step):
+            self.assertIsNotNone(docker.image_inspect(ref), ref)
+
     def test_interrupted_retry_keeps_a_refused_childs_ancestors_while_other_tags_progress(self):
         tags, step, accept = self.refused_tags()
         docker = self.site.docker
