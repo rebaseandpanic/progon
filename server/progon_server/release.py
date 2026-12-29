@@ -1393,9 +1393,10 @@ def _refresh_legacy_image_lists(ctx, now, grants_left):
                     parents = set(ready.values())
                     candidates = found[gid] if initial else [image_id for image_id in found[gid] if image_id in parents]
                     if candidates or initial:
-                        known = set(discovery.get("candidates", ())) | (left.get("images") or {}).keys()
-                        legacy = [image_id for image_id in candidates if image_id not in known]
-                        left["discovery"] = {"candidates": _merged(discovery.get("candidates", ()), candidates),
+                        known = _merged(discovery.get("candidates", ()), left.get("images") or {})
+                        known_ids = set(known)
+                        legacy = [image_id for image_id in candidates if image_id not in known_ids]
+                        left["discovery"] = {"candidates": _merged(known, candidates),
                                              "legacy": _merged(discovery.get("legacy", ()), legacy), "listed": True}
                         left.pop("retry", None)
                     if ready:

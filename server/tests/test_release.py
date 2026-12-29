@@ -1173,7 +1173,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(run_step, ids)
 
     def test_gc_follows_newly_dangling_legacy_heads_without_reclaiming_shared_parents(self):
-        for hold in (None, "other-child", "peer", "deferred"):
+        for hold in (None, "other-child", "peer", "deferred", "other-pending"):
             with self.subTest(hold=hold):
                 self.setUp()
                 docker = self.site.docker
@@ -1189,17 +1189,27 @@ class ReleaseTest(unittest.TestCase):
                     peer.docker = docker
                     peer.ok(peer.call("gc"))
                     buildcache.write(peer.root, {base: {"parent": None, "used_at": peer.clock.now}})
+                pending = "sha256:" + "4" * 64
+                if hold == "other-pending":
+                    docker.images[pending] = {"Id": pending, "Config": {"Labels": dict(self.labels)}}
+                    docker.images_in_use.add(pending)
+                    self.built("b" * 24, pending)
                 write_job(self.site.root, "a" * 24, self.gid, state="failed", kind="build")
                 fence = (imagestore.hold(self.site.image_store / "builds.lock", shared=True)
                          if hold == "deferred" else contextlib.nullcontext())
                 with fence:
                     self.site.ok(self.site.call("release", *self.cred))
 
+                if hold == "other-pending":
+                    self.site.ok(self.site.call("gc"))
+                    self.assertIsNotNone(docker.image_inspect(pending))
+                    docker.images_in_use.discard(pending)
                 for _ in range(7):
                     self.site.ok(self.site.call("gc"))
                 self.assertIsNone(docker.image_inspect(head))
                 self.assertIsNone(docker.image_inspect(middle))
                 self.assertEqual(docker.image_inspect(base) is not None, hold in ("other-child", "peer"))
+                self.assertIsNone(docker.image_inspect(pending))
                 self.assertNotIn("images_left", self.site.stored(self.grant))
 
     def test_legacy_cleanup_leaves_images_recorded_by_another_root(self):
