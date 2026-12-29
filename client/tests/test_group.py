@@ -113,7 +113,8 @@ class GroupCommandTest(unittest.TestCase):
                    ("--part", "api", "unit", "--baseline-without", str(self.root / "missing.patch")),
                    ("--part", "api", "unit", "--part", "main", "unknown")]
         for args in invalid:
-            with self.subTest(args=args), mock.patch("progon.orchestrate.start_background") as start:
+            with self.subTest(args=args), mock.patch("progon.orchestrate.start_background",
+                                                    side_effect=AssertionError("started an invalid group")) as start:
                 code, out, err = self.run_cli("--group", *args)
                 self.assertEqual(code, 64, out + err)
                 self.assertFalse(self.config.groups_dir.exists())
@@ -162,7 +163,8 @@ class GroupCommandTest(unittest.TestCase):
         targets = ["sample.x_first__mutmut_*", "sample.x_second__mutmut_*"]
         launched = []
 
-        with mock.patch("progon.orchestrate.start_background") as start:
+        with mock.patch("progon.orchestrate.start_background",
+                        side_effect=AssertionError("started a group part with --split")) as start:
             code, out, err = self.run_cli("--group", "--part", "mutation", "mutation", "--split", "2", *targets)
         self.assertEqual(code, 64, out + err)
         start.assert_not_called()
