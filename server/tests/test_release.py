@@ -609,6 +609,48 @@ class ReleaseTest(unittest.TestCase):
             self.assertIsNotNone(docker.image_inspect(ref))
         self.assertEqual(self.untagged, [])
 
+    def test_gc_reports_a_deep_family_without_using_old_absence_to_remove_its_base(self):
+        site = self.site
+        docker = site.docker
+        site.ok(site.call("release", *self.cred))
+        base, independent = ("sha256:" + digit * 64 for digit in "12")
+        for image_id in (base, independent):
+            docker.images[image_id] = {"Id": image_id, "Config": {"Labels": dict(self.labels)}}
+
+        children = ["sha256:" + digit * 64 for digit in "345678"]
+        record = site.stored(self.grant)
+        record["images_left"] = {
+            "tags": [], "images": {base: None, independent: None}, "incomplete": False,
+            "parents": {base: None, independent: None, **dict(zip(children, [base, *children]))},
+        }
+        store.write_grant(site.root, record)
+        inspect = docker.image_inspect
+
+        def slow_descendant(ref, stop=None):
+            if ref in children:
+                site.clock.advance(0.5)
+            return inspect(ref, stop=stop)
+
+        with mock.patch.object(docker, "image_inspect", side_effect=slow_descendant):
+            for _ in range(3):
+                started = site.clock.now
+                report = site.ok(site.call("gc"))["build_cache"]
+                self.assertEqual(report["ancestry_budget_deferred"], [{"grant_id": self.gid, "image_id": base}])
+                self.assertLessEqual(site.clock.now - started, buildcache.GC_SECONDS)
+            self.assertIsNone(inspect(independent))
+
+            # A previously absent descendant can come back with the same ID under a new name.
+            external = "team/reintroduced:1"
+            docker.images[external] = {"Id": children[-1], "Parent": children[-2], "Config": {}}
+            site.ok(site.call("gc"))
+            self.assertIsNotNone(inspect(base))
+
+        site.ok(site.call("gc"))
+        site.ok(site.call("gc"))
+        self.assertIsNotNone(inspect(external))
+        self.assertIsNotNone(inspect(base))
+        self.assertNotIn("images_left", site.stored(self.grant))
+
     def test_a_slow_image_family_does_not_block_independent_tags_on_later_turns(self):
         tags, step, accept = self.refused_tags()
         independent = "pg-%s/extra:1" % self.gid[:12]

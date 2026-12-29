@@ -642,6 +642,9 @@ class _ImageRetryBudget(Exception):
 class _ImageInspectBudget(_ImageRetryBudget):
     """An inspect used up the time left in this turn."""
 
+    def __init__(self, ancestor=None):
+        self.ancestor = ancestor
+
 
 class _PeerTagChanged(Exception):
     """A fresh inspection found a pending peer tag on a different image."""
@@ -707,7 +710,9 @@ def _take_left(ctx, gid, enough):
                 except (OSError, ValueError, ProgonError, _ImageRetryBudget) as exc:
                     if checked:
                         updated["peer_scan"] = checked
-                    return isinstance(exc, _ImageInspectBudget)
+                    if isinstance(exc, _ImageInspectBudget):
+                        raise
+                    return
 
                 # The next ownership scan starts fresh after this one yields a turn to cleanup.
                 updated.pop("peer_scan", None)
@@ -715,7 +720,7 @@ def _take_left(ctx, gid, enough):
             except _PeerTagChanged:
                 updated.pop("retry", None)
             except _ImageInspectBudget:
-                return True
+                raise
             except _ImageRetryBudget:
                 pass
             finally:
@@ -793,8 +798,9 @@ def _retry_images(ctx, grant, left, enough, protected, peer_tags):
                     if info is not None and info.get("Id") != image_id:
                         retry.clear()  # a tag moved; make a plan for its current image first
                         return False
-                    named_above = any(_outside_namespace(inspect_live(child), prefix)
-                                      for child in descendants.get(image_id, ())) if info is not None else False
+                    named_above = info is not None and _named_descendant(
+                        image_id, descendants.get(image_id, ()), inspect_live,
+                        lambda child: _outside_namespace(child, prefix))
                 except _ImageInspectBudget:
                     blocked = waiting_for.union(ancestors)
                     later = order[index + 1:]
@@ -840,6 +846,13 @@ def _retry_descendants(parents, tag_plan):
     return {image_id: sorted(children) for image_id, children in descendants.items()}
 
 
+def _named_descendant(image_id, children, inspect, named):
+    try:
+        return any(named(inspect(child)) for child in children)
+    except _ImageInspectBudget as exc:
+        raise _ImageInspectBudget(ancestor=image_id) from exc
+
+
 def _adopt_deferred_images(ctx, left, retry, images, peer_wait, descendants, protected, peer_ancestors, inspect_live):
     """Commit the independently checked work even when a later family spends the budget."""
     ready, completed = {}, protected.intersection(images)
@@ -858,8 +871,9 @@ def _adopt_deferred_images(ctx, left, retry, images, peer_wait, descendants, pro
             children = descendants.get(image_id, ())
             if any(child in pending and child not in completed and child not in ready for child in children):
                 continue  # never hand off a parent before its unprocessed children
-            family = (image_id, *children)
-            if any(_has_names(inspect_live(member)) for member in family if member not in held):
+            if ((image_id not in held and _has_names(inspect_live(image_id))) or
+                    _named_descendant(image_id, (child for child in children if child not in held),
+                                      inspect_live, _has_names)):
                 completed.add(image_id)
             elif image_id not in held:
                 ready[image_id] = pending[image_id]
@@ -1689,6 +1703,7 @@ def _gc_image_turns(ctx, now, left, enough):
     start = bisect.bisect_right(turns, previous)
     last, report = None, None
     inspect_budget_deferred = 0
+    ancestry_budget_deferred = []
     try:
         for turn in turns[start:] + turns[:start]:
             if enough():
@@ -1698,8 +1713,12 @@ def _gc_image_turns(ctx, now, left, enough):
                 report = _reclaim_old_cache(ctx, now, enough)
             else:
                 with contextlib.suppress(ProgonError, OSError):  # its record keeps it; the others go on
-                    if _take_left(ctx, turn, enough):
+                    try:
+                        _take_left(ctx, turn, enough)
+                    except _ImageInspectBudget as exc:
                         inspect_budget_deferred += 1
+                        if exc.ancestor is not None:
+                            ancestry_budget_deferred.append({"grant_id": turn, "image_id": exc.ancestor})
     finally:
         if last is not None and last != previous:
             with contextlib.suppress(OSError):
@@ -1708,6 +1727,8 @@ def _gc_image_turns(ctx, now, left, enough):
         report = {"removed": 0, "kept": len(buildcache.read(ctx.root))}
     if inspect_budget_deferred:
         report["inspect_budget_deferred"] = inspect_budget_deferred
+    if ancestry_budget_deferred:
+        report["ancestry_budget_deferred"] = ancestry_budget_deferred
     return report
 
 
