@@ -1894,6 +1894,46 @@ class ReleaseTest(unittest.TestCase):
         for tag, image_id in ((live_tag, live), (cache_tag, cached)):
             self.assertEqual(inspect(tag)["Id"], image_id)
 
+    def test_gc_resumes_cleanup_when_the_peer_scan_leaves_too_little_time(self):
+        site = self.site
+        docker = site.docker
+        peer = Site(self, toml=site.toml)
+        peer.docker = docker
+        terminal = peer.grant()
+        active = peer.grant(key="active")
+        local_tags = ["pg-%s/load:%s" % (self.gid[:12], n) for n in (1, 2)]
+        peer_tag = "pg-%s/load:1" % terminal["grant_id"][:12]
+        for tag, digit in zip([*local_tags, peer_tag], "123"):
+            docker.images[tag] = {"Id": "sha256:" + digit * 64, "Config": {}}
+        write_job(peer.root, "a" * 24, terminal["grant_id"], state="succeeded", kind="load",
+                  images=[{"id": docker.images[peer_tag]["Id"]}])
+        write_job(peer.root, "b" * 24, active["grant_id"], state="succeeded", kind="load",
+                  images=[{"id": docker.images[local_tags[1]]["Id"]}])
+        with imagestore.hold(site.image_store / "builds.lock", shared=True):
+            site.ok(site.call("release", *self.cred))
+            peer.ok(peer.call("release", *peer.cred(terminal)))
+        record = site.stored(self.grant)
+        record["images_left"] = {"tags": local_tags, "images": {}}
+        store.write_grant(site.root, record)
+
+        inspect = docker.image_inspect
+
+        def slow_inspect(ref, stop=None):
+            if ref == peer_tag:
+                site.clock.advance(buildcache.GC_SECONDS - 0.25)
+            elif ref == local_tags[0]:
+                site.clock.advance(0.5)
+            return inspect(ref, stop=stop)
+
+        with mock.patch.object(docker, "image_inspect", side_effect=slow_inspect):
+            first = site.ok(site.call("gc"))
+            self.assertEqual(first["build_cache"]["inspect_budget_deferred"], 1)
+            self.assertIsNotNone(inspect(local_tags[0]))
+            site.ok(site.call("gc"))
+        self.assertIsNone(inspect(local_tags[0]))
+        self.assertIsNotNone(inspect(local_tags[1]))
+        self.assertIsNotNone(inspect(peer_tag))
+
     def test_interrupted_discovery_rechecks_a_descendant_when_its_peer_hold_ends(self):
         for external_name in (False, True):
             with self.subTest(external_name=external_name):

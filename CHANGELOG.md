@@ -677,6 +677,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: image cleanup resumes after a completed peer tag scan leaves too little time for cleanup in the same GC turn. (progon-783)
 - Fixed: a release retried after a file cleanup failure preserves shared descendants for later image cleanup. (progon-718)
 - Fixed: legacy grant image recovery finds newly orphaned steps even while an unreadable candidate is waiting for retry. (progon-730)
 - Fixed: image cleanup resumes large pending peer tag scans across GC turns so terminal grants in different roots can make progress. (progon-723)

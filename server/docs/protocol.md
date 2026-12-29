@@ -2074,9 +2074,9 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   affected ancestors as `{grant_id, image_id}` entries. The entry is omitted when no ancestry check exhausted
   the turn. Even a descendant that was previously absent needs a fresh check because its ID can reappear under a name.
   Inspecting a finished peer's pending tags uses the same turn budget during grant cleanup. GC records
-  completed peer tag lookups in `peer_scan` when the scan needs another turn. Each turn still reads live
+  completed peer tag lookups in `peer_scan` when the scan or cleanup spends the budget. Each turn still reads live
   preparation records and build caches. A fresh name check that finds a pending peer tag on a different
-  image restarts the scan, and the next scan starts over after a cleanup attempt.
+  image restarts the scan. The next scan starts over after a cleanup attempt returns within the budget.
   Each pass resumes under the same time limit and atomically saves its progress. A tag whose removal was
   refused has its names and ancestry checked again on the next attempt. GC rotates through grants with pending
   images and through the build cache. A pass starts after the last turn attempted by the previous pass, even
