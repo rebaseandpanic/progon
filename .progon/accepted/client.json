@@ -3347,6 +3347,50 @@
       "run": "client-mutation-20261229-041414-7af4-p2"
     },
     {
+      "date": "2026-12-29T05:41:10Z",
+      "digest": "sha256:840ce397f977092372403a6c323e0355e763f7c97cf9cd5dec029d45e5e98f14",
+      "fingerprint": {
+        "file": "progon/model.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:51bdd95f325446c84f1c62a994ef0a6e3c2ce61df6443309cb9fd2401043c97b",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            int(mutation.get(key) or 0)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 32,
+            "whole_lines": true
+          },
+          "replacement": "            int(mutation.get(key) or 1)",
+          "scope": "progon.model.x_validate_report_records",
+          "tree": "progon/model.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/model.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r840ce397f977092372403a6c323e0355e763f7c97cf9cd5dec029d45e5e98f14",
+      "readable": {
+        "file": "progon/model.py",
+        "line": 351,
+        "mutator": "mutmut",
+        "replacement": "            int(mutation.get(key) or 1)",
+        "source": "            int(mutation.get(key) or 0)"
+      },
+      "reason": "Equivalent: int conversion only validates the count and discards the value. Both fallback values convert successfully for every falsey input.",
+      "run": "client-mutation-20261229-051517-1050"
+    },
+    {
       "date": "2026-12-28T11:40:53Z",
       "digest": "sha256:dbc24c1313860c3244fb4d0023d2ab4b45dd2755717afe35bc10e136d52bf445",
       "fingerprint": {

@@ -772,12 +772,27 @@ class GroupCountsTest(unittest.TestCase):
         damaged = self.runs / self.info["parts"][0]["run_id"] / "report.json"
         mutations = (
             {"completeness": "complete", "mutants": [{"id": "bad", "status": "Survived"}]},
-            {"completeness": "complete", "mutants": [
+            {"completeness": "complete", "mutants": [{"id": None, "file": "a.go", "status": "Survived"}]},
+            {"completeness": "partial", "mutants": [
                 dict(model.new_mutant("bad", "a.go", "X", "Survived", 1), part=[])]},
+            {"completeness": "partial", "mutants": [
+                dict(model.new_mutant("bad", "a.go", "X", "Pending", 1), pendingReason=[])]},
             dict(self.per_mutant(["Survived"], 1, model.COMPLETE), unlisted="unknown"),
             dict(self.per_mutant(["Survived"], 1), unlisted="unknown"),
+            dict(self.per_mutant(["Survived"], 1), unreadable="unknown"),
+            dict(self.per_mutant(["Survived"], 1), completeness=["unknown"]),
+            dict(self.per_mutant(["Survived"], 1), plan_size="unknown"),
+            dict(self.per_mutant(["Survived"], 1), reused="unknown"),
+            dict(model.new_mutation("t", [], model.COUNTER, "counter", plan_size=1, done=0), done="unknown"),
         )
-        cases = [{"results": {"tests": [None]}}, *({"mutation": mutation} for mutation in mutations)]
+        valid_test = model.new_test("ran", model.PASSED, ["suite"])
+        tests = (None, dict(valid_test, name=None), dict(valid_test, status="unknown"),
+                 dict(valid_test, extra=["unknown"]), dict(valid_test, suite="suite"), dict(valid_test, suite=[None]))
+        # A failed runner stage can skip the test counters when deciding the verdict, but cannot make the cached
+        # test records readable for the group's detail views.
+        cases = [{"results": {"tests": [None]}}]
+        cases.extend({"stages": [model.new_stage("test", "fail")], "results": {"tests": [test]}} for test in tests)
+        cases.extend({"mutation": mutation} for mutation in mutations)
         for damage in cases:
             with self.subTest(damage=damage):
                 model.write_report(damaged, dict(model.new_report({}), **damage))
