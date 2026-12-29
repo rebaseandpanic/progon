@@ -2031,9 +2031,12 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   tags it has already removed, since another root can still own the tagged image. Optional `parents` retains
   links through inspected images, including peer-held descendants that have already lost the releasing grant's
   tag. Optional `peer_wait` keeps labelled images whose grant tag was removed for reconsideration after the peer
-  releases them. These entries do not themselves create peer ownership. The optional `retry` object saves checked
-  names, the rechecked tag order, the cursor and ancestors blocked by a refusal or a peer hold. A change to the
-  relevant peer holds invalidates the saved retry checks and order.
+  releases them. These entries do not themselves create peer ownership. The optional `retry` object saves
+  image identity and ancestry checks, tag order, the cursor and ancestors blocked by a refusal or a peer hold.
+  Before untagging or adopting a family, GC inspects the relevant image names within the current turn. A moved
+  tag is planned again before it is removed. If an inspect spends the remaining budget, only previously verified
+  work can be completed in that turn. A nonzero `build_cache.inspect_budget_deferred` counts the grant turns
+  whose final inspect spent the remaining budget.
   Each pass resumes under the same time limit and atomically saves its progress. A tag whose removal was
   refused has its names and ancestry checked again on the next attempt. GC rotates through grants with pending
   images and through the build cache. A pass starts after the last turn attempted by the previous pass, even

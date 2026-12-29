@@ -400,23 +400,23 @@ def _legacy_steps(ctx, grant, label, own, protected):
 
 
 def _deferred_image(ctx, grant, image_id):
-    """The candidate's parent, current keep decision and whether the grant labelled and named it."""
+    """The candidate's parent, grant labels and evidence that it carried a local name."""
     state, info = _grant_image(ctx, grant, image_id)
     if state == "gone":
         return None
     names = (info.get("RepoTags") or []) + (info.get("RepoDigests") or [])
     prefix = image_namespace(grant["grant_id"]) + "/"
-    return [info.get("Parent") or None, state == "kept" and not _named_by_the_grant_alone(grant, info),
-            _grant_image_labels(grant, info) and any(name.startswith(prefix) for name in names)]
+    labelled = _grant_image_labels(grant, info)
+    return [info.get("Parent") or None, labelled, labelled and any(name.startswith(prefix) for name in names)]
 
 
 def _deferred_images(inventory, protected, cached):
     candidates = {image_id: entry for image_id, entry in inventory.items() if entry is not None}
     parents = {image_id: entry[0] for image_id, entry in candidates.items()}
-    kept = cached | {image_id for image_id, entry in candidates.items() if entry[1] and image_id not in protected}
+    kept = cached | {image_id for image_id, entry in candidates.items() if not entry[1] and image_id not in protected}
     held = _with_ancestors(kept, parents)
     return parents, {image_id: parent for image_id, parent in parents.items()
-                     if image_id not in held and not candidates[image_id][1]}
+                     if image_id not in held and candidates[image_id][1]}
 
 
 def _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected, check):
@@ -625,6 +625,10 @@ class _ImageRetryBudget(Exception):
     """The cleanup pass has no time to start another Docker call."""
 
 
+class _ImageInspectBudget(_ImageRetryBudget):
+    """An inspect used up the time left in this turn."""
+
+
 def _take_left(ctx, gid, enough):
     """Under the preparation flock: what the release of a finished grant could not remove (`images_left`). Its tags are
     untagged now, unless a build of another root runs (a last tag takes its image along) and until `enough()`; once
@@ -650,6 +654,8 @@ def _take_left(ctx, gid, enough):
             updated, finished = dict(left), False
             try:
                 finished = _retry_images(ctx, grant, updated, enough, protected)
+            except _ImageInspectBudget:
+                return True
             except _ImageRetryBudget:
                 pass
             finally:
@@ -662,7 +668,7 @@ def _take_left(ctx, gid, enough):
 
 
 def _retry_images(ctx, grant, left, enough, protected):
-    """Resume one scan and untag pass. Check results and the tag cursor go in the same record as the work left."""
+    """Resume the recorded topology scan while checking names only within the current turn."""
     if "discovery" in left:
         _discover_deferred_images(ctx, grant, left, enough, protected)
     retry = left["retry"] = dict(left.get("retry") or {})
@@ -676,17 +682,33 @@ def _retry_images(ctx, grant, left, enough, protected):
         retry.clear()  # a peer may have left an external name after giving up ownership
     retry["peer_holds"] = peer_holds
     checks = retry["checked"] = dict(retry.get("checked") or {})
+    recent = {}
 
-    def inspect(ref):
-        if ref not in checks:
+    def inspect_with_budget(ref):
+        if enough():
+            raise _ImageRetryBudget
+        try:
+            return ctx.docker.image_inspect(ref, stop=lambda: "image_cleanup_budget" if enough() else None)
+        except imagestore.Stopped as exc:
+            if exc.reason == "image_cleanup_budget":
+                raise _ImageInspectBudget from exc
+            raise
+
+    def inspect_live(ref):
+        if ref not in recent:
+            recent[ref] = inspect_with_budget(ref)
             if enough():
-                raise _ImageRetryBudget
-            info = ctx.docker.image_inspect(ref)
-            checks[ref] = (
-                {key: info[key] for key in ("Id", "Parent", "RepoTags", "RepoDigests") if key in info}
-                if info is not None else None
-            )
-        return checks[ref]
+                raise _ImageInspectBudget
+        return recent[ref]
+
+    def inspect_topology(ref):
+        if ref not in checks:
+            info = inspect_with_budget(ref)
+            checks[ref] = {"Id": info.get("Id"), "Parent": info.get("Parent")} if info is not None else None
+            if enough():
+                raise _ImageInspectBudget
+        info = checks[ref]
+        return {"Id": info.get("Id"), "Parent": info.get("Parent")} if info is not None else None
 
     peer_ancestors = _ancestors_of(protected, parents)
     for _, image_id, ancestors in tag_plan:
@@ -695,10 +717,8 @@ def _retry_images(ctx, grant, left, enough, protected):
     if tags := left.get("tags"):
         order = retry.get("order")
         if order is None:
-            order, kept, shared = _untag_plan(ctx, grant, tags, parents, inspect=inspect,
-                                             prior=tag_plan, protected=protected)
-            images = left["images"] = {image: parent for image, parent in images.items() if image not in kept}
-            tags = left["tags"] = [tag for tag, _, _ in order]
+            order, _, shared = _untag_plan(ctx, grant, tags, parents, inspect=inspect_topology,
+                                          prior=tag_plan, protected=protected)
             current = {(tag, image_id) for tag, image_id, _ in order}
             previous = [item for item in tag_plan if (item[0], item[1]) not in current]
             left["tag_plan"] = previous + order
@@ -706,6 +726,8 @@ def _retry_images(ctx, grant, left, enough, protected):
             retry["peer_ancestors"] = sorted(shared)
             retry["peer_holds"] = sorted(protected & (parents.keys() | tagged | {image for _, image, _ in order}))
             checks.clear()
+        descendants = _retry_descendants(parents, left.get("tag_plan") or order)
+        prefix = image_namespace(grant["grant_id"]) + "/"
         peer_ancestors.update(retry.get("peer_ancestors", ()))
         for _, image_id, ancestors in order:
             if image_id in protected:
@@ -713,44 +735,76 @@ def _retry_images(ctx, grant, left, enough, protected):
         waiting_for = set(retry.get("blocked") or ())
         for index in range(retry.get("next_tag", 0), len(order)):
             tag, image_id, ancestors = order[index]
-            can_untag = image_id not in protected and image_id not in peer_ancestors
-            if image_id in protected and image_id not in peer_ancestors and image_id not in waiting_for:
-                if enough():
-                    raise _ImageRetryBudget
-                can_untag = _other_reference(ctx.docker.image_inspect(tag), tag, image_id)
-            if can_untag and image_id not in waiting_for:
-                if image_id is not None and enough():
-                    raise _ImageRetryBudget
-                if image_id is None or ctx.docker.untag_image(tag):
+            if image_id not in peer_ancestors and image_id not in waiting_for:
+                info = inspect_live(tag)
+                if info is not None and info.get("Id") != image_id:
+                    retry.clear()  # a tag moved; make a plan for its current image first
+                    return False
+                if info is None or any(_outside_namespace(inspect_live(child), prefix)
+                                       for child in descendants.get(image_id, ())):
                     tags = left["tags"] = [remaining for remaining in tags if remaining != tag]
-                else:
-                    waiting_for.update(ancestors)
-                    retry["blocked"] = sorted(waiting_for)
+                elif image_id not in protected or _other_reference(info, tag, image_id):
+                    if enough():
+                        raise _ImageRetryBudget
+                    if ctx.docker.untag_image(tag):
+                        tags = left["tags"] = [remaining for remaining in tags if remaining != tag]
+                        recent.pop(image_id, None)  # losing a tag can also remove its digest or image
+                    else:
+                        waiting_for.update(ancestors)
+                        retry["blocked"] = sorted(waiting_for)
             retry["next_tag"] = index + 1
         retry.clear()
         if tags:
             return False  # refresh names on the next attempt after a refusal
-        retry["peer_holds"] = peer_holds
-        retry["checked"] = checks
-    named = [image_id for image_id in parents if image_id not in protected and _has_names(inspect(image_id))]
-    kept = _with_ancestors(named, parents)
-    ready = {image_id: parent for image_id, parent in (images | peer_wait).items()
-             if image_id not in kept and image_id not in protected and image_id not in peer_ancestors}
-    if not buildcache.adopt(ctx.root, ready, ctx.now()):
+    left["parents"] = parents
+    descendants = _retry_descendants(parents, left.get("tag_plan") or ())
+    _adopt_deferred_images(ctx, left, images, peer_wait, descendants, protected, peer_ancestors, inspect_live)
+    return not left.get("images") and not left.get("peer_wait") and "discovery" not in left
+
+
+def _outside_namespace(info, prefix):
+    if info is None:
         return False
-    left["images"] = {image_id: parent for image_id, parent in images.items()
-                      if image_id in peer_ancestors and image_id not in kept}
-    still_held = {image_id: parent for image_id, parent in peer_wait.items()
-                  if (image_id in protected or image_id in peer_ancestors) and image_id not in kept}
-    if still_held:
-        left["peer_wait"] = still_held
-    else:
-        left.pop("peer_wait", None)
-    if "discovery" in left:
-        left["discovery"]["candidates"] = list(left["images"])
-        left["discovery"].pop("checked", None)
-    retry.clear()
-    return not left["images"] and not still_held and "discovery" not in left
+    return any(not name.startswith(prefix) for name in (info.get("RepoTags") or []) + (info.get("RepoDigests") or []))
+
+
+def _retry_descendants(parents, tag_plan):
+    """Images that may still hold each recorded ancestor, including images whose own tag is gone."""
+    descendants = {}
+    for image_id, ancestors in [(i, _ancestors_of((i,), parents)) for i in parents] + [
+            (image_id, ancestors) for _, image_id, ancestors in tag_plan if image_id is not None]:
+        for ancestor in ancestors:
+            if image_id != ancestor:
+                descendants.setdefault(ancestor, set()).add(image_id)
+    return {image_id: sorted(children) for image_id, children in descendants.items()}
+
+
+def _adopt_deferred_images(ctx, left, images, peer_wait, descendants, protected, peer_ancestors, inspect_live):
+    """Commit the independently checked work even when a later family spends the budget."""
+    ready, completed = {}, protected.intersection(images)
+    held = protected | peer_ancestors
+    pending = images | peer_wait
+    try:
+        for image_id in sorted(pending, key=lambda i: len(descendants.get(i, ()))):
+            if image_id in completed:
+                continue
+            family = (image_id, *descendants.get(image_id, ()))
+            if any(_has_names(inspect_live(member)) for member in family if member not in held):
+                completed.add(image_id)
+            elif image_id not in held:
+                ready[image_id] = pending[image_id]
+    finally:
+        if ready and buildcache.adopt(ctx.root, ready, ctx.now()):
+            completed.update(ready)
+        left["images"] = {image_id: parent for image_id, parent in images.items() if image_id not in completed}
+        still_held = {image_id: parent for image_id, parent in peer_wait.items() if image_id not in completed}
+        if still_held:
+            left["peer_wait"] = still_held
+        else:
+            left.pop("peer_wait", None)
+        if "discovery" in left:
+            left["discovery"]["candidates"] = list(left["images"])
+            left["discovery"].pop("checked", None)
 
 
 def _discover_deferred_images(ctx, grant, left, enough, protected):
@@ -770,6 +824,8 @@ def _discover_deferred_images(ctx, grant, left, enough, protected):
             if enough():
                 raise _ImageRetryBudget
             inventory[image_id] = _deferred_image(ctx, grant, image_id)
+            if enough():
+                raise _ImageInspectBudget
     parents, left["images"] = _deferred_images(inventory, protected, buildcache.read(ctx.root).keys())
     # Keep links from peer-held children already examined in a previous pass.
     left["parents"] = {**(left.get("parents") or {}), **parents}
@@ -1473,6 +1529,7 @@ def _gc_image_turns(ctx, now, left, enough):
     turns = sorted([*left, _CACHE_TURN])
     start = bisect.bisect_right(turns, previous)
     last, report = None, None
+    inspect_budget_deferred = 0
     try:
         for turn in turns[start:] + turns[:start]:
             if enough():
@@ -1482,12 +1539,17 @@ def _gc_image_turns(ctx, now, left, enough):
                 report = _reclaim_old_cache(ctx, now, enough)
             else:
                 with contextlib.suppress(ProgonError, OSError):  # its record keeps it; the others go on
-                    _take_left(ctx, turn, enough)
+                    if _take_left(ctx, turn, enough):
+                        inspect_budget_deferred += 1
     finally:
         if last is not None and last != previous:
             with contextlib.suppress(OSError):
                 store.write_json(cursor, last)
-    return report if report is not None else {"removed": 0, "kept": len(buildcache.read(ctx.root))}
+    if report is None:
+        report = {"removed": 0, "kept": len(buildcache.read(ctx.root))}
+    if inspect_budget_deferred:
+        report["inspect_budget_deferred"] = inspect_budget_deferred
+    return report
 
 
 def _reclaim_old_cache(ctx, now, enough):

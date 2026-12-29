@@ -629,6 +629,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: periodic cleanup of derived BuildKit images proceeds using verified usage marks even when the daemon's image catalog is slow. (progon-701)
 - Fixed: cleanup of older deferred image records preserves ancestry after it removes a shared descendant's local tag. (progon-517)
 - Fixed: the original grant can reclaim a shared descendant that survives removal of its last peer tag. (progon-518)
+- Fixed: resumed image cleanup rechecks tags and digests before touching their ancestors. (progon-467)
 
 ### 0.24.0 - 2026-12-28
 

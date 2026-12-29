@@ -362,6 +362,65 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn(step, self.site.docker.images)
         self.assertNotIn("images_left", self.site.stored(self.grant))
 
+    def test_interrupted_untag_keeps_ancestors_of_a_descendant_named_between_passes(self):
+        tags, step = self.stacked_builds()
+        docker = self.site.docker
+        child = docker.images[tags[1]]
+        with imagestore.hold(self.site.image_store / "builds.lock", shared=True):
+            self.site.ok(self.site.call("release", *self.cred))
+
+        untag = docker.untag_image
+
+        def untag_then_yield(tag):
+            result = untag(tag)
+            if tag == tags[1]:
+                docker.images[child["Id"]] = child
+                self.site.clock.advance(buildcache.GC_SECONDS)
+            return result
+
+        with mock.patch.object(docker, "untag_image", side_effect=untag_then_yield):
+            self.site.ok(self.site.call("gc"))
+        self.assertIsNone(docker.image_inspect(tags[1]))
+        self.assertIsNotNone(docker.image_inspect(tags[0]))
+        digest = "team/retained@sha256:" + "8" * 64
+        docker.images[digest] = child
+
+        for _ in range(2):
+            self.site.ok(self.site.call("gc"))
+        for ref in (digest, tags[0], step):
+            self.assertIsNotNone(docker.image_inspect(ref), ref)
+
+    def test_interrupted_adoption_rechecks_a_digest_that_disappeared_between_passes(self):
+        tags, step = self.stacked_builds()
+        docker = self.site.docker
+        child = docker.images[tags[1]]
+        base = docker.images[tags[0]]
+        with imagestore.hold(self.site.image_store / "builds.lock", shared=True):
+            self.site.ok(self.site.call("release", *self.cred))
+        for tag, image in zip(tags, (base, child), strict=True):
+            docker.images[image["Id"]] = docker.images.pop(tag)
+        digest = "team/temporary@sha256:" + "8" * 64
+        docker.images[digest] = child
+        record = self.site.stored(self.grant)
+        record["images_left"] = {"tags": [], "images": {child["Id"]: step, step: base["Id"], base["Id"]: None}}
+        store.write_grant(self.site.root, record)
+        inspect = docker.image_inspect
+
+        def slow_descendant(ref, stop=None):
+            info = inspect(ref, stop=stop)
+            if ref == child["Id"]:
+                self.site.clock.advance(buildcache.GC_SECONDS)
+            return info
+
+        with mock.patch.object(docker, "image_inspect", side_effect=slow_descendant):
+            self.site.ok(self.site.call("gc"))
+        self.assertIsNotNone(docker.image_inspect(child["Id"]))
+        docker.images.pop(digest)
+        for _ in range(2):
+            self.site.ok(self.site.call("gc"))
+        for ref in (child["Id"], step, base["Id"]):
+            self.assertIsNone(docker.image_inspect(ref), ref)
+
     def refused_tags(self):
         """The stacked builds, released while Docker refuses to untag either; gives their tags and the way back."""
         tags, step = self.stacked_builds()
@@ -507,8 +566,8 @@ class ReleaseTest(unittest.TestCase):
         accept()
         self.site.docker.images["team/app:1"] = self.site.docker.images[tags[1]]
         inspect, untag = self.site.docker.image_inspect, self.site.docker.untag_image
-        self.site.docker.image_inspect = lambda ref: self.site.clock.advance(3) or inspect(ref)
-        self.site.docker.untag_image = lambda tag: self.site.clock.advance(3) or untag(tag)
+        self.site.docker.image_inspect = lambda ref, stop=None: self.site.clock.advance(0.5) or inspect(ref, stop=stop)
+        self.site.docker.untag_image = lambda tag: self.site.clock.advance(1.5) or untag(tag)
 
         for _ in range(3 * (len(tags) + len(independent))):
             started = self.site.clock.now
@@ -521,6 +580,27 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("team/app:1", self.site.docker.images)
         self.assertIn(step, self.site.docker.images)
         self.assertNotIn("images_left", self.site.stored(self.grant))
+
+    def test_gc_reports_a_fresh_inspect_that_spent_the_retry_budget(self):
+        tags, step, accept = self.refused_tags()
+        self.site.ok(self.site.call("release", *self.cred))
+        accept()
+        docker = self.site.docker
+        inspect = docker.image_inspect
+
+        def too_slow(ref, stop=None):
+            self.site.clock.advance(3)
+            return inspect(ref, stop=stop)
+
+        with mock.patch.object(docker, "image_inspect", side_effect=too_slow):
+            for _ in range(5):
+                started = self.site.clock.now
+                report = self.site.ok(self.site.call("gc"))
+                self.assertEqual(self.site.clock.now - started, 3)
+                self.assertEqual(report["build_cache"]["inspect_budget_deferred"], 1)
+        for ref in (*tags, step):
+            self.assertIsNotNone(docker.image_inspect(ref))
+        self.assertEqual(self.untagged, [])
 
     def test_gc_accepts_an_images_left_record_without_a_saved_tag_plan(self):
         tags, _, accept = self.refused_tags()
