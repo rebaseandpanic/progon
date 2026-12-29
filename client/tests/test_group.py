@@ -630,6 +630,7 @@ class GroupCommandTest(unittest.TestCase):
         failure, = json.loads(out)["stages"]
         self.assertEqual((failure["part"], failure["name"], failure["status"]), (2, "collection", "fail"))
         self.assertIn(str(pid), failure["reason"])
+        self.assertEqual(failure["log"], str(self.config.runs_dir / part_id / "progress.log"))
 
     def test_cache_keeps_a_group_that_holds_a_projects_latest_result(self):
         def finish_group(name, when, keys):

@@ -1405,6 +1405,7 @@ class GroupHistoryTest(HistoryCase):
             report = model.read_report(report_file)
             del report["mutation"]["mutants"][0]["id"]
             model.write_report(report_file, report)
+        self.assertEqual(self.marks(accepted), {})
         self.group("demo-gl", [("finished", [numbered(1, "Killed")], T0 + 1)])
         self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-gl")})
 

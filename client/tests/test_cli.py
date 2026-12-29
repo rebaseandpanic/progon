@@ -628,6 +628,23 @@ class ShowIncompleteDataTest(ShowMutationCase):
         self.assertEqual(seen[("counter", "--survived")], ("counter", 3, 8))
 
 
+class ShowOrphanedPartTest(ShowMutationCase):
+    def test_a_part_whose_group_is_gone_keeps_its_filtered_survivors(self):
+        survivors = [mutant("x", "Survived", file="left.go"), mutant("y", "Survived", file="right.go")]
+        mutation = model.new_mutation("t", survivors, model.COMPLETE, "final")
+        part = mutation_run(self.config, "demo-gone-p1", mutation)
+        path = part / "plan.json"
+        store.write_json(path, dict(store.read_json(path), group={"id": "demo-gone", "part": 1}))
+
+        payload = json.loads(self.show(part.name, "--survived", "left.go", "--json"))
+        self.assertEqual(payload["completeness"], "complete")
+        self.assertEqual([row["id"] for row in payload["mutants"]], ["x"])
+
+        text = self.show(part.name, "--survived", "left.go")
+        self.assertIn("left.go", text)
+        self.assertNotIn("right.go", text)
+
+
 class ShowNewSurvivorsTest(ShowMutationCase):
     """--new: each survivor new, known, or with nothing to compare against the previous finished run."""
 
