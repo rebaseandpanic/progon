@@ -159,6 +159,7 @@ def _observed_lines(history, local, checksums, requested):
     """Use one plan per requested span, so a mutant crossing a historical join cannot be missed."""
     from ..estimate import HISTORY
     weights, crossing, timings, inclusive_timings = {}, {}, [], []
+    legacy_counts = Counter()
     overhead, census_size = 0, 0
     missing = {(path, first, last) for path, spans in requested.items() for first, last in spans}
     for checked, sample in enumerate(history, 1):
@@ -168,12 +169,16 @@ def _observed_lines(history, local, checksums, requested):
             matching = {path: spans for path, spans in (selected or {}).items()
                         if path in checksums and checksums[path] == previous.get(path)}
             if matching and timing is not None:
-                # The two timing bases have independent windows. The newest separated sample supplies setup.
-                samples = inclusive_timings if setup is None else timings
-                if len(samples) < HISTORY:
-                    if setup is not None and not timings:
+                # Legacy projections cannot displace legacy measurements that can anchor a phase timing.
+                if setup is None:
+                    projection = timing.projected_rate is not None
+                    if legacy_counts[projection] < HISTORY:
+                        legacy_counts[projection] += 1
+                        inclusive_timings.append(timing)
+                elif len(timings) < HISTORY:
+                    if not timings:
                         overhead = setup
-                    samples.append(timing)
+                    timings.append(timing)
             covered = {(path, first, last) for path, first, last in missing
                        if any(a <= first <= last <= b for a, b in matching.get(path, ()))}
             for path, first, last in covered:
@@ -191,7 +196,7 @@ def _observed_lines(history, local, checksums, requested):
                 break
             if len(timings) == HISTORY:
                 reference_size, reference_fraction, _ = max(map(_timing_rank, timings))
-                if len(inclusive_timings) == HISTORY or (reference_fraction == 1 and reference_size >= census_size):
+                if legacy_counts[False] == HISTORY or (reference_fraction == 1 and reference_size >= census_size):
                     break
     if missing:
         return {}, {}, [], [], 0, 0
@@ -204,8 +209,9 @@ def _timing_rank(timing):
 
 def _representative_rate(timings, inclusive_timings, overhead, census_size):
     """Return the census rate, number of supporting samples and estimate for one scheduled mutant."""
+    from ..estimate import HISTORY
     if not timings:
-        timings, inclusive_timings = inclusive_timings, []
+        timings, inclusive_timings = inclusive_timings[:HISTORY], []
     if not timings:
         return None, 0, None
     reference_timing = max(timings, key=_timing_rank)

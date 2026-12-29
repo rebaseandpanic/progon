@@ -665,6 +665,27 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(plan.grouped)
         self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
 
+    def test_stryker_legacy_budget_projections_do_not_hide_an_older_measurement(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-measured", source, ["Killed"] * 100, 1000)
+        for index in range(5):
+            self.stryker_history(f"b-legacy-projection-{index}", source, ["Pending"] * 100,
+                                 110, budget=(35, None))
+
+        # Without any separated timings, the five newest projections still give the fallback rate.
+        fallback = self.stryker_plan(source, 1800)
+        self.assertEqual([work["weight"] for work in fallback.works], [25, 25, 25, 25])
+
+        self.stryker_history("c-phase", source, ["Killed"] + ["Pending"] * 99,
+                             160, phase_timing=(100, 60))
+
+        # The older run measured all 100 mutants. After setup, its time estimates
+        # the 99 unmeasured mutants at 9 s each, leaving the full selection in one part.
+        plan = self.stryker_plan(source, 1800)
+        self.assertFalse(plan.grouped)
+        self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
+
     def test_stryker_looks_for_a_broader_legacy_reference_after_small_complete_phases(self):
         source = self.root / "large.ts"
         for small_runs in (1, 4):

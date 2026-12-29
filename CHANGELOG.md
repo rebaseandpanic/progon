@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: legacy StrykerJS budget refusals no longer crowd out measured legacy timings that can supplement separate phase timings. (progon-806)
 - Added: StrykerJS budget refusals expose the recommended split count or timeout increase in the JSON report. (progon-803)
 - Fixed: StrykerJS split sizing distributes the projected cost of scheduled tests over the full mutant plan, so uncovered mutants do not inflate the estimate. (progon-796)
 - Fixed: a complete StrykerJS phase timing for a small range can use a broader complete legacy measurement to estimate a larger selection. (progon-795)
