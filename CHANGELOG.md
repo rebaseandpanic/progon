@@ -630,6 +630,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 - Fixed: cleanup of older deferred image records preserves ancestry after it removes a shared descendant's local tag. (progon-517)
 - Fixed: the original grant can reclaim a shared descendant that survives removal of its last peer tag. (progon-518)
 - Fixed: resumed image cleanup rechecks tags and digests before touching their ancestors. (progon-467)
+- Fixed: later GC passes can reclaim earlier steps of an unrecorded classic build as they become dangling. (progon-468)
 
 ### 0.24.0 - 2026-12-28
 

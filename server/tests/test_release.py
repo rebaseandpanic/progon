@@ -1112,6 +1112,36 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(ids & {final, grant_step, side_step["Id"], side_head["Id"]}, {side_step["Id"]})
         self.assertIn(run_step, ids)
 
+    def test_gc_follows_newly_dangling_legacy_heads_without_reclaiming_shared_parents(self):
+        for hold in (None, "other-child", "peer", "deferred"):
+            with self.subTest(hold=hold):
+                self.setUp()
+                docker = self.site.docker
+                docker.parent_with_child_refused = False
+                base, middle, head = ("sha256:" + digit * 64 for digit in "678")
+                for image_id, parent in ((base, None), (middle, base), (head, middle)):
+                    docker.images[image_id] = {"Id": image_id, "Parent": parent,
+                                               "Config": {"Labels": dict(self.labels)}}
+                if hold == "other-child":
+                    docker.images["team/retained:1"] = {"Id": "sha256:" + "9" * 64, "Parent": base, "Config": {}}
+                if hold == "peer":
+                    peer = Site(self, toml=self.site.toml)
+                    peer.docker = docker
+                    peer.ok(peer.call("gc"))
+                    buildcache.write(peer.root, {base: {"parent": None, "used_at": peer.clock.now}})
+                write_job(self.site.root, "a" * 24, self.gid, state="failed", kind="build")
+                fence = (imagestore.hold(self.site.image_store / "builds.lock", shared=True)
+                         if hold == "deferred" else contextlib.nullcontext())
+                with fence:
+                    self.site.ok(self.site.call("release", *self.cred))
+
+                for _ in range(7):
+                    self.site.ok(self.site.call("gc"))
+                self.assertIsNone(docker.image_inspect(head))
+                self.assertIsNone(docker.image_inspect(middle))
+                self.assertEqual(docker.image_inspect(base) is not None, hold in ("other-child", "peer"))
+                self.assertNotIn("images_left", self.site.stored(self.grant))
+
     def test_legacy_cleanup_leaves_images_recorded_by_another_root(self):
         imagestore.bind(config.load(self.site.root), self.site.docker)
         final, grant_step, _ = self.grant_build()

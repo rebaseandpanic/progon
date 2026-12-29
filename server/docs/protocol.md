@@ -2006,6 +2006,9 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   `discovery.retry_at` to wait 300 seconds after a failure while continuing the known work. A failed listing,
   unreadable registry or ambiguous peer record is
   recorded as an `image_list_failed` diagnostics event and does not fail the cleanup.
+  For a legacy head found only by label, the grant records its parent as a follow-up candidate. Once the head is
+  no longer waiting for removal, a later shared listing must also report the parent as dangling before it can
+  enter cleanup. A parent with another child or a recorded peer owner is kept.
   Children go first, tags too: of two tagged images of the grant, one made from the other, the upper one's tag goes
   before the lower one's, which stays while the upper is refused, and for good when something outside the namespace
   names the upper one. This ordering follows parent links through unlabelled steps and loaded images.

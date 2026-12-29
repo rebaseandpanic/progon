@@ -391,12 +391,12 @@ def _cleanup_images_now(ctx, grant, label, tags, own, known, cached):
 def _legacy_steps(ctx, grant, label, own, protected):
     try:
         listed = ctx.docker.list_dangling_images([label])
-        if listed:
-            return _merged(own, [image_id for image_id in listed if image_id not in protected])
+        excluded = set(own).union(protected)
+        heads = [image_id for image_id in listed if image_id not in excluded]
+        return own + heads, set(heads)
     except (OSError, ValueError, ProgonError) as exc:
         grants.record(ctx, grant, "image_list_failed", str(exc)[:80], "image_list_failed")
         return None
-    return own
 
 
 def _deferred_image(ctx, grant, image_id):
@@ -438,14 +438,14 @@ def _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected, c
             tags_left.append(tag)
             waiting_for.update(under)  # what a refused image was built on waits with it
             grants.record(ctx, grant, "image_remove_failed", tag[:80], "image_remove_failed")
-    discovery_pending = False
+    discovery_pending, legacy = False, set()
     if not known:
         check()
         listed = _legacy_steps(ctx, grant, label, own, cached.keys())
         if listed is None:
             discovery_pending = True
         else:
-            own = listed
+            own, legacy = listed
     done, kept, refused, parents = set(), set(), {}, {}
     owned, permanent, peer_wait = set(), set(), {}
     live, waiting = {}, set()  # `waiting`: the grant's own images that only a tag of its own, refused above, names
@@ -514,7 +514,8 @@ def _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected, c
     retryable = (owned & peer_ancestors) - _with_ancestors(permanent, parents)
     pending = retryable | ((live.keys() | below) - held)
     images_left = [i for i in own if i in pending and i not in done]
-    if tags_left or images_left or peer_wait or discovery_pending:
+    legacy_heads = {i: parents[i] for i in legacy if parents.get(i) and (i in done or i in pending)}
+    if tags_left or images_left or peer_wait or discovery_pending or legacy_heads:
         grant["images_left"] = {"tags": tags_left, "images": {i: parents.get(i) for i in images_left},
                                 "incomplete": not known}
         if discovery_pending:
@@ -523,6 +524,8 @@ def _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected, c
             grant["images_left"]["parents"] = parents
         if peer_wait:
             grant["images_left"]["peer_wait"] = peer_wait
+        if legacy_heads:
+            grant["images_left"]["legacy_heads"] = legacy_heads
         if tags_left:
             grant["images_left"]["tag_plan"] = [item for item in order if item[0] in tags_left]
     else:
@@ -759,7 +762,7 @@ def _retry_images(ctx, grant, left, enough, protected):
     left["parents"] = parents
     descendants = _retry_descendants(parents, left.get("tag_plan") or ())
     _adopt_deferred_images(ctx, left, images, peer_wait, descendants, protected, peer_ancestors, inspect_live)
-    return not left.get("images") and not left.get("peer_wait") and "discovery" not in left
+    return not any(left.get(key) for key in ("images", "peer_wait", "discovery", "legacy_heads"))
 
 
 def _outside_namespace(info, prefix):
@@ -835,6 +838,10 @@ def _discover_deferred_images(ctx, grant, left, enough, protected):
         left["peer_wait"] = {**(left.get("peer_wait") or {}), **peer_wait}
         for image_id in peer_wait:
             left["images"].pop(image_id, None)
+    legacy_heads = {image_id: parents[image_id] for image_id in discovery.get("legacy", ())
+                    if image_id in left["images"] and image_id not in protected and parents.get(image_id)}
+    if legacy_heads:
+        left["legacy_heads"] = {**(left.get("legacy_heads") or {}), **legacy_heads}
     if discovery.get("listed"):
         del left["discovery"]
 
@@ -1309,18 +1316,27 @@ def _dangling_grant_images(ctx):
 
 
 def _refresh_legacy_image_lists(ctx, now, grants_left):
-    """Retry the missing inventories together, without holding the preparation or shared builder lock."""
+    """Find missing heads and newly exposed parents in one inventory outside the builder locks."""
     path = store.state_dir(ctx.root) / "grant-image-recovery.lock"
     with imagestore.attempt(path, shared=False) as free:
         if not free:
             return
-        due = []
+        due, cached = {}, None
         for gid in grants_left:
             with contextlib.suppress(OSError, ValueError, ProgonError):
                 grant = store.read_grant(ctx.root, gid)
-                discovery = ((grant or {}).get("images_left") or {}).get("discovery")
-                if discovery is not None and not discovery.get("listed") and now >= discovery.get("retry_at", 0):
-                    due.append(gid)
+                left = (grant or {}).get("images_left") or {}
+                discovery = left.get("discovery") or {}
+                initial = bool(discovery and not discovery.get("listed") and now >= discovery.get("retry_at", 0))
+                heads = left.get("legacy_heads") or {}
+                ready = {}
+                if heads and now >= left.get("legacy_retry_at", 0):
+                    if cached is None:
+                        cached = buildcache.read(ctx.root)
+                    pending = cached.keys() | (left.get("images") or {}).keys() | (left.get("peer_wait") or {}).keys()
+                    ready = {image_id: parent for image_id, parent in heads.items() if image_id not in pending}
+                if initial or ready:
+                    due[gid] = (initial, ready)
         if not due:
             return
         found = {gid: [] for gid in due}
@@ -1331,21 +1347,35 @@ def _refresh_legacy_image_lists(ctx, now, grants_left):
                     found[gid].append(image_id)
         except (OSError, ValueError, ProgonError) as exc:
             failure = str(exc)[:80]
-        for gid in due:
+        for gid, (initial, ready) in due.items():
             with contextlib.suppress(OSError, ValueError, ProgonError), store.grant_lock(ctx.root, gid):
                 grant = store.read_grant(ctx.root, gid)
                 left = (grant or {}).get("images_left") or {}
-                discovery = left.get("discovery")
-                if discovery is None or discovery.get("listed"):
+                discovery = left.get("discovery") or {}
+                initial = initial and discovery and not discovery.get("listed")
+                heads = left.get("legacy_heads") or {}
+                ready = {image_id: parent for image_id, parent in ready.items() if heads.get(image_id) == parent}
+                if not initial and not ready:
                     continue
                 if failure is not None:
-                    discovery["retry_at"] = now + _IMAGE_LIST_RETRY_INTERVAL
+                    if initial:
+                        discovery["retry_at"] = now + _IMAGE_LIST_RETRY_INTERVAL
+                    if ready:
+                        left["legacy_retry_at"] = now + _IMAGE_LIST_RETRY_INTERVAL
                     grants.record(ctx, grant, "image_list_failed", failure, "image_list_failed")
                 else:
-                    discovery.update(candidates=_merged(discovery["candidates"], found[gid]), listed=True)
-                    discovery.pop("retry_at", None)
-                    discovery.pop("checked", None)
-                    left.pop("retry", None)
+                    parents = set(ready.values())
+                    candidates = found[gid] if initial else [image_id for image_id in found[gid] if image_id in parents]
+                    if candidates or initial:
+                        known = set(discovery.get("candidates", ())) | (left.get("images") or {}).keys()
+                        legacy = [image_id for image_id in candidates if image_id not in known]
+                        left["discovery"] = {"candidates": _merged(discovery.get("candidates", ()), candidates),
+                                             "legacy": _merged(discovery.get("legacy", ()), legacy), "listed": True}
+                        left.pop("retry", None)
+                    if ready:
+                        left.pop("legacy_retry_at", None)
+                        left["legacy_heads"] = {image_id: parent for image_id, parent in heads.items()
+                                                if image_id not in ready}
                 store.write_grant(ctx.root, grant)
 
 
