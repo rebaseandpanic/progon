@@ -393,6 +393,53 @@ class ReleaseTest(unittest.TestCase):
         for ref in (digest, tags[0], step):
             self.assertIsNotNone(docker.image_inspect(ref), ref)
 
+    def test_gc_resumes_with_the_next_sibling_and_rechecks_the_shared_descendant(self):
+        tags, step = self.stacked_builds()
+        site = self.site
+        docker = site.docker
+        child = docker.images[tags[1]]
+        peer = Site(self, toml=site.toml)
+        peer.docker = docker
+        offer = peer.grant()
+        peer_tag = "pg-%s/load:1" % offer["grant_id"][:12]
+        docker.images[peer_tag] = child
+        write_job(peer.root, "a" * 24, offer["grant_id"], state="succeeded", kind="load",
+                  images=[{"id": child["Id"]}])
+        write_job(site.root, "b" * 24, self.gid, state="succeeded", kind="build", seq=2,
+                  image_id=child["Id"], grant_steps=[step], grant_steps_complete=False)
+        siblings = ["pg-%s/extra:%s" % (self.gid[:12], digit) for digit in "45"]
+        for tag, digit in zip(siblings, "45"):
+            docker.images[tag] = {"Id": "sha256:" + digit * 64, "Config": {}}
+        with imagestore.hold(site.image_store / "builds.lock", shared=True):
+            site.ok(site.call("release", *self.cred))
+
+        digest = "team/retained@sha256:" + "8" * 64
+        untag = docker.untag_image
+
+        def yield_after_untag(tag):
+            removed = untag(tag)
+            if tag == tags[1]:
+                docker.images[digest] = child
+            site.clock.advance(buildcache.GC_SECONDS)
+            return removed
+
+        with mock.patch.object(docker, "untag_image", side_effect=yield_after_untag):
+            site.ok(site.call("gc"))
+            self.assertIsNone(docker.image_inspect(tags[1]))
+            for ref in (tags[0], step, peer_tag, *siblings):
+                self.assertIsNotNone(docker.image_inspect(ref), ref)
+
+            site.ok(site.call("gc"))
+            self.assertIsNone(docker.image_inspect(siblings[0]))
+            self.assertIsNotNone(docker.image_inspect(siblings[1]))
+
+        peer.ok(peer.call("release", *peer.cred(offer)))
+        self.assertIsNone(docker.image_inspect(peer_tag))
+        site.ok(site.call("gc"))
+        self.assertIsNone(docker.image_inspect(siblings[1]))
+        for ref in (tags[0], step, digest):
+            self.assertIsNotNone(docker.image_inspect(ref), ref)
+
     def test_deferred_tag_plan_alone_protects_the_ancestor_of_a_named_image(self):
         tags, step = self.stacked_builds()
         site = self.site
