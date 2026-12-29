@@ -372,6 +372,8 @@ Older unittest versions can leave a subtest's parent header on the same line
 as the next test. In an interrupted text report or in live progress, a
 qualified inline header with its own separator identifies the next test.
 A joined standalone header still needs a corroborating docstring.
+If the stream ends without an exit marker or corroboration, the collector
+reports an incomplete test without attributing it to either joined header.
 While a test is open, `Connecting ... ok` could be output or an appended
 result. The same applies when it follows the opening separator on the
 test's own line. A later bare result takes precedence. The next qualified test, an inline

@@ -786,6 +786,7 @@ def parse_stream(text, by_module=False, facts=None):
         sub_parents = set()
         top_level = 0
         candidates = []  # possible results that may instead be output, in stream order
+        unnamed_running = False
         interrupted = exit_code == 124 or (exit_code != 0 and not reported)
         for index, line in enumerate(lines):
             inline_join = False
@@ -830,6 +831,7 @@ def parse_stream(text, by_module=False, facts=None):
                                                             not _starts_test(active, None, details))))
             if next_header or summary:
                 sub_header = sub_open = subtest_parent = None
+                unnamed_running = False
             if candidates and (summary or next_header):
                 remaining = int(summary.group(1)) - top_level - len(sub_parents) if summary else None
                 distinct = {(result, reason) for _, result, reason in candidates}
@@ -850,6 +852,7 @@ def parse_stream(text, by_module=False, facts=None):
             if inline_join and not has_separator:
                 # The join ends the previous opening, but its final header still needs a docstring.
                 open_desc = None
+                unnamed_running = True
                 following = OPEN_RE.match(lines[index + 1]) if index + 1 < len(lines) else None
                 if following and not _starts_test(following.group("desc"), None, details):
                     header = line
@@ -955,11 +958,13 @@ def parse_stream(text, by_module=False, facts=None):
             tests.append(model.new_test(name, status, [suite], message=message, trace=trace, filePath=file_path,
                                         line=line_no, rawStatus=result.split(" ", 1)[0], extra=extra or None))
         _block_end(tests, first_index, file, lines, exit_code, ran=ran, running=running, executed=executed,
-                   lost=(ran - top_level - len(sub_parents)) if ran is not None else 0, by_module=by_module)
+                   lost=(ran - top_level - len(sub_parents)) if ran is not None else 0, by_module=by_module,
+                   unnamed_running=unnamed_running)
     return tests
 
 
-def _block_end(tests, first_index, file, lines, exit_code, ran, running, executed, lost, *, by_module):
+def _block_end(tests, first_index, file, lines, exit_code, ran, running, executed, lost, *, by_module,
+               unnamed_running=False):
     """What a file's tests do not say: lost results, a timeout, a test still running, a file that failed by itself
     or ran no test."""
     output_tail = "\n".join([l for l in lines if l.strip()][-OUTPUT_TAIL_LINES:])
@@ -984,8 +989,9 @@ def _block_end(tests, first_index, file, lines, exit_code, ran, running, execute
             if running:
                 message += " while this test was running"
         tests.append(model.new_test(name, model.FAILED, [file], message=message, rawStatus="timeout", extra=extra))
-    elif running is not None and exit_code is None:
-        tests.append(model.new_test(_short_name(running), model.OTHER, [file], rawStatus="incomplete"))
+    elif exit_code is None and (running is not None or unnamed_running):
+        name = _short_name(running) if running is not None else "(test)"
+        tests.append(model.new_test(name, model.OTHER, [file], rawStatus="incomplete"))
     elif ran is None and exit_code not in (0, None):
         message, trace, file_path, line_no = _file_failure_fields(lines)
         tests.append(model.new_test("(file)", model.FAILED, [file], message=message, trace=trace,

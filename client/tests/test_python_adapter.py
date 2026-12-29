@@ -189,6 +189,20 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                     self.assertEqual([t["status"] for t in results if t["name"] == "m.B"],
                                      [model.PASSED] if expected else [])
 
+    def test_interrupted_legacy_stream_keeps_an_incomplete_join_without_naming_it(self):
+        for earlier, expected_passes in (("", []), ("test_z (m.Z) ... ok\n", ["m.Z"])):
+            with self.subTest(earlier=earlier):
+                stream = f"PROGON-FILE tests\n{earlier}test_a (m.A) ... test_b (m.B)\n"
+
+                *completed, incomplete = parse_stream(stream, by_module=True)
+
+                self.assertEqual([(t["name"], t["status"]) for t in completed],
+                                 [(name, model.PASSED) for name in expected_passes])
+                self.assertEqual((incomplete["name"], incomplete["status"], incomplete["rawStatus"]),
+                                 ("(test)", model.OTHER, "incomplete"))
+                self.assertEqual(incomplete["suite"], ["tests"])
+                self.assertNotIn("key", incomplete.get("extra", {}))
+
     def test_completed_stream_keeps_legacy_header_shaped_output_with_the_open_test(self):
         stream = ("PROGON-FILE tests\ntest_a (m.A) ... worker (pool.main) ... ok\nok\n"
                   "PROGON-EXIT 0\n")
