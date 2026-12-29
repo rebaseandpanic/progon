@@ -715,20 +715,29 @@ def _is_subtest(desc, parent):
             and SUBTEST_SUFFIX_RE.fullmatch(desc, len(parent)) is not None)
 
 
+def _legacy_join(line, header):
+    """A legacy opening followed on the same line by another plausible header."""
+    opened = OPEN_RE.match(line)
+    if opened is None:
+        return None
+    desc = header or opened.group("desc")
+    method = desc.partition(" ")[0]
+    if not HEADER_RE.fullmatch(desc) or desc.endswith("." + method + ")"):
+        return None  # modern unittest puts the subtest on its own line
+    parent = _test_id(desc)
+    if parent is None:
+        return None
+    tail = opened.group("noise")
+    following = OPEN_RE.match(tail)
+    if _qualified_header(following.group("desc") if following else tail):
+        return parent, tail
+    return None
+
+
 def _after_hidden_subtests(line, header, parents):
     """Older unittest versions can append the next test's header without printing the failed subtest."""
-    while opened := OPEN_RE.match(line):
-        desc = header or opened.group("desc")
-        parent = _test_id(desc, parent_only=True)
-        if parent not in parents:
-            break
-        method = desc.split(" ", 1)[0]
-        if desc.endswith("." + method + ")"):
-            break  # modern unittest writes the subtest on its own line
-        tail = opened.group("noise")
-        following = OPEN_RE.match(tail)
-        if not _qualified_header(following.group("desc") if following else tail):
-            break
+    while (joined := _legacy_join(line, header)) and joined[0] in parents:
+        _, tail = joined
         line, header = tail, None
     return line, header
 
@@ -770,9 +779,20 @@ def parse_stream(text, by_module=False, facts=None):
         top_level = 0
         candidates = []  # possible results that may instead be output, in stream order
         failed_subtest_parents = {key.split(" ", 1)[0] for key in details if " " in key}
-        for line in lines:
+        for index, line in enumerate(lines):
             if failed_subtest_parents:
                 line, header = _after_hidden_subtests(line, header, failed_subtest_parents)
+            if exit_code == 124:
+                joined = _legacy_join(line, header)
+                if joined and _qualified_header(joined[1]):
+                    # The timeout can cut off the failure headings that explain this line.
+                    # A docstring line can corroborate the second header, but a bare word cannot.
+                    open_desc = header = sub_header = sub_open = subtest_parent = None
+                    candidates.clear()
+                    following = OPEN_RE.match(lines[index + 1]) if index + 1 < len(lines) else None
+                    if following and not _starts_test(following.group("desc"), None, details):
+                        header = joined[1]
+                    continue
             stripped = line.strip()
             indented = line.startswith((" ", "\t"))
             match = RESULT_RE.match(stripped)

@@ -138,6 +138,21 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                 self.assertEqual((result["name"], result["status"]), ("m.B", status))
                 self.assertEqual(missing["rawStatus"], "count-mismatch")
 
+    def test_timeout_keeps_a_joined_legacy_header_uncertain(self):
+        prefix = "PROGON-FILE tests\ntest_a (m.A) ... test_b (m.B)\n"
+        for following, names, active in (
+                ("Checks a row. ... ok\ntest_c (m.C) ... waiting\n", ["m.B"], "m.C.test_c"),
+                ("ok\n", [], None),
+                ("", [], None)):
+            with self.subTest(following=following):
+                *results, timeout = parse_stream(prefix + following + "PROGON-EXIT 124\n", by_module=True)
+
+                self.assertEqual([(t["name"], t["status"]) for t in results],
+                                 [(name, model.PASSED) for name in names])
+                self.assertEqual([t["extra"] for t in results], [{"unsure": True}] * len(names))
+                self.assertEqual(timeout["rawStatus"], "timeout")
+                self.assertEqual(timeout["extra"].get("lastActiveTest"), active)
+
     def test_modern_subtest_keeps_its_parent_when_output_starts_like_the_next_header(self):
         text = ("PROGON-FILE tests\ntest_a (m.A.test_a) ... test_b (m.B.test_b)\n"
                 "  test_a (m.A.test_a) (i=1) ... FAIL\n"
@@ -863,6 +878,16 @@ class PythonProgressTest(unittest.TestCase):
             "pkg/skipall_test.py": ("0", "0", "1", "1"),
         })
         self.assertEqual(len(failures), 3)
+
+    def test_unittest_live_bare_failure_uses_the_corroborated_joined_legacy_header(self):
+        prefix = b"PROGON-FILE tests\ntest_a (m.C) ... test_b (m.C)\n"
+        for following, expected in ((b"Checks a row. ... waiting\nFAIL\n", ["tests\ttest_b (m.C)"]),
+                                    (b"FAIL\n", [])):
+            with self.subTest(following=following):
+                counts, failures = self.filter(prefix + following + b"PROGON-EXIT 124\n", "unittest")
+
+                self.assertEqual(failures, expected)
+                self.assertEqual(counts["tests"], ("0", str(len(expected)), "0", "1"))
 
     def test_unittest_ellipsis_output_preserves_the_live_failure_name(self):
         for output, following, expected_name, passed in (

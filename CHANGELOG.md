@@ -8,6 +8,8 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: text-only unittest reports and live progress avoid assigning results to the wrong test when legacy headers share a line. (progon-822)
+
 - Fixed: text-only unittest reports discard tentative parent results when subtest output or failure details establish a subtest outcome. (progon-821)
 
 - Fixed: unittest discovery baselines match function-local classes across text-only and recorded results. (progon-818)

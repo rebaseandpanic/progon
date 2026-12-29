@@ -379,6 +379,9 @@ counted by unittest's `Ran N` summary.
 In older unittest output, a failure heading for a subtest can explain a
 following test's header on the same line. The following test keeps its own
 result while the run count still accounts for the missing result line.
+If a timeout interrupts a joined legacy header before those failure
+headings, a following docstring line can support the second description
+with unsure identity. A bare result alone cannot distinguish the two.
 An indented subtest repeats the open parent's description with a message or
 parameters. This also applies to tests in function-local classes. A
 qualified next header ends any pending subtest description. Ellipsis

@@ -52,6 +52,15 @@ function unittest_header(desc, active,    sep, target, suffix, active_target) {
 	return substr(active_target, sep) != suffix || target == substr(active_target, 1, sep - 1) ")"
 }
 
+function unittest_legacy_header(desc,    sep, method, suffix) {
+	sep = index(desc, " (")
+	method = substr(desc, 1, sep - 1)
+	if (method !~ /^[A-Za-z_][A-Za-z0-9_]*$/ || method ~ /^(setUpClass|tearDownClass|setUpModule|tearDownModule)$/)
+		return 0
+	suffix = "." method ")"
+	return unittest_header(desc, "") && substr(desc, length(desc) - length(suffix) + 1) != suffix
+}
+
 # Whether `tail`, what follows the status word `word` on a pytest -v line, ends that line: the reason of a skip or
 # an xfail in parentheses, then the progress (` [ NN%]`, ` [n/m]` or a duration, by console_output_style), each
 # optional.
@@ -170,6 +179,7 @@ mode == "unittest" {
 		suite(current)
 		opened = 0
 		header = ""
+		joined_header = 0
 		writecounts()
 		next
 	}
@@ -181,6 +191,7 @@ mode == "unittest" {
 		current = ""
 		opened = 0
 		header = ""
+		joined_header = 0
 		next
 	}
 	isbare = (opened && $0 ~ /^(ok|FAIL|ERROR|skipped.*|expected failure|unexpected success)$/)
@@ -193,9 +204,12 @@ mode == "unittest" {
 		} else {
 			result = substr($0, RSTART + 5)
 			name = substr($0, 1, RSTART - 1)
+			if (joined_header && !unittest_header(name, ""))
+				name = header
 		}
 		opened = 0
 		header = ""
+		joined_header = 0
 		sub(/^[ \t]+/, "", name)
 		if (result == "ok" || result == "expected failure")
 			pass[s]++
@@ -209,20 +223,34 @@ mode == "unittest" {
 	active = opened ? opened_name : ""
 	if (unittest_header($0, active)) {
 		header = $0
+		joined_header = 0
 		next
 	}
 	if ($0 ~ /^[^ \t]/ && match($0, / \.\.\.( |$)/)) {
 		# the test body wrote on the line of its name: its result comes alone on a later line
 		desc = substr($0, 1, RSTART - 1)
+		tail = substr($0, RSTART + RLENGTH)
 		if (!unittest_header(desc, active)) {
 			if (header != "")
 				desc = header
 			else if (opened && unittest_header(opened_name, ""))
 				next
 		}
+		if (unittest_legacy_header(desc) && unittest_header(tail, "")) {
+			opened = 0
+			header = tail
+			joined_header = 1
+			next
+		}
 		opened = 1
 		opened_name = desc
 		header = ""
+		joined_header = 0
+		next
+	}
+	if (joined_header) {
+		header = ""
+		joined_header = 0
 	}
 }
 
