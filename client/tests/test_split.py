@@ -69,6 +69,16 @@ class PartitionTest(unittest.TestCase):
         with self.assertRaises(UsageError):
             group.partition([("./a", 1), ("./b", 1)], 3)
 
+    def test_zero_weight_units_still_fill_the_requested_parts(self):
+        units = [("covered", 5), ("uncovered-a", 0), ("uncovered-b", 0)]
+
+        parts = group.partition(units, 3)
+
+        self.assertEqual(len(parts), 3)
+        self.assertTrue(all(parts))
+        self.assertCountEqual([target for part in parts for target in part],
+                              ["covered", "uncovered-a", "uncovered-b"])
+
     def test_split_option_takes_a_number(self):
         self.assertEqual(_parse_run_args(["--split", "3", "./a"]), ({"split": 3}, ["./a"]))
         with self.assertRaises(UsageError):

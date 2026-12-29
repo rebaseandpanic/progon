@@ -686,6 +686,19 @@ class PlanTest(unittest.TestCase):
                 self.assertEqual(len(replanned.selections), 19)
                 self.assertEqual(sum(work["weight"] for work in replanned.works), 1000)
 
+    def test_stryker_keeps_explicit_parts_when_only_one_line_can_run_tests(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        run = self.stryker_history("budget-refusal", source, ["Pending"] + ["NoCoverage"] * 99,
+                                   300, budget=(10, 900), budget_mutants=1, original_timeout=1200)
+        self.save_stryker_coverage_inputs(run, source)
+
+        plan = self.stryker_plan(source, 1200, split=2)
+
+        self.assertEqual([work["weight"] for work in plan.works], [50, 50])
+        self.assertCountEqual([target for part in plan.selections for target in part["targets"]],
+                              ["large.ts:1-50", "large.ts:51-100"])
+
     def test_stryker_partial_execution_does_not_charge_uncovered_mutants_for_tests(self):
         source = self.root / "large.ts"
         for index, timed_out in enumerate((True, False)):
