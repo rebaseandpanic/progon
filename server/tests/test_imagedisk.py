@@ -540,6 +540,21 @@ class ProtectionTest(DiskCase):
         self.assertEqual(room.take()["keys"], [first, second])
         self.assertEqual(self.keys_left(), [promised])
 
+    def test_eviction_stops_at_the_discounted_line_with_peer_backing(self):
+        keys = [self.key(index, 4000, 100 + index)[0] for index in range(1, 5)]
+        self.claim(DOCKER_FS, 4000)
+        diskledger.publish(self.bound.path, self.roots[1], "b" * 32, 5000, fs=DOCKER_FS)
+        free = self.free(DOCKER_FS)
+        room = imagedisk.Room(
+            self.bound, self.docker, "a" * 32, PROJECT, 0,
+            statvfs=lambda path: SimpleNamespace(f_bavail=free(), f_frsize=1),
+            device=self.device)
+
+        room.require("docker", self.docker.info["DockerRootDir"], free() + 3000)
+
+        self.assertEqual(room.take()["keys"], keys[:1])
+        self.assertEqual(self.keys_left(), keys[1:])
+
     def test_idle_eligible_images_can_be_evicted_up_to_the_claim_boundary(self):
         busy, _ = self.key(1, 4000, 100)
         spare, _ = self.key(2, 1000, 200)
