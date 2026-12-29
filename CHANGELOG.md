@@ -629,7 +629,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 ### Unreleased
 
 - Fixed: image preflight and watch retry backing measurements when the Docker image directory is missing or temporarily cannot be inspected. (progon-734)
-- Fixed: image-store eviction can remove OCI roots without waiting for Docker filesystem discovery when local data alone backs peer claims. (progon-731)
+- Fixed: image-store candidate selection can take an OCI root before Docker filesystem discovery when local data alone backs peer claims. Folder eviction needs a verified Docker image filesystem when it could otherwise skip a key image. (progon-731)
 - Fixed: image steps keep verified image-store backing when Docker info fails or reaches the inventory deadline. (progon-704)
 - Fixed: image eviction inventories only candidate data on the filesystem that needs space. (progon-703)
 - Fixed: image steps keep completed backing measurements when the Docker images and stored folders are on different filesystems. (progon-680)
