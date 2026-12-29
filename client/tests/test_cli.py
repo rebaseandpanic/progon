@@ -737,9 +737,12 @@ class ShowNewSurvivorsTest(ShowMutationCase):
             "non-text source": {"mutants": [dict(mutant("x", "Killed"), sourceLine=42)]},
             "unhashable replacement": {"mutants": [dict(mutant("x", "Killed"), replacement=[])]},
         }
-        for case, previous in cases.items():
+        documents = {case: json.dumps(dict(report, mutation=previous)) for case, previous in cases.items()}
+        valid = json.dumps(report)
+        documents["excessive nesting"] = valid[:-1] + ', "extra": ' + "[" * 10000 + "0" + "]" * 10000 + "}"
+        for case, encoded in documents.items():
             with self.subTest(case=case):
-                model.write_report(path, dict(report, mutation=previous))
+                path.write_text(encoded)
                 document = json.loads(self.show("demo-mutation-2", "--survived", "--new", "--json"))
 
                 self.assertEqual(document["compared_with"], "demo-mutation-1")
