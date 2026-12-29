@@ -537,6 +537,26 @@ class PlanTest(unittest.TestCase):
                 plan = self.stryker_plan(source, 1800)
                 self.assertEqual([work["weight"] for work in plan.works], [5, 5])
 
+    def test_stryker_auto_uses_valid_fractional_execution_or_the_legacy_stage_time(self):
+        source = self.root / "large.ts"
+        for index, (setup, execution, parts) in enumerate((
+            (-0.5, 0.5, 3),
+            (0, 0.5, 1),
+            (80, 0, 3),
+            (80, -1, 3),
+            (80, "0.5", 3),
+        )):
+            with self.subTest(setup=setup, execution=execution):
+                # Each example is a distinct source revision with ten mutants. A 140 s legacy
+                # test stage needs three runs at a 60 s target per part. A 0.5 s execution fits in one.
+                source.write_text(f"x += {index};\n" * 10)
+                self.stryker_history(f"sample-{index}", source, ["Killed"] * 10, 3000, test_seconds=140,
+                                     phase_timing=(setup, execution))
+
+                plan = self.stryker_plan(source, 100)
+                self.assertEqual(len(plan.selections), parts)
+                self.assertEqual(sum(work["weight"] for work in plan.works), 10)
+
     def test_stryker_auto_preserves_files_missing_from_the_previous_mutant_plan(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)
