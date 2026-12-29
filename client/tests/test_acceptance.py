@@ -1097,7 +1097,7 @@ class KeptEvidenceTest(HistoryCase):
     def evidence_file(self):
         return acceptance.evidence_path(self.runs.home, "demo", "mutation")
 
-    def test_a_damaged_report_marks_a_survivors_history_even_after_retirement(self):
+    def test_a_damaged_report_marks_a_survivors_history(self):
         survivor = numbered(1)
         form = acceptance.canonical(survivor, context(), ORIGINS)
         accepted = dict(dated(1, T0), fingerprint=form, reason="equivalent", run="demo-now",
@@ -1126,11 +1126,17 @@ class KeptEvidenceTest(HistoryCase):
                     (broken / "plan.json").rename(broken / "old-plan.json")
                 shown = shown_acceptance()
                 self.assertEqual((shown["entry"], shown["state"], shown["mark"]), (accepted["id"], "review", expected))
-                self.assertTrue(self.keep("run", broken))
                 retired = self.runs.root / broken.name
-                broken.rename(retired)
-                self.assertEqual(shown_acceptance()["mark"], expected)
-                self.evidence_file().rename(retired / "evidence.json")
+                if "completeness" in mutation:
+                    with self.assertRaises(ValueError):
+                        self.keep("run", broken)
+                    self.assertFalse(self.evidence_file().exists())
+                    broken.rename(retired)
+                else:
+                    self.assertTrue(self.keep("run", broken))
+                    broken.rename(retired)
+                    self.assertEqual(shown_acceptance()["mark"], expected)
+                    self.evidence_file().rename(retired / "evidence.json")
 
     def test_a_kill_and_an_unverifiable_run_tell_the_same_once_their_runs_are_gone(self):
         killed, unsure = dated(1, T0), dated(2, T0)
@@ -1270,8 +1276,8 @@ class KeptEvidenceTest(HistoryCase):
         bare = self.finished_run("demo-o", T0 + 20, [dict(numbered(1, "Survived"), fingerprint=None)])
         real = acceptance._part_evidence
 
-        def read_then_removed(run_dir, status, memo=None):
-            real(run_dir, status, memo)
+        def read_then_removed(run_dir, status, memo=None, *, retiring=False):
+            real(run_dir, status, memo, retiring=retiring)
             shutil.rmtree(run_dir)
             return [], set(), True  # what a read that lost the files meanwhile sees
 
