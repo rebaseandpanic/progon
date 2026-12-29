@@ -418,8 +418,8 @@ class Room:
         return required + min(discount, max(0, claims - backing))
 
     def _measure_backing(self, fs, stop):
-        """Retry one transient inventory failure before falling back to zero verified backing."""
-        for _ in range(2):
+        """Retry one transient failure before relying on only verified image-store backing or zero."""
+        for attempt in range(2):
             if stop():
                 break
             deadline = self.monotonic() + WATCH_SECONDS
@@ -429,7 +429,7 @@ class Room:
 
             try:
                 backing = evictable(self.bound, self.docker, self.device, fs, stop=stop_inventory, sleep=self.sleep,
-                                    image_directory=self.image_directory, allow_unresolved_docker=True)
+                                    image_directory=self.image_directory, allow_unresolved_docker=attempt == 1)
                 # The local deadline bounds an unfinished inventory. Keep a complete result unless externally stopped.
                 imagestore.check_stop(stop)
                 return backing

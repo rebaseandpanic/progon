@@ -1043,6 +1043,19 @@ class StepsTest(DiskCase):
                                   side_effect=ProgonError("docker_unavailable", "disk usage unavailable")):
             self.assertEqual(watch(), imagedisk.DISK_FULL)
 
+    def test_watch_retries_daemon_info_to_find_backing_on_a_shared_filesystem(self):
+        self.key(1, 3000, 100)
+        peer, gid = self.roots[1], "b" * 32
+        self.reserve(peer, gid, STORE_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 3000)
+        room = self.room(self.free(STORE_FS)() - 1500)
+        watch = room.watch(imagestore.never, [("store", self.bound.path)])
+        shared = dict(self.docker.info, DockerRootDir=str(self.bound.path))
+        transient = ProgonError("docker_unavailable", "daemon info unavailable")
+
+        with mock.patch.object(self.docker, "daemon_info", side_effect=[transient, shared]):
+            self.assertIsNone(watch())
+
     def test_watch_preserves_cancellation_before_the_backing_inventory_starts(self):
         self.key(1, 3000, 100)
         peer = self.roots[1]
