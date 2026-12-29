@@ -308,28 +308,41 @@ class GroupCommandTest(unittest.TestCase):
 
     def test_a_group_with_a_structurally_damaged_report_notifies_with_both_results(self):
         notified = self.record_notifications()
+        cases = ({"results": None}, {"stages": [None]}, {"stages": [{"status": "fail"}]},
+                 {"mutation": {"mutants": [{}]}},
+                 {"mutation": {"completeness": "complete", "mutants": [{"id": "1", "status": "invalid"}]}})
+        for damage in cases:
+            with self.subTest(damage=damage):
+                notified.write_text("")
 
-        def finish(config, run_dir):
-            plan = store.read_json(run_dir / "plan.json")
-            report = model.new_report({"run_id": run_dir.name})
-            if plan["project"] == "api":
-                del report["results"]
-            else:
-                report["results"]["tests"].append(model.new_test("ran", model.PASSED, []))
-            model.write_report(run_dir / "report.json", report)
-            store.update_state(run_dir, status="finished")
-            if plan["project"] == "main":
-                orchestrate._notify(config, run_dir, plan, 0)
+                def finish(config, run_dir):
+                    plan = store.read_json(run_dir / "plan.json")
+                    report = model.new_report({"run_id": run_dir.name})
+                    if plan["project"] == "api":
+                        report.update(damage)
+                    else:
+                        report["results"]["tests"].append(model.new_test("ran", model.PASSED, []))
+                    model.write_report(run_dir / "report.json", report)
+                    store.update_state(run_dir, status="finished")
+                    if plan["project"] == "main":
+                        orchestrate._notify(config, run_dir, plan, 0)
 
-        with mock.patch("progon.orchestrate.start_background", side_effect=finish):
-            code, out, err = self.run_cli("--group", "--background", "--part", "api", "unit",
-                                          "--part", "main", "integration")
-        self.assertEqual(code, 0, out + err)
-        code, out, err = self.run_cli("status", "last", "--json")
-        self.assertEqual(code, 0, out + err)
-        status = json.loads(out)
-        self.assertEqual(notified.read_text().splitlines(), [status["group_id"] + " 2"])
-        self.assertEqual([part["exit"] for part in status["parts"]], [2, 0])
+                with mock.patch("progon.orchestrate.start_background", side_effect=finish):
+                    code, out, err = self.run_cli("--group", "--background", "--part", "api", "unit",
+                                                  "--part", "main", "integration")
+                self.assertEqual(code, 0, out + err)
+                code, out, err = self.run_cli("status", "last", "--json")
+                self.assertEqual(code, 0, out + err)
+                status = json.loads(out)
+                group_id = status["group_id"]
+                self.assertEqual(notified.read_text().splitlines(), [group_id + " 2"])
+                self.assertEqual([part["exit"] for part in status["parts"]], [2, 0])
+                code, out, err = self.run_cli("wait", group_id)
+                self.assertEqual(code, 2, out + err)
+                code, out, err = self.run_cli("show", group_id, "--failed", "--json")
+                self.assertEqual(code, 0, out + err)
+                failure, = json.loads(out)["stages"]
+                self.assertEqual((failure["part"], failure["name"], failure["status"]), (1, "collection", "fail"))
 
     def cached_wait_group(self, second_state):
         group_id = "group-run-cached"
