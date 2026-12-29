@@ -2813,6 +2813,18 @@ class StrykerJsEventsTest(StrykerJsEventsCase):
                 self.assertEqual((mutation.get("mutation_setup_seconds"), mutation.get("mutation_execution_seconds")),
                                  expected)
 
+    def test_completed_report_does_not_time_execution_through_a_later_stop(self):
+        out, export = self.run_dir(report=True)
+        (out / "mutation-timing.json").write_text('{"setup": 800, "started": 1800.5}')
+        stop = out.parent / "progon" / "stop.txt"
+        stop.parent.mkdir()
+        stop.write_text("2000\trunning\n")
+
+        mutation = self.collect(out, export, dict(SJS_SELECTION, budget_plugins=[]))
+
+        self.assertNotIn("mutation_setup_seconds", mutation)
+        self.assertNotIn("mutation_execution_seconds", mutation)
+
     def test_interruption_reports_a_late_outcome_without_carrying_it_into_the_retry(self):
         out, export = self.run_dir("cancel", drop=["00025-onMutantTested.json", "00026-onMutantTested.json"])
         results, run_dir = out.parent, out.parent.parent
