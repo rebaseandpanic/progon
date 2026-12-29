@@ -937,8 +937,8 @@ def _discover_deferred_images(ctx, grant, left, enough, protected):
                  and (inventory[image_id][2] or image_id in shared_ancestors)}
     if peer_wait:
         left["peer_wait"] = {**(left.get("peer_wait") or {}), **peer_wait}
-        for image_id in peer_wait:
-            left["images"].pop(image_id, None)
+    for image_id in left.get("peer_wait") or {}:
+        left["images"].pop(image_id, None)
     legacy_heads = {image_id: parents[image_id] for image_id in discovery.get("legacy", ())
                     if image_id in left["images"] and image_id not in protected and parents.get(image_id)}
     if legacy_heads:

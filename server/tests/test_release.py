@@ -1986,11 +1986,16 @@ class ReleaseTest(unittest.TestCase):
                     self.assertIsNone(docker.image_inspect(ref), ref)
 
     def test_interrupted_release_remembers_a_descendant_after_untagging_it(self):
-        for external in (False, True):
-            with self.subTest(external=external):
+        for external, gc_before_peer in ((False, False), (True, False), (False, True), (True, True)):
+            with self.subTest(external=external, gc_before_peer=gc_before_peer):
                 self.setUp()
                 tags, step = self.stacked_builds()
                 docker = self.site.docker
+                lower = tags[0]
+                if gc_before_peer:
+                    base = docker.images.pop(lower)
+                    lower = base["Id"]
+                    docker.images[lower] = base
                 child = docker.images[tags[1]]
                 child_id = child["Id"]
                 write_job(self.site.root, "b" * 24, self.gid, state="succeeded", kind="build", seq=2,
@@ -2016,16 +2021,19 @@ class ReleaseTest(unittest.TestCase):
                 with mock.patch.object(docker, "untag_image", side_effect=stop_after_untag):
                     self.site.ok(self.site.call("release", *self.cred))
                 self.assertIsNone(docker.image_inspect(tags[1]))
-                self.assertIsNotNone(docker.image_inspect(tags[0]))
+                self.assertIsNotNone(docker.image_inspect(lower))
+                if gc_before_peer:
+                    self.site.ok(self.site.call("gc"))
+                    self.assertIsNotNone(docker.image_inspect(peer_tag))
+                    self.assertIsNotNone(docker.image_inspect(step))
 
-                # The peer can remove its last reference before the original grant's next turn.
-                # The daemon leaves the image addressable by ID despite taking off that tag.
+                # The daemon leaves the image addressable by ID despite taking off the peer tag.
                 peer.ok(peer.call("release", *peer.cred(offer)))
                 self.assertIsNone(docker.image_inspect(peer_tag))
                 self.assertIsNotNone(docker.image_inspect(child_id))
                 for _ in range(3):
                     self.site.ok(self.site.call("gc"))
-                for ref in (child_id, tags[0], step, "team/retained:1"):
+                for ref in (child_id, lower, step, "team/retained:1"):
                     self.assertEqual(docker.image_inspect(ref) is not None, external, ref)
 
     def test_a_build_whose_record_lost_its_result_is_walked_down_from_its_tag(self):
