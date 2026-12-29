@@ -606,6 +606,10 @@ class ImageGCTest(unittest.TestCase):
     def test_used_derived_builder_is_collected_even_when_label_inventory_times_out(self):
         image_id = self.put_derived_builder()
         self.site.clock.advance(61)
+        [tag] = self.docker.image_inspect(image_id)["RepoTags"]
+        self.docker.images[tag]["Created"] = store.iso(self.site.clock.now)
+        self.assertEqual(self.gc("--dry-run"), {"eligible": 0, "removed": 0})
+        self.site.clock.advance(61)
 
         def late_inventory(label, stop):
             self.site.clock.advance(1)
@@ -614,6 +618,17 @@ class ImageGCTest(unittest.TestCase):
         with mock.patch.object(self.docker, "labelled_image_summaries", side_effect=late_inventory, create=True):
             self.assertEqual(self.gc()["removed"], 1)
         self.assertIsNone(self.docker.image_inspect(image_id))
+
+    def test_a_missing_derived_builder_drops_its_use_stamp_on_enforcement(self):
+        image_id = self.put_derived_builder()
+        stamp = self.site.image_store / imageownership.DERIVED_USES / image_id.removeprefix("sha256:")
+        self.assertTrue(self.docker.remove_image(image_id))
+        self.site.clock.advance(61)
+
+        self.assertEqual(self.gc("--dry-run"), {"eligible": 0, "removed": 0})
+        self.assertTrue(stamp.is_file())
+        self.assertEqual(self.gc(), {"eligible": 0, "removed": 0})
+        self.assertFalse(stamp.exists())
 
     def test_a_derived_builder_stays_while_a_key_names_it(self):
         root = imagestage.root_hash(self.site.root)
