@@ -11,7 +11,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 - Fixed: text-only unittest reports retain inline results from an interrupted run after an earlier run in the same process printed its summary. (progon-884)
 - Fixed: text-only unittest reports keep a modern test's bare failure after unrelated output that resembles joined legacy headers. (progon-882)
 - Fixed: StrykerJS split planning can use broader legacy timings when a complete phase's saved coverage is stale. (progon-881)
-- Fixed: text-only unittest reports retain an unnamed incomplete test when an interrupted stream ends with joined headers and no exit marker. (progon-880)
+- Fixed: text-only unittest reports retain an unnamed incomplete test when an interrupted stream ends with joined headers and no exit marker, and the verdict reports incomplete tests even if none passed. (progon-880)
 - Fixed: StrykerJS split planning skips legacy timing estimates when a complete phase covers the whole selection, even when a smaller phase tested the same number of mutants. (progon-865)
 - Fixed: text-only unittest reports retain an earlier test's pending result when a timeout leaves a joined standalone header at the end of the stream. (progon-864)
 - Fixed: text-only unittest discovery puts legacy test descriptions in their module suites. (progon-863)

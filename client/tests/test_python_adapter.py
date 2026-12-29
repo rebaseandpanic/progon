@@ -23,9 +23,9 @@ from pathlib import Path
 
 from progon import model
 from progon.adapters.python import FACTS_FILE, PythonAdapter, parse_stream, read_facts
-from progon.errors import UsageError
+from progon.errors import EXIT_TESTS_FAILED, UsageError
 from progon.script import Paths, _progress_function, test_context
-from progon.summary import failure_text
+from progon.summary import failure_text, verdict
 
 FIXTURES = Path(__file__).parent / "fixtures" / "python"
 
@@ -202,6 +202,9 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                                  ("(test)", model.OTHER, "incomplete"))
                 self.assertEqual(incomplete["suite"], ["tests"])
                 self.assertNotIn("key", incomplete.get("extra", {}))
+                report = model.new_report({})
+                report["results"]["tests"] = completed + [incomplete]
+                self.assertEqual(verdict(report), (EXIT_TESTS_FAILED, "NOT GREEN (incomplete tests)"))
 
     def test_completed_stream_keeps_legacy_header_shaped_output_with_the_open_test(self):
         stream = ("PROGON-FILE tests\ntest_a (m.A) ... worker (pool.main) ... ok\nok\n"
