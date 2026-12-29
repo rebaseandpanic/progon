@@ -261,6 +261,35 @@ class GrantRoomTest(Case):
         self.assertEqual(docker.calls.count("image_disk_usage"), 2)  # one reservation and one published snapshot
         self.assertEqual(imagedisk.read_inventory(self.store.path)["measured_at"], store.iso(1_000_000))
 
+    def test_a_folder_member_can_exactly_fit_the_window_or_the_write_line(self):
+        peer = self.dir / "peer"
+        peer_gid = "b" * 32
+        marker = store.open_path(peer, peer_gid)
+        marker.parent.mkdir(parents=True)
+        marker.touch()
+        incoming = self.store.path / "contexts" / "incoming"
+        block = 4096
+
+        # Both files need two blocks each above the ten-block floor. Leave exactly two blocks in the first
+        # window, or exactly two free blocks above the current write line. A new reservation would see the
+        # peer's new reserve and refuse the second file in either case.
+        for first_free, next_free, payload in ((14, 13, b"window"), (15, 12, b"line")):
+            with self.subTest(payload=payload):
+                diskledger.publish(self.store.path, peer, peer_gid, 0, fs=1)
+
+                def statvfs(path):
+                    if any(incoming.glob("*/Dockerfile")):
+                        diskledger.publish(self.store.path, peer, peer_gid, 2 * block, fs=1)
+                        return Room(next_free, block)
+                    return Room(first_free, block)
+
+                room = imagedisk.Room(self.store, FakeDocker(FakeClock()), "a" * 32, "demo", 10 * block,
+                                      statvfs=statvfs, device=lambda _path: 1)
+                tree = expected_tree(a=payload)
+                self.assertEqual(self.receive(folder(a=payload), tree, room=room, root=self.dir),
+                                 {"tree": tree, "stored": True})
+                self.assertEqual(diskledger.source_writes(self.store.path), [])
+
     def test_a_drop_in_free_blocks_refills_the_live_reservation_before_the_next_file(self):
         data = archive(member("Dockerfile", DOCKERFILE), member("second", b"second"), member("third", b"third"))
         tree = imagecontext.tree_of({name: (0o644, hashlib.sha256(body).hexdigest())

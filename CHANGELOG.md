@@ -617,6 +617,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: image steps keep completed backing measurements when the Docker images and stored folders are on different filesystems. (progon-680)
 - Fixed: image steps keep a complete Docker disk-usage response at the backing inventory deadline when no folder scan remains. (progon-645)
 - Fixed: neighbour image exports without a key record are evicted before recorded exports, including when a record is dated at the Unix epoch. (progon-674)
 - Fixed: grant image cleanup and classic build cache eviction defer when the shared build lock is unavailable. (progon-601)

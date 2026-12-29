@@ -207,6 +207,13 @@ class InventoryTest(DiskCase):
         dev = imagedisk.device(self.bound.path)
         self.assertEqual(document["filesystems"], [{"st_dev": dev, "evictable_bytes": held}])
 
+    def test_supplied_daemon_info_is_enough_to_measure_docker_backing(self):
+        self.key(1, 5000, 100, shared=1000)
+        error = ProgonError("docker_unavailable", "daemon info unavailable")
+        with mock.patch.object(self.docker, "daemon_info", side_effect=error):
+            self.assertEqual(imagedisk.evictable(self.bound, self.docker, self.device, DOCKER_FS,
+                                                info=self.docker.info), 4000)
+
     def test_inventory_counts_a_healthy_key_after_a_record_with_no_matching_tag(self):
         stale, _ = self.key(1, 6000, 100)
         self.docker.images.pop(imagestore.image_reference(stale))
@@ -905,6 +912,7 @@ class StepsTest(DiskCase):
     def test_a_completed_backing_inventory_counts_after_its_local_deadline(self):
         from progon_server import tree
 
+        self.key(1, 3000, 100)
         self.context(1, 4000, 100)
         # Ignore non-context entries both before and after the real context in scan order.
         (self.bound.path / "contexts" / ".scratch").mkdir()
@@ -921,7 +929,9 @@ class StepsTest(DiskCase):
             self.clock[0] += imagedisk.WATCH_SECONDS
             return directory_bytes(path)
 
-        with mock.patch.object(tree, "directory_bytes", side_effect=slow_directory_bytes):
+        docker_error = ProgonError("docker_unavailable", "disk usage unavailable")
+        with mock.patch.object(tree, "directory_bytes", side_effect=slow_directory_bytes), \
+                mock.patch.object(self.docker, "image_disk_usage", side_effect=docker_error):
             watch = room.watch(imagestore.never, [("store", path)])
             self.assertIsNone(watch())
             room.require("store", path, publish=False)
@@ -990,6 +1000,7 @@ class StepsTest(DiskCase):
 
     def test_watch_counts_a_complete_docker_response_after_the_inventory_deadline(self):
         key, image = self.key(1, 3000, 100)
+        self.context(1, 4000, 100)
         peer = self.roots[1]
         gid = "b" * 32
         self.reserve(peer, gid, DOCKER_FS, 4000)
@@ -1048,28 +1059,37 @@ class StepsTest(DiskCase):
                     watch = room.watch(lambda: "cancelled" if self.clock[0] else None, [("step", path)])
                     self.assertEqual(watch(), expected)
 
-    def test_watch_counts_claim_backing_after_a_brief_oci_write(self):
-        self.key(1, 3000, 100)
-        peer = self.roots[1]
-        gid = "b" * 32
-        self.reserve(peer, gid, DOCKER_FS, 4000)
-        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
-        path = self.docker.info["DockerRootDir"]
+    def test_oci_backing_can_wait_for_a_writer_and_honors_cancellation(self):
+        self.external("peer", 100)
 
-        with contextlib.ExitStack() as writer:
-            writer.enter_context(self.bound.oci_lock())
+        for cancel in (False, True):
+            with self.subTest(cancel=cancel), contextlib.ExitStack() as writer:
+                writer.enter_context(self.bound.oci_lock())
+                waited = False
+                clock = FakeClock(0)
 
-            def wait(seconds):
-                self.clock[0] += seconds
-                writer.close()
+                def wait(seconds):
+                    nonlocal waited
+                    if not cancel or waited:
+                        writer.close()  # a dropped cancellation still lets the test finish
+                    waited = True
 
-            def stop():
-                # The inventory clock moves even when the wrong wait hook is used.
-                self.clock[0] += 0.1
-                return None
+                def stop():
+                    clock.advance(0.1)
+                    if cancel and waited:
+                        return "cancelled"
+                    if clock.now >= imagedisk.WATCH_SECONDS:
+                        return "fixture_deadline"  # also bound the wait if the sleep hook is lost
 
-            room = self.room(self.free(DOCKER_FS)() - 2000, sleep=wait)
-            self.assertIsNone(room.watch(stop, [("docker", path)])())
+                def backing():
+                    return imagedisk.evictable(self.bound, self.docker, self.device, STORE_FS, stop=stop, sleep=wait)
+
+                if cancel:
+                    with self.assertRaises(imagestore.Stopped) as caught:
+                        backing()
+                    self.assertEqual(caught.exception.reason, "cancelled")
+                else:
+                    self.assertGreater(backing(), 0)
 
     def test_oci_copy_can_check_backing_after_waiting_for_the_index_lock(self):
         backing = self.external("peer", 100)

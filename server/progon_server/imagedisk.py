@@ -122,10 +122,11 @@ def _moment(text):
         return 0.0
 
 
-def candidates(bound, docker, device, info=None, stop=imagestore.never, sleep=time.sleep, *, image_directory=None):
-    """Every candidate of the store and the daemon: [{kind, name, fs, estimate_bytes, used, image_id, projects}],
-    in the order eviction takes them on one filesystem."""
+def candidates(bound, docker, device, info=None, stop=imagestore.never, sleep=time.sleep, *, image_directory=None,
+               fs=None):
+    """Candidates on `fs` (all filesystems by default), in the order eviction takes them on one filesystem."""
     store_fs = device(bound.path)
+    scan_store = fs is None or fs == store_fs
     found = []
     keys_dir = bound.path / "keys"
     records = []
@@ -137,7 +138,7 @@ def candidates(bound, docker, device, info=None, stop=imagestore.never, sleep=ti
             if record is not None:
                 records.append((key, record))
     recorded = dict(records)
-    sizes = imageoci.unique_sizes(bound, stop=stop, sleep=sleep)
+    sizes = imageoci.unique_sizes(bound, stop=stop, sleep=sleep) if scan_store else {}
     for name, size in sizes.items():
         if name.startswith("ext:"):
             digest = name[len("ext:"):]
@@ -154,7 +155,9 @@ def candidates(bound, docker, device, info=None, stop=imagestore.never, sleep=ti
         try:
             docker_fs = device(imagestore.image_dir(daemon, image_directory))
         except (OSError, TypeError):
-            records = []  # where the daemon keeps its images is not known: its key images free no known filesystem
+            docker_fs = None
+        if docker_fs is None or (fs is not None and fs != docker_fs):
+            records = []  # a key on a different or unknown filesystem does not back the target
         usage = docker.image_disk_usage(**options) if records else {}
         tagged = {dockerfile.normalize_reference(tag): entry for tag, entry in usage.items()
                   if imagestore.is_reserved(tag)}
@@ -167,16 +170,17 @@ def candidates(bound, docker, device, info=None, stop=imagestore.never, sleep=ti
                           "used": _moment(record.get("used_at")), "image_id": image_id,
                           "projects": [pair[0] for pair in record.get("projects") or []
                                        if isinstance(pair, list) and pair]})
-    contexts = bound.path / "contexts"
-    for entry in sorted(contexts.iterdir()) if contexts.is_dir() else []:
-        tree = imagecontext.TREE_PREFIX + entry.name
-        if not imagecontext.valid_tree(tree):
-            continue
-        imagestore.check_stop(stop)
-        if entry.is_dir():
-            from .tree import directory_bytes
-            found.append({"kind": CONTEXT, "name": tree, "fs": store_fs, "estimate_bytes": directory_bytes(entry),
-                          "used": _mtime(imagecontext.meta_path(bound, tree)), "image_id": None, "projects": []})
+    if scan_store:
+        contexts = bound.path / "contexts"
+        for entry in sorted(contexts.iterdir()) if contexts.is_dir() else []:
+            tree = imagecontext.TREE_PREFIX + entry.name
+            if not imagecontext.valid_tree(tree):
+                continue
+            imagestore.check_stop(stop)
+            if entry.is_dir():
+                from .tree import directory_bytes
+                found.append({"kind": CONTEXT, "name": tree, "fs": store_fs, "estimate_bytes": directory_bytes(entry),
+                              "used": _mtime(imagecontext.meta_path(bound, tree)), "image_id": None, "projects": []})
     found.sort(key=lambda item: (ORDER[item["kind"]], item["used"] is not None, item["used"] or 0, item["name"]))
     return found
 
@@ -208,11 +212,10 @@ def _stop_options(stop):
 
 
 def _estimates(bound, docker, device, guard, fs, info, stop, sleep, *, image_directory):
-    for candidate in candidates(bound, docker, device, info, stop, sleep, image_directory=image_directory):
-        if fs is None or candidate["fs"] == fs:
-            with _eligible(bound, candidate, guard) as eligible:
-                if eligible:
-                    yield candidate
+    for candidate in candidates(bound, docker, device, info, stop, sleep, image_directory=image_directory, fs=fs):
+        with _eligible(bound, candidate, guard) as eligible:
+            if eligible:
+                yield candidate
 
 
 def snapshot(bound, docker, device, now, info=None, stop=imagestore.never, sleep=time.sleep, *, image_directory=None):
