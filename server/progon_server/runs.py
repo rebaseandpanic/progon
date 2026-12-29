@@ -186,7 +186,8 @@ def _upload_archive(ctx, snapshot, stream, started, stop):
             fill.begin()
             if room is None:  # the fill made the store just now: the tree may evict its copies when the disk is full
                 room = _late_room(ctx, snapshot, stop=stop)
-        staging, files, size = _extract_repo(ctx, gid, sourceops.TransferInput(stream, stop), limit, room, fill)
+        with sourceops.TransferInput(stream, stop) as source:
+            staging, files, size = _extract_repo(ctx, gid, source, limit, room, fill)
         if fill is not None:
             fill.end()  # before the publication: the store is filled before repo/ is there
         via = sourceops.VIA_ARCHIVE if ctx.config.source_store_enabled or snapshot.get("source_op") is not None \

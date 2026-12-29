@@ -25,9 +25,11 @@ nor `upload`, which end it (its later writes into the store are refused as stale
 import base64
 import contextlib
 import hashlib
+import io
 import json
 import os
 import secrets
+import select
 import signal
 import tarfile
 import zlib
@@ -232,18 +234,54 @@ def transfer_guard(ctx, grant, deadline, timeout_code):
 
 
 class TransferInput:
-    """Check cancellation between reads, including reads of the archive and source manifest."""
+    """Read through the original buffer, checking cancellation while the transport has no input."""
 
     def __init__(self, stream, stop):
         self.stream, self.stop = stream, stop
+        self.poller = None
+
+    def __enter__(self):
+        try:
+            fd = self.stream.fileno()
+        except (AttributeError, io.UnsupportedOperation):
+            return self
+        poller = select.poll()
+        poller.register(fd, select.POLLIN)
+        blocking = os.get_blocking(fd)
+        os.set_blocking(fd, False)
+        self.fd, self.blocking, self.poller = fd, blocking, poller
+        return self
+
+    def __exit__(self, *exc):
+        if self.poller is not None:
+            os.set_blocking(self.fd, self.blocking)
 
     def read(self, size=-1):
-        imagestore.check_stop(self.stop)
-        return self.stream.read(size)
+        if self.poller is None:
+            imagestore.check_stop(self.stop)
+            return self.stream.read(size)
+        if size < 0:
+            return b"".join(iter(lambda: self.read(READ_CHUNK), b""))
+        while True:
+            imagestore.check_stop(self.stop)
+            # A bounded nonblocking read returns None when no data is ready and b"" at EOF.
+            # Try it before polling: the token read may already have buffered application bytes.
+            data = self.stream.read(size)
+            if data is not None:
+                return data
+            self.poller.poll(int(POLL_SECONDS * 1000))
 
     def readline(self, size=-1):
-        imagestore.check_stop(self.stop)
-        return self.stream.readline(size)
+        if self.poller is None:
+            imagestore.check_stop(self.stop)
+            return self.stream.readline(size)
+        line = bytearray()
+        while size < 0 or len(line) < size:
+            byte = self.read(1)
+            line.extend(byte)
+            if not byte or byte == b"\n":
+                break
+        return bytes(line)
 
 
 # ---- source-ask ------------------------------------------------------------------------------------------------------
@@ -258,8 +296,8 @@ def source_ask(ctx, gid, token, stream, publish=False):
     grant = grants.open_grant(ctx, gid, token)
     _require_enabled(ctx)
     _refresh(ctx, gid)
-    with transfer_guard(ctx, grant, deadline, sourcestore.UNAVAILABLE) as stop:
-        return _ask_transfer(ctx, gid, TransferInput(stream, stop), publish, stop)
+    with transfer_guard(ctx, grant, deadline, sourcestore.UNAVAILABLE) as stop, TransferInput(stream, stop) as source:
+        return _ask_transfer(ctx, gid, source, publish, stop)
 
 
 def _ask_transfer(ctx, gid, stream, publish, stop):
@@ -403,9 +441,8 @@ def source_put(ctx, gid, token, stream):
     grant = grants.open_grant(ctx, gid, token)
     _require_enabled(ctx)
     _refresh(ctx, gid, asked=True)
-    with transfer_guard(ctx, grant, deadline, sourcestore.UNAVAILABLE) as stop:
-        stream = TransferInput(stream, stop)
-        return _put(ctx, gid, _op_line(stream), stream, stop=stop)
+    with transfer_guard(ctx, grant, deadline, sourcestore.UNAVAILABLE) as stop, TransferInput(stream, stop) as source:
+        return _put(ctx, gid, _op_line(source), source, stop=stop)
 
 
 def _put(ctx, gid, op, stream, offered=False, *, stop):

@@ -18,6 +18,7 @@ import tarfile
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from unittest import mock
 
 from progon_server import config, diskledger, imagestore, repotree, runs, sourceops, sourceroom, sourcestore, store
@@ -1313,6 +1314,49 @@ class PublishTest(SourceOpsCase):
 
 
 class ActivationTest(SourceOpsCase):
+
+    def test_a_paused_pipe_stops_before_the_peer_closes_it(self):
+        body = manifest([("a.txt", "file", b"a\n")])
+        for reason, expected in (("deadline", (12, "source_store_unavailable")), ("release", (4, "grant_released"))):
+            with self.subTest(reason=reason):
+                self.setUp()
+                waiting = Event()
+
+                class PausedPipe(io.FileIO):
+                    first_read = True
+
+                    def readinto(self, buffer):
+                        if not self.first_read:
+                            waiting.set()
+                        self.first_read = False
+                        return super().readinto(buffer)
+
+                read_fd, write_fd = os.pipe()
+                with PausedPipe(read_fd, "rb") as reader, ThreadPoolExecutor(max_workers=1) as peer:
+                    with io.FileIO(write_fd, "wb") as writer:
+                        writer.write(self.grant["token"].encode() + b"\n" + body[:5])
+                        future = peer.submit(self.site.call, "source-ask", "--grant", self.grant["grant_id"],
+                                             "--token-stdin", stdin=reader)
+                        self.assertTrue(waiting.wait(5))
+                        if reason == "deadline":
+                            self.site.clock.advance(sourceops.ASK_SECONDS + 1)
+                        else:
+                            self.site.ok(self.site.call("release", *self.site.cred(self.grant)))
+                        code, document, _ = future.result(timeout=5)
+                self.assertEqual((code, document["error"]["code"]), expected)
+                self.nothing_begun()
+
+    def test_a_pipe_keeps_the_manifest_and_archive_buffered_after_the_token(self):
+        data = b"contents\n"
+        body = manifest([("a.txt", "file", data)]) + contents_tar([data])
+        read_fd, write_fd = os.pipe()
+        with io.FileIO(read_fd, "rb") as reader:
+            with io.FileIO(write_fd, "wb") as writer:
+                writer.write(self.grant["token"].encode() + b"\n" + body)
+            answer = self.site.ok(self.site.call("source-ask", "--grant", self.grant["grant_id"], "--token-stdin",
+                                                 "--publish", stdin=reader))
+        self.assertEqual(answer["action"], "published")
+        self.assertEqual((self.repo() / "a.txt").read_bytes(), data)
 
     def test_an_input_that_began_in_time_is_taken_past_the_old_deadline(self):
         seconds = config.load(self.site.root).activation_seconds

@@ -686,6 +686,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: source transfers stop on release or deadline expiry while a connected peer pauses its input. (progon-850)
 - Fixed: image eviction rechecks the free-space line when disk reservations change during a step. (progon-846)
 - Fixed: source-store estimate recovery now shares the lock wait budget, keeping a long recount from delaying disk admission on other roots. (progon-841)
 - Fixed: deferred image cleanup saves shared image ancestry before untagging so GC can recover it after an interruption. (progon-858)

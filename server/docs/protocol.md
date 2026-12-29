@@ -738,7 +738,8 @@ An `upload` checks its 900 s server deadline while making room, unpacking the ar
 Expiry stops its eviction and returns `upload_timeout` (exit 12). Release closes the grant's open marker and stops
 the upload's eviction and writes with `grant_released` (exit 4). An interrupted upload keeps the previous sources.
 Source transfers use the same release check. The server budgets 60 s for `source-ask` and 300 s for `source-put`
-or `source-ask --publish`. Once that budget expires, room-making stops and the call returns
+or `source-ask --publish`. These commands and `upload` check for release or expiry while waiting for input from a
+connected peer. Once the source transfer budget expires, room-making stops and the call returns
 `source_store_unavailable` (exit 12, `details.reason: timeout`).
 When a transfer phase already holds the grant lock, the call deadline still applies. Release closes the marker
 after it obtains that lock.
