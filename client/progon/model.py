@@ -343,6 +343,73 @@ def _optional_number(value):
     return value is None or isinstance(value, (int, float)) and math.isfinite(value)
 
 
+def _optional_records(value, *required_text):
+    return value is None or (isinstance(value, list) and all(
+        isinstance(row, dict) and all(isinstance(row.get(key), str) for key in required_text) for row in value))
+
+
+def _validate_report_metadata(meta, path):
+    if not _optional_number(meta.get("seconds")):
+        raise ValueError("%s: report elapsed time must be a finite number" % path)
+    tool = meta.get("tool")
+    if tool is not None and (not isinstance(tool, dict)
+                             or any(not isinstance(tool.get(key), str) for key in ("name", "version"))):
+        raise ValueError("%s: report tool metadata must contain a text name and version" % path)
+    if not _optional_text(meta, "vm", "vm_host", "memory_advice") or not _optional_text_list(meta.get("warnings")):
+        raise ValueError("%s: report VM, memory advice and warnings must be text" % path)
+    for key in ("image", "image_build", "death", "files", "runner_memory", "runner_cpu"):
+        if meta.get(key) is not None and not isinstance(meta[key], dict):
+            raise ValueError("%s: report %s metadata must be an object" % (path, key))
+
+    image = meta.get("image")
+    if image and (not isinstance(image.get("reference"), str) or not _optional_text(image, "digest", "id", "check_failed")):
+        raise ValueError("%s: report image references and digests must be text" % path)
+    build = meta.get("image_build") or {}
+    images = build.get("images")
+    error = build.get("error")
+    if (not _optional_records(images, "folder")
+            or any(not _optional_text(row, "key", "result") or not _optional_number(row.get("seconds"))
+                   for row in images or [])
+            or (error is not None and (not isinstance(error, dict) or not _optional_text_list(error.get("tail"))))):
+        raise ValueError("%s: report image build metadata is malformed" % path)
+    death = meta.get("death")
+    if death and (not isinstance(death.get("cause"), str) or not _optional_text_list(death.get("observations"))):
+        raise ValueError("%s: report death metadata must contain a text cause and observations" % path)
+    files = meta.get("files") or {}
+    total = files.get("total")
+    if ((total is not None and type(total) is not int)
+            or not _optional_text(files, "dir", "not_placed", "incomplete")
+            or not all(_optional_text_list(files.get(key)) for key in ("declared", "unmatched"))
+            or not _optional_records(files.get("files"), "path")
+            or not _optional_records(files.get("skipped"), "path", "reason")):
+        raise ValueError("%s: report file export metadata is malformed" % path)
+
+    memory = meta.get("runner_memory") or {}
+    state = memory.get("state")
+    if memory and not isinstance(state, str):
+        raise ValueError("%s: report runner memory metadata needs a state" % path)
+    if state in ("final", "last_known") and (
+            not {"peak", "limit"} <= memory.keys()
+            or (state == "final" and "oom_kills" not in memory)
+            or any(memory.get(key) is not None and type(memory[key]) is not int
+                   for key in ("peak", "oom_kills", "oom_kills_test"))
+            or (memory["limit"] not in (None, "max") and type(memory["limit"]) is not int)):
+        raise ValueError("%s: report runner memory metadata is malformed" % path)
+    cpu = meta.get("runner_cpu") or {}
+    if cpu and not isinstance(cpu.get("state"), str):
+        raise ValueError("%s: report runner CPU metadata needs a state" % path)
+    shares = ("throttled_share", "pressure", "host_pressure")
+    if cpu.get("state") == "measured" and (
+            not {"scope", "seconds", *shares} <= cpu.keys()
+            or not _optional_text(cpu, "scope")
+            or cpu["seconds"] is None or not _optional_number(cpu["seconds"])
+            or any(cpu[key] is not None and (not _optional_number(cpu[key]) or not 0 <= cpu[key] <= 1) for key in shares)
+            or (cpu["throttled_share"] is not None and (
+                any(type(cpu.get(key)) is not int for key in ("periods", "throttled"))
+                or "throttled_seconds" not in cpu or not _optional_number(cpu["throttled_seconds"])))):
+        raise ValueError("%s: report runner CPU metadata is malformed" % path)
+
+
 def _valid_mutant_location(mutant):
     location = mutant.get("location")
     start = location.get("start") if isinstance(location, dict) else None
@@ -378,12 +445,7 @@ def validate_report_records(report, path):
             raise ValueError("%s: report test files and attachments must name text paths" % path)
     meta = report.get("meta")
     if isinstance(meta, dict):
-        if not _optional_number(meta.get("seconds")):
-            raise ValueError("%s: report elapsed time must be a finite number" % path)
-        tool = meta.get("tool")
-        if tool is not None and (not isinstance(tool, dict)
-                                 or any(not isinstance(tool.get(key), str) for key in ("name", "version"))):
-            raise ValueError("%s: report tool metadata must contain a text name and version" % path)
+        _validate_report_metadata(meta, path)
     mutation = report.get("mutation")
     validate_comparison_records(mutation, path)
     if mutation is not None:

@@ -8,6 +8,15 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: `progon list` shows unknown elapsed time when a cached report has a null duration. (progon-835)
+- Fixed: `progon list` skips a run retired by cache cleanup between reading its plan and reading its report. (progon-829)
+- Fixed: split mutation retries skip cached checkpoint metadata in deeply nested JSON and can reuse other checkpoints. (progon-826)
+- Fixed: malformed cached image, export, VM, or runner diagnostics no longer hide healthy group parts. (progon-825)
+- Fixed: StrykerJS split timing ignores saved rates that lack a measured or scheduled mutant count, while retaining known locations. (progon-830)
+- Fixed: with a broader legacy measurement, StrykerJS split sizing scales narrow phase timings by the share of the current selection they represent. (progon-820)
+- Fixed: StrykerJS keeps the single-mutant timeout warning when a complete phase's measured rate is higher than the blended split estimate. (progon-819)
+- Fixed: StrykerJS split planning balances potential tests across parts when uncovered mutants cluster separately. (progon-811)
+- Fixed: StrykerJS split sizing no longer charges uncovered mutants for tests when extrapolating an interrupted execution timing. (progon-810)
 - Fixed: text-only unittest reports ignore unqualified standalone headers when naming results and timeouts and use only actual header shapes to check legacy class names. (progon-834)
 - Fixed: text-only unittest reports distinguish custom failure headings starting with a test ID from that test's subtest failures. (progon-833)
 - Fixed: text-only unittest reports keep a named test open when its opening line contains result-shaped output, so later bare results and subtests can still be attributed. (progon-823)

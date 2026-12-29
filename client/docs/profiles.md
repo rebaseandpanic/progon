@@ -1949,7 +1949,8 @@ checkpoint. Changes to the image build inputs or the included Git history allow 
 Use `--split auto`
 to plan the parts again. A StrykerJS group can reuse matching outcomes when the same selection is repartitioned.
 An exact retry can carry verified Survived outcomes. The client skips missing, unreadable or oversized checkpoints,
-then tries other matching checkpoints. If a read failure or the remaining `snapshot.max_mib` budget prevents
+then tries other matching checkpoints. It also skips cache entries whose checkpoint metadata cannot be decoded.
+If a read failure or the remaining `snapshot.max_mib` budget prevents
 reuse, the client says so and remeasures. The budget also applies to the merged checkpoint of a repartitioned retry.
 StrykerJS also remeasures mutants whose results only reached the event stream
 before the run stopped. If a group's part timed out, was cancelled or encountered an infrastructure failure, its
@@ -2138,7 +2139,8 @@ The planner uses up to five comparable separate timings or budget projections. I
 timings that include setup as a fallback. A legacy run that measured both a larger share of its plan and more
 mutants than the separate reference can estimate the unmeasured share. A larger complete legacy measurement
 can also serve as the reference when the complete phase timing measured fewer mutants than the current
-selection. In that case, the phase timing's rate applies only to the share of the current selection it measured.
+selection. With a qualifying legacy reference, each phase sample's share is capped by the size of its saved
+plan relative to the current selection, whether the sample completed or stopped partway through.
 Among qualifying legacy runs, the planner prefers the one that measured the most mutants, then the larger
 share of its plan. The planner
 subtracts the latest measured setup from the legacy run's whole duration, which includes preparation, and caps
@@ -2152,15 +2154,26 @@ It can keep looking for legacy timings when the separate reference is partial or
 It reads further back when it
 still needs a complete plan for a selected range or has fewer than five comparable timing samples.
 When the observed setup leaves too little time for one estimated mutant, automatic splitting keeps one run
-and warns to raise the timeout. When setup takes more time than it leaves for mutations, automatic splitting
-uses the default cap of four parts. An explicit part count is still used as given.
+and warns to raise the timeout. The check uses the measured rate of a complete phase even when the planner
+blends that rate with a wider sample for the overall estimate. When setup takes more time than it leaves for
+mutations, automatic splitting uses the default cap of four parts. An explicit part count is still used as given.
 When the planner has a more representative timing sample, a partial run's rate applies to the share it measured.
 Among separate timings, the planner estimates the remaining share from the sample covering the most mutants,
 then the largest fraction of its plan. A budget projection is ranked by the number of mutants whose
 tests informed it. For older reports that omit this number, the planner uses the pending mutant count.
+Saved rates without measured outcomes or a budget refusal that identifies scheduled work do not affect timing.
 The planner spreads the projected execution time over the full historical census when sizing parts, including
 locations with no test coverage. The per-scheduled-mutant estimate still informs the check that one mutant fits.
+For an interrupted execution timing, the planner also spreads the estimate over the full census, treating explicit
+`NoCoverage` outcomes as having no execution cost and pending outcomes as potential work.
 The complete plan supplies mutant locations for splitting, including for literal source names that begin with two dots.
+When matching saved locations distinguish potential tests from `NoCoverage`, and the saved test input fingerprint
+matches the current snapshot and runner settings, the planner can balance ranges by potential tests. Older reports
+without the fingerprint and changed inputs use the full census to balance parts. Every selected location remains in a part.
+A known mismatch uses the per-tested rate from interrupted timings and the per-scheduled rate from budget
+projections to estimate execution time for the full census. Completed timings keep their historical census average.
+A group balanced by coverage checks the fingerprint again when taking each part's snapshot. If the test inputs
+change during preparation of those snapshots, run the command again with the updated inputs.
 The early check applies to the command runner, runs without test bail, and plans with one test per mutant
 when no mutation checker can discard work. Use `--no-split` to run a selection as given with a warning
 from available history.

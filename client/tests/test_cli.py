@@ -137,6 +137,22 @@ class ListAndWaitTest(unittest.TestCase):
         self.assertEqual(lines, ["demo-unit-3  unit  exit=0 GREEN  12s  vm1",
                                  "demo-integ-2  integ  exit=1 FAILED  11s  vm2"])
 
+    def test_list_shows_unknown_elapsed_time_for_absent_or_null_legacy_data(self):
+        path = self.config.runs_dir / "demo-unit-3" / "report.json"
+        report = model.read_report(path)
+        del report["meta"]["seconds"]
+        cases = (({}, r"\?"), ({"seconds": None}, r"\?"), ({"seconds": 0}, r"^0s$"))
+        for duration, elapsed in cases:
+            with self.subTest(duration=duration):
+                model.write_report(path, dict(report, meta=dict(report["meta"], **duration)))
+                code, lines = self.output(cmd_list, ["--limit", "1"])
+
+                self.assertEqual(code, 0)
+                fields = lines[0].split("  ")
+                self.assertEqual(fields[:3], ["demo-unit-3", "unit", "exit=0 GREEN"])
+                self.assertRegex(fields[3], elapsed)
+                self.assertEqual(fields[4:], ["vm1"])
+
     def test_list_leaves_out_a_run_the_run_cache_cleanup_removed_meanwhile(self):
         from progon import cli
         real = cli._run_line
@@ -189,6 +205,25 @@ class ListAndWaitTest(unittest.TestCase):
             code, lines = self.output(cmd_list, [])
         self.assertEqual(code, 0)
         self.assertEqual([line.split()[0] for line in lines], ["demo-unit-3", "demo-unit-1"])
+
+    def test_list_leaves_out_a_run_retired_between_its_plan_and_report(self):
+        retiring = self.config.runs_dir / "demo-integ-2"
+        kept = self.config.runs_dir / "demo-unit-1"
+        (kept / "report.json").rename(kept / "old-report.json")
+        read_json = store.read_json
+
+        def read(path):
+            value = read_json(path)
+            if path == retiring / "plan.json":
+                retiring.rename(self.config.home / "retired-run")
+            return value
+
+        with mock.patch.object(store, "read_json", side_effect=read):
+            code, lines = self.output(cmd_list, [])
+
+        self.assertEqual(code, 0)
+        self.assertEqual([line.split()[0] for line in lines], ["demo-unit-3", "demo-unit-1"])
+        self.assertEqual(lines[-1].split("  "), [kept.name, "unit", "finished exit=0", "vm1"])
 
     def test_wait_for_several_prints_each_summary_and_returns_the_worst_exit(self):
         code, lines = self.output(cmd_wait, ["demo-unit-1", "demo-integ-2"])

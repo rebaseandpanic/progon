@@ -637,6 +637,30 @@ class PrepareTest(unittest.TestCase):
             self.assertEqual(resume.restore(retry, saved_plan, image, target), ["gomutants-cache.json"])
         self.assertEqual((target / "gomutants-cache.json").read_bytes(), CACHE)
 
+    def test_planning_and_restore_skip_a_deeply_nested_cached_report(self):
+        from progon.snapshot import snapshot_files
+
+        profile = load_profile(self.profile_file, "mutation")
+        scope, saved_plan, image = self.completed_checkpoint(profile)
+        sibling = store.create_run_dir(self.config.runs_dir, "saved-p2")
+        failed = model.new_report({})
+        failed["stages"].append(dict(model.new_stage("test", "fail"), timeout=True))
+        model.write_report(sibling / "report.json", failed)
+        healthy = self.config.runs_dir / "saved-p1" / "report.json"
+        store.write_json(healthy, {"meta": model.read_report(healthy)["meta"]})
+        damaged = store.create_run_dir(self.config.runs_dir, "zzz-damaged")
+        (damaged / "results" / resume.DIRECTORY).mkdir(parents=True)
+        (damaged / "report.json").write_text('{"meta":' + "[" * 10000 + "0" + "]" * 10000 + "}")
+        retry = store.create_run_dir(self.config.runs_dir, "retry")
+        target = retry / "kept"
+
+        with self.subTest(operation="keep partition"):
+            self.assertEqual(resume.previous_partition(self.config, profile, scope, snapshot_files(profile.sources),
+                                                       []), 2)
+        with self.subTest(operation="restore checkpoint"):
+            self.assertEqual(resume.restore(retry, saved_plan, image, target), ["gomutants-cache.json"])
+            self.assertEqual((target / "gomutants-cache.json").read_bytes(), CACHE)
+
     def test_partition_skips_checkpoints_with_different_build_inputs_or_git_history(self):
         from progon.snapshot import snapshot_files
 

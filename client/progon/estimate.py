@@ -237,9 +237,11 @@ class LineTiming:
 
     rate: float
     fraction: float
-    size: float | None
+    size: float
     elapsed: float | None
+    census: int
     projected_rate: float | None = None  # seconds per scheduled mutant, before normalizing to the census
+    density: float = 1  # share that could run tests, for interrupted measurements
 
 
 def _line_sample(path, plan):
@@ -261,6 +263,8 @@ def _line_sample(path, plan):
         counts = Counter((m["file"], m["location"]["start"]["line"], m["location"]["end"]["line"]) for m in mutants)
         if any(path == "?" or not first or last < first for path, first, last in counts):
             return None
+        uncovered = Counter((m["file"], m["location"]["start"]["line"], m["location"]["end"]["line"])
+                            for m in mutants if m["status"] == "NoCoverage")
         weighted = _weight_measured(report, plan, {"weight": len(mutants)})
         setup = mutation.get("mutation_setup_seconds")
         execution = mutation.get("mutation_execution_seconds")
@@ -272,24 +276,31 @@ def _line_sample(path, plan):
             seconds, overhead = execution, setup
         else:
             seconds = report["meta"].get("mutation_test_seconds") or elapsed
-        rate = seconds / weighted if weighted and seconds else mutation.get("seconds_per_mutant_estimate")
         timing = None
-        if rate is not None and math.isfinite(rate) and rate > 0:
-            fraction = weighted / len(mutants) if weighted else 1
-            timing = LineTiming(rate, fraction, weighted, whole_seconds)
-        if timing is not None and any(stage.get("cause") == "mutation_budget_exceeded" for stage in report["stages"]):
-            if weighted is None:
+        if any(stage.get("cause") == "mutation_budget_exceeded" for stage in report["stages"]):
+            rate = mutation.get("seconds_per_mutant_estimate")
+            if type(rate) in (float, int) and 0 < rate <= sys.float_info.max:
                 pending = sum(m["status"] == "Pending" for m in mutants)
                 projected = mutation.get("budget_mutants")
                 # Older reports retained the pending plan but omitted the reporter's test-filtered count.
                 size = projected if type(projected) is int and 0 < projected <= pending else pending
                 # The planner multiplies rates by the full census, which can include NoCoverage mutants.
-                timing = LineTiming(rate * (size / len(mutants)), 1, size, None, rate) if size else None
-            remaining = mutation.get("budget_remaining_seconds")
-            timeout = plan.get("timeout_seconds")
-            if type(remaining) in (float, int) and type(timeout) is int and 0 <= remaining < timeout:
-                overhead = timeout - remaining
-        return targets, counts, checksums, timing, overhead
+                timing = LineTiming(rate * (size / len(mutants)), 1, size, None, len(mutants), rate) if size else None
+                remaining = mutation.get("budget_remaining_seconds")
+                timeout = plan.get("timeout_seconds")
+                if type(remaining) in (float, int) and type(timeout) is int and 0 <= remaining < timeout:
+                    overhead = timeout - remaining
+        elif weighted and type(seconds) in (float, int) and 0 < seconds <= sys.float_info.max:
+            rate = seconds / weighted
+            if 0 < rate <= sys.float_info.max:
+                # Pending mutants may still run tests. Only explicit NoCoverage
+                # outcomes establish that a location contributes no execution time.
+                candidates = (max(weighted, len(mutants) - uncovered.total())
+                              if weighted < len(mutants) else len(mutants))
+                density = candidates / len(mutants)
+                timing = LineTiming(rate * density, weighted / candidates, weighted, whole_seconds,
+                                    len(mutants), density=density)
+        return targets, counts, uncovered, checksums, timing, overhead, selection.get("split_coverage")
     except (OSError, ValueError, KeyError, TypeError, ArithmeticError, RecursionError):
         return None
 

@@ -41,11 +41,12 @@ import math
 import posixpath
 import re
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 from .. import death, model, state
 from .. import targets as targets_module
-from ..errors import NothingToMutate, UsageError
+from ..errors import NothingToMutate, ProgonError, UsageError
 from .base import (CHANNEL_FILE, DISABLED, ENABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, changed_inputs, channel_decision,
                    quote, resource_text)
 from .mutation import (REPO_PREFIX, UTF16, MutationAdapter, initial_failure, mte_fingerprint, mte_mutants, prune_json,
@@ -155,19 +156,45 @@ def _literal_ranges(patterns, local):
     return normalized
 
 
-def _observed_lines(history, local, checksums, requested):
+def _coverage_key(profile, files):
+    from ..resume import snapshot_inputs_key
+    keys = ("workdir", "image", "image_build", "image_setup", "prepare", "env", "network")
+    settings = {key: getattr(profile, key, None) for key in keys}
+    settings["fixtures"] = [vars(fixture) for fixture in getattr(profile, "fixture", ())]
+    description = getattr(profile, "image_description", None)
+    if description is not None:
+        build = description.document()
+        settings["image_folders"] = [build["final"], sorted((folder["name"], folder["tree"]) for folder in build["folders"])]
+    return snapshot_inputs_key(files, settings)
+
+
+def _observed_lines(history, local, checksums, requested, coverage_key):
     """Use one plan per requested span, so a mutant crossing a historical join cannot be missed."""
     from ..estimate import HISTORY
-    weights, crossing, timings, inclusive_timings = {}, {}, [], []
+    weights, testable, crossing, timings, inclusive_timings = {}, {}, {}, [], []
     legacy_counts = Counter()
     overhead, census_size = 0, 0
+    current_coverage = None
     missing = {(path, first, last) for path, spans in requested.items() for first, last in spans}
     for checked, sample in enumerate(history, 1):
         if sample is not None:
-            patterns, counts, previous, timing, setup = sample
+            patterns, counts, uncovered, previous, timing, setup, saved_coverage = sample
             selected = _literal_ranges(patterns, local)
             matching = {path: spans for path, spans in (selected or {}).items()
                         if path in checksums and checksums[path] == previous.get(path)}
+            has_coverage_key = matching and uncovered and isinstance(saved_coverage, str)
+            if has_coverage_key and current_coverage is None:
+                current_coverage = coverage_key() or ""
+            if not current_coverage or current_coverage != saved_coverage:
+                uncovered = {}
+                if has_coverage_key and timing is not None:
+                    # The execution rate is still evidence. The old share of
+                    # mutants with tests no longer limits the work that can run.
+                    if timing.projected_rate is not None:
+                        timing = replace(timing, rate=timing.projected_rate)
+                    elif timing.density < 1:
+                        timing = replace(timing, rate=timing.rate / timing.density,
+                                         fraction=timing.size / timing.census, density=1)
             if matching and timing is not None:
                 # Legacy projections cannot displace legacy measurements that can anchor a phase timing.
                 if setup is None:
@@ -184,12 +211,16 @@ def _observed_lines(history, local, checksums, requested):
             for path, first, last in covered:
                 lines = weights.setdefault(path, {})
                 measured = Counter()
+                without_tests = Counter()
                 for (file, start, end), count in counts.items():
                     if file == path and first <= start <= end <= last:
                         measured[start] += count
+                        without_tests[start] += uncovered.get((file, start, end), 0)
                         census_size += count
                         crossing.setdefault(path, set()).update(range(start + 1, end + 1))
                 lines.update((line, measured[line]) for line in range(first, last + 1))
+                testable.setdefault(path, {}).update((line, measured[line] - without_tests[line])
+                                                     for line in range(first, last + 1))
             missing -= covered
         if not missing:
             if checked >= TIMING_LOOKBACK and len(timings) + len(inclusive_timings) >= HISTORY:
@@ -199,12 +230,12 @@ def _observed_lines(history, local, checksums, requested):
                 if legacy_counts[False] == HISTORY or (reference_fraction == 1 and reference_size >= census_size):
                     break
     if missing:
-        return {}, {}, [], [], 0, 0
-    return weights, crossing, timings, inclusive_timings, overhead, census_size
+        return {}, {}, {}, [], [], 0, 0, None
+    return weights, testable, crossing, timings, inclusive_timings, overhead, census_size, current_coverage
 
 
 def _timing_rank(timing):
-    return round(timing.size or 0), timing.fraction, timing.rate
+    return round(timing.size), timing.fraction, timing.rate
 
 
 def _representative_rate(timings, inclusive_timings, overhead, census_size):
@@ -220,14 +251,14 @@ def _representative_rate(timings, inclusive_timings, overhead, census_size):
                         and reference_timing.projected_rate is None)
     legacy_references = []
     for timing in inclusive_timings:
-        size = round(timing.size or 0)
+        size = round(timing.size)
         broader_complete = timing.fraction == 1 and narrow_reference
         if (size > reference_size and (timing.fraction > reference_fraction or broader_complete)
                 and timing.elapsed is not None):
             # Setup includes preparation before the test stage. Deduct it from
             # whole-run time, then cap the estimate at the original rate so time
             # spent outside the runner cannot inflate the legacy reference.
-            execution_rate = min(timing.rate, (timing.elapsed - overhead) / timing.size)
+            execution_rate = min(timing.rate, (timing.elapsed - overhead) / timing.size * timing.density)
             if execution_rate > 0:
                 legacy_references.append((size, timing.fraction, execution_rate))
     if legacy_references:
@@ -237,28 +268,31 @@ def _representative_rate(timings, inclusive_timings, overhead, census_size):
     candidates = []
     for timing in timings:
         fraction = timing.fraction
-        if legacy_references and narrow_reference and fraction == 1 and timing.projected_rate is None:
-            # A complete measurement of a small range still leaves the rest of the selection unmeasured.
-            fraction = min(1, (timing.size or 0) / census_size)
+        if legacy_references:
+            # Even a complete sample of a smaller range leaves the rest of the selection unmeasured.
+            fraction *= min(1, timing.census / census_size)
         candidates.append(reference + (timing.rate - reference) * fraction)
     rate = max(candidates)
-    projected_rate = max(timing.projected_rate or 0 for timing in timings)
-    return rate, len(timings) + len(legacy_references), max(rate, projected_rate)
+    scheduled_rate = max(timing.projected_rate or (timing.rate / timing.density
+                                                   if timing.fraction == 1 or timing.density < 1 else 0)
+                         for timing in timings)
+    return rate, len(timings) + len(legacy_references), max(rate, scheduled_rate)
 
 
-def _line_parts(ranges, weights, capacity, crossing):
+def _line_parts(ranges, weights, cut_weights, capacity, crossing):
     """Cut contiguous spans near capacity while keeping every selected line in exactly one range."""
     units = []
     for path, spans in ranges.items():
         for first, last in spans:
-            start, total = first, 0
+            start, total, tests = first, 0, 0
             for line in range(first, last + 1):
-                amount = weights[path][line] if weights else 1
-                if total and amount and total + amount > capacity and line not in crossing.get(path, ()):
-                    units.append(("%s:%d-%d" % (path, start, line - 1), total))
-                    start, total = line, 0
-                total += amount
-            units.append(("%s:%d-%d" % (path, start, last), total))
+                amount = cut_weights[path][line]
+                if tests and amount and tests + amount > capacity and line not in crossing.get(path, ()):
+                    units.append(("%s:%d-%d" % (path, start, line - 1), total, tests))
+                    start, total, tests = line, 0, 0
+                total += weights[path][line]
+                tests += amount
+            units.append(("%s:%d-%d" % (path, start, last), total, tests))
     return units
 
 
@@ -323,19 +357,25 @@ class StrykerJsAdapter(MutationAdapter):
 
     def refine_split(self, profile, selection, files, runs_dir, wanted, rate, runs):
         """Return smaller units for a concrete file or range whose weight would make a part too large."""
-        import math
-        from .. import estimate
+        from .. import estimate, snapshot
         from .stryker_net import posix_cksum
 
         local = {name: Path(path) for name, path in targets_module.under_workdir(files, profile).items()}
+
+        def coverage_key():
+            try:
+                return _coverage_key(profile, {**files, **snapshot.snapshot_links(profile.sources)})
+            except (OSError, ProgonError):
+                return None  # the census is still usable when the test inputs cannot be compared
+
         try:
             ranges = _literal_ranges(selection["targets"], local)
             if not ranges:
                 return None
             checksums = {name: "%d %d" % posix_cksum(local[name].read_bytes()) for name in ranges}
             history = estimate.line_history(runs_dir, profile, self.name)
-            observed, crossing, timings, inclusive_timings, overhead, count = _observed_lines(
-                history, local, checksums, ranges)
+            observed, testable, crossing, timings, inclusive_timings, overhead, count, saved_coverage = _observed_lines(
+                history, local, checksums, ranges, coverage_key)
         except OSError:
             return None
         selected = [(name, first, last) for name, spans in ranges.items() for first, last in spans]
@@ -357,12 +397,20 @@ class StrykerJsAdapter(MutationAdapter):
             parts = max(1, math.ceil(min(limit, need)))
         # A part can contain several smaller ranges. More units than parts let the partition balance dense
         # intervals against other files with a few mutants each.
-        capacity = max(1, count // parts)
-        units = _line_parts(ranges, observed, capacity, crossing)
-        if not units:
-            return None
-        selection["split_sources_expected"] = checksums
-        return units, rate, runs, "mutants", overhead, single_mutant_rate
+        scheduled = sum(sum(line_weights.values()) for line_weights in testable.values())
+        balance_tests = rate is not None and 0 < scheduled < count
+        cut_weights = testable if balance_tests else observed
+        capacity = max(1, (scheduled if balance_tests else count) // parts)
+        spans = _line_parts(ranges, observed, cut_weights, capacity, crossing)
+        if balance_tests and isinstance(wanted, int) and len(spans) < wanted:
+            spans = _line_parts(ranges, observed, observed, max(1, count // parts), crossing)
+            balance_tests = False
+        units = [(target, total) for target, total, _ in spans]
+        # Keep the actual census in each run's work record. Redistribute only
+        # the estimated cost, whose rate is expressed per census entry.
+        planning_units = [(target, count * tests / scheduled) for target, _, tests in spans] if balance_tests else units
+        selection["split_sources_expected"] = {"files": checksums, "coverage": saved_coverage if balance_tests else None}
+        return units, rate, runs, "mutants", overhead, single_mutant_rate, planning_units
 
     def part_selection(self, selection, targets):
         if any(t not in selection["targets"] for t in targets):
@@ -428,11 +476,18 @@ class StrykerJsAdapter(MutationAdapter):
                  and (Path(src) / prefix / path).is_file()}
         if files and _literal_ranges(targets, files):
             selection["split_sources"] = {name: "%d %d" % posix_cksum(p.read_bytes()) for name, p in files.items()}
-        planned = selection.pop("split_sources_expected", {})
+            directory = Path(src)
+            snapshot_files = {path.relative_to(directory).as_posix(): path for path in directory.rglob("*")
+                              if path.relative_to(directory).parts[0] != ".progon-run"
+                              and (path.is_symlink() or path.is_file())}
+            selection["split_coverage"] = _coverage_key(profile, snapshot_files)
+        planned = selection.pop("split_sources_expected", None)
         current = selection.get("split_sources") or {}
-        if planned and any(path not in current or current[path] != planned.get(path) for path in paths):
+        if planned and any(path not in current or current[path] != planned["files"].get(path) for path in paths):
             raise UsageError("stryker-js: a source changed after split planning, run again")
         if planned:
+            if planned["coverage"] and planned["coverage"] != selection.get("split_coverage"):
+                raise UsageError("stryker-js: test inputs changed after split planning, run again")
             selection["split_sources_required"] = True
         return {}
 

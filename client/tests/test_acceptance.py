@@ -1409,6 +1409,16 @@ class GroupHistoryTest(HistoryCase):
         self.group("demo-gl", [("finished", [numbered(1, "Killed")], T0 + 1)])
         self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-gl")})
 
+    def test_group_history_uses_the_directory_name_when_the_saved_id_is_missing(self):
+        accepted = dated(1, T0)
+        directory = self.group("demo-g", [("finished", [numbered(1, "Killed")], T0 + 20)])
+        path = directory / "group.json"
+        info = store.read_json(path)
+        del info["group_id"]
+        store.write_json(path, info)
+
+        self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-g")})
+
     def test_a_part_without_a_readable_report_keeps_the_kill_of_the_other(self):
         killed, other = dated(1, T0), dated(5, T0)
         self.group("demo-g", [("finished", [numbered(1, "Killed")], T0 + 20),

@@ -52,6 +52,14 @@ def _entry(name, path):
     return _encoded([name, mode, content])
 
 
+def snapshot_inputs_key(paths, settings):
+    """Identity of the settings, paths, modes, contents and links that can affect a run's tests."""
+    digest = hashlib.sha256(_encoded(settings))
+    for name in sorted(paths):
+        digest.update(_entry(name, Path(paths[name])))
+    return digest.hexdigest()
+
+
 def _planning_key(profile, selection, narrowing, records, image, history):
     digest = hashlib.sha256(_encoded([_settings(profile, narrowing), _selection(selection)]))
     if image or profile.image_setup or history:
@@ -128,7 +136,7 @@ def previous_partition(config, profile, selection, files, narrowing):
                 kept = meta["resume"]
                 if isinstance(kept.get("planning"), str):
                     candidates.append(kept)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
             continue
     if not candidates or (profile.image_build and profile.image_description is None):
         return None
@@ -179,7 +187,7 @@ def restore(run_dir, plan, image, target, secret=None, max_bytes=None, adapter=N
             exact = kept["key"] == key
             if type(kept["measured"]) is int and (exact or (scope is not None and kept.get("scope") == scope)):
                 candidates.append((exact, kept["measured"], checkpoint, unreadable_path, kept))
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
             continue
     closed_groups = {kept.get("group") for _, _, _, _, kept in candidates if kept.get("complete")}
     interrupted_groups.update(group for group in closed_groups - interrupted_groups
