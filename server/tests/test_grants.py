@@ -403,6 +403,28 @@ class EvictableAdmissionTest(unittest.TestCase):
         self.assertEqual(self.claims(), {})
         self.assertTrue(self.a.sleeps)
 
+    def test_acquire_leaves_no_image_claim_when_docker_inventory_expires(self):
+        from progon_server import imagestore
+
+        self.a.spawned = []
+        self.a.control_time()
+        self.key(1, 4096)
+        inventory = self.docker.image_disk_usage
+
+        def delayed(stop=None):
+            self.clock.advance(30)
+            if stop is not None:
+                imagestore.check_stop(stop)
+            return inventory()
+
+        with mock.patch.object(self.docker, "image_disk_usage", side_effect=delayed):
+            code, refused = self.acquire(self.a, 2048)
+        self.assertEqual((code, refused["error"]["code"]), (10, "insufficient_capacity"))
+        self.assertEqual(self.claims(), {})
+        self.assertIsNone(self.inventory())
+        with imagestore.attempt(self.bound.path / "evict.lock", shared=False) as entered:
+            self.assertTrue(entered)
+
     def test_acquire_excludes_a_foreign_store_and_leaves_its_ledger_untouched(self):
         self.key(1, 8192)
         self.step("0" * 32, 0)

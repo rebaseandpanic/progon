@@ -20,7 +20,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest import mock
 
-from progon_server import config, diskledger, repotree, runs, sourceops, sourceroom, sourcestore, store
+from progon_server import config, diskledger, imagestore, repotree, runs, sourceops, sourceroom, sourcestore, store
 from progon_server.errors import ProgonError
 from tests import test_sourceroom
 from tests.support import MIB, ControlledStream, FakeClock, WriteBoundary, failing_open, live_process, make_tar
@@ -595,11 +595,11 @@ class AskAndPutTest(SourceOpsCase):
         real_pin = sourcestore.pin
         victims = []
 
-        def pin(ctx, name, op, shas, keep=None):  # an eviction of another root between `has` and the pin
+        def pin(ctx, name, op, shas, **kwargs):  # an eviction of another root between `has` and the pin
             for digest in victims:
                 os.unlink(self.obj(digest))
             victims.clear()
-            return real_pin(ctx, name, op, shas, keep=keep)
+            return real_pin(ctx, name, op, shas, **kwargs)
         entries = [("kept.bin", "file", kept), ("lost.bin", "file", lost), ("new.bin", "file", new)]
         victims.append(sha(lost))
         with mock.patch.object(sourcestore, "pin", pin):
@@ -1513,6 +1513,24 @@ class ReplacementTest(SourceOpsCase):
                 self.assertEqual(self.record()["uploaded"]["via"], "source_store")
                 self.assert_a_published()
 
+    def test_an_upload_deadline_after_the_rename_keeps_the_existing_sources(self):
+        real = os.rename
+        prior = published_tree(self.repo())
+        record = self.record()["uploaded"]
+
+        def rename(source, target, *args, **kwargs):
+            real(source, target, *args, **kwargs)
+            if Path(source).name.startswith(".upload-") and Path(target) == self.repo():
+                self.site.clock.advance(900)
+
+        with mock.patch.object(os, "rename", side_effect=rename):
+            code, document, _ = self.upload_tree(self.B)
+
+        self.assertEqual((code, document.get("error", {}).get("code")), (12, "upload_timeout"), document)
+        self.assertEqual(published_tree(self.repo()), prior)
+        self.assertEqual(self.record()["uploaded"], record)
+        self.assertEqual(self.leftovers(), [])
+
     def test_a_process_lost_between_the_renames_is_settled_by_the_next_command(self):
         for command in ("source-ask", "upload", "start"):
             with self.subTest(command):
@@ -1786,6 +1804,59 @@ class PutEntryTest(SourceRoomCase):
     prepare = test_sourceroom.UploadEntryTest.prepare
     key = test_sourceroom.UploadEntryTest.key
     images = test_sourceroom.UploadEntryTest.images
+
+    def test_expired_or_released_source_transfer_stops_image_inventory_before_removing_anything(self):
+        body = b"print(1)\n"
+        request = manifest([("main.py", "file", body)])
+        archive = contents_tar([body])
+        for publish in (False, True):
+            for interruption in ("deadline", "release"):
+                with self.subTest(publish=publish, interruption=interruption):
+                    self.prepare()
+                    site = self.site
+                    tags = [self.key(n, MIB) for n in (1, 2)]
+                    grant = site.grant(key="mine", disk="2")
+                    cred = site.cred(grant)
+                    if publish:
+                        command, arguments, stdin = "source-ask", [*cred, "--publish"], request + archive
+                    else:
+                        asked = site.ok(site.call("source-ask", *cred, stdin=request))
+                        self.assertEqual(asked["action"], "need")
+                        command, arguments, stdin = "source-put", cred, asked["op"].encode() + b"\n" + archive
+                    real_ensure, real_inventory = sourceroom.ensure, site.docker.image_disk_usage
+                    interrupted = False
+
+                    def short(ctx, grant, **kwargs):
+                        self.leave(site, FLOOR + MIB)
+                        return real_ensure(ctx, grant, **kwargs)
+
+                    def slow_inventory(stop=None):
+                        nonlocal interrupted
+                        if not interrupted:
+                            interrupted = True
+                            if interruption == "release":
+                                self.assertEqual(site.ok(site.call("release", *cred))["state"], "released")
+                            else:
+                                site.clock.advance(300)
+                        if stop is not None:
+                            imagestore.check_stop(stop)
+                        return real_inventory(stop=stop)
+
+                    with mock.patch.object(sourceroom, "ensure", side_effect=short), \
+                            mock.patch.object(site.docker, "image_disk_usage", side_effect=slow_inventory):
+                        code, response, _ = site.call(command, *arguments, stdin=stdin)
+
+                    self.assertTrue(interrupted)
+                    expected = ((4, "grant_released") if interruption == "release"
+                                else (12, "source_store_unavailable"))
+                    self.assertEqual((code, response.get("error", {}).get("code")), expected, response)
+                    if interruption == "deadline":
+                        self.assertEqual(response["error"]["details"]["reason"], "timeout")
+                    self.assertEqual(self.images(), tags)
+                    self.assertFalse((site.root / "runs" / grant["grant_id"] / "repo" / "main.py").exists())
+                    for lock in ("evict.lock", "ledger.lock"):
+                        with imagestore.attempt(self.bound.path / lock, shared=False) as entered:
+                            self.assertTrue(entered)
 
     def put_watched(self, grant, room_for_put=True):
         """`source-put` of one small file for `grant`, watched: (free bytes and inodes at its first file of the tree

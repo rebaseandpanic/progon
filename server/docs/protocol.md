@@ -735,6 +735,9 @@ failed `upload` it takes the way from this `uploaded.via`.
 An `upload` checks its 900 s server deadline while making room, unpacking the archive and before publication.
 Expiry stops its eviction and returns `upload_timeout` (exit 12). Release closes the grant's open marker and stops
 the upload's eviction and writes with `grant_released` (exit 4). An interrupted upload keeps the previous sources.
+Source transfers use the same release check. The server budgets 60 s for `source-ask` and 300 s for `source-put`
+or `source-ask --publish`. Once that budget expires, room-making stops and the call returns
+`source_store_unavailable` (exit 12, `details.reason: timeout`).
 
 The fill: on a root that enables the store, `upload` takes the sha256 of each regular file of the archive as it
 writes it; once the file is written whole, a content the store holds is used (nothing written) and one it lacks is
@@ -1398,6 +1401,9 @@ that, the whole file), and the files are written under it until it is used up, s
 that covers it. A file's need counts the directory `objects/<2 hex>/` it makes when the store lacks it; one that
 `gc` removed since is reserved before the file is linked, and what a portion claims ahead counts the directories the
 store lacks when the portion is reserved.
+Pinning cached contents against other grants' promises has a 2 s budget for the ledger and source-store locks
+and for checking and pinning the contents. If it cannot finish in that budget, `source-ask` releases the ledger
+and falls back to the archive with `reason: ledger`.
 A retried `source-put` can record its new writer early if the reservation fits without eviction. Otherwise it
 makes the grant's promised room free first, settling its claims, and then reserves the writer's record.
 

@@ -790,6 +790,30 @@ class AdmissionEvictionTest(unittest.TestCase):
         evicted = [event for event in events if event["kind"] == "image_evicted"]
         self.assertEqual(evicted[0]["details"]["evicted"], 1)
 
+    def test_an_ordinary_preparation_stops_eviction_when_the_grant_closes_during_inventory(self):
+        from progon_server import imagestore
+
+        tag = imagestore.image_reference(self.key(1, 2 * GIB))
+        grant = self.store.read_grant(self.root, GID)
+        self.store.write_grant(self.root, dict(grant, open_file=True))
+        inventory = self.docker.image_disk_usage
+
+        def released(stop=None):
+            self.store.close_grant(self.root, GID)
+            if stop is not None:
+                imagestore.check_stop(stop)
+            return inventory()
+
+        with mock.patch.object(self.docker, "image_disk_usage", side_effect=released):
+            with self.assertRaises(BrokerError) as caught:
+                self.admit(self.required - GIB)
+
+        self.assertEqual(caught.exception.code, "grant_closed")
+        self.assertEqual(self.keys(), [tag])
+        for lock in ("evict.lock", "ledger.lock"):
+            with imagestore.attempt(self.bound.path / lock, shared=False) as entered:
+                self.assertTrue(entered)
+
     def test_an_ordinary_pull_records_partial_eviction_before_docker_discovery_fails(self):
         from progon_server import imageoci
         from progon_server.errors import ProgonError

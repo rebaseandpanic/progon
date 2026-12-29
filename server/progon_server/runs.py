@@ -168,26 +168,8 @@ def upload(ctx, gid, token, stream):
             sourceops.finish_op(ctx, grant)
         grants.refresh_activation(ctx, grant)
         snapshot = dict(grant)
-    deadline = started + UPLOAD_SECONDS
-
-    def stop():
-        if snapshot.get("open_file"):
-            closed = not store.marker_may_be_there(store.open_path(ctx.root, gid))
-        else:
-            current = store.read_grant(ctx.root, gid)
-            closed = current is None or grants.is_terminal(current) or store.is_closing(ctx.root, current)
-        if closed:
-            return "grant_released"
-        if ctx.monotonic() >= deadline:
-            return "upload_timeout"
-        return None
-
-    try:
+    with sourceops.transfer_guard(ctx, snapshot, started + UPLOAD_SECONDS, "upload_timeout") as stop:
         return _upload_archive(ctx, snapshot, stream, started, stop)
-    except imagestore.Stopped as exc:
-        message = ("the grant was released during upload" if exc.reason == "grant_released"
-                   else "the upload reached its time limit")
-        raise ProgonError(exc.reason, message, {"grant_id": gid}) from None
 
 
 def _upload_archive(ctx, snapshot, stream, started, stop):
@@ -204,7 +186,7 @@ def _upload_archive(ctx, snapshot, stream, started, stop):
             fill.begin()
             if room is None:  # the fill made the store just now: the tree may evict its copies when the disk is full
                 room = _late_room(ctx, snapshot, stop=stop)
-        staging, files, size = _extract_repo(ctx, gid, _UploadReader(stream, stop), limit, room, fill)
+        staging, files, size = _extract_repo(ctx, gid, sourceops.TransferInput(stream, stop), limit, room, fill)
         if fill is not None:
             fill.end()  # before the publication: the store is filled before repo/ is there
         via = sourceops.VIA_ARCHIVE if ctx.config.source_store_enabled or snapshot.get("source_op") is not None \
@@ -215,15 +197,6 @@ def _upload_archive(ctx, snapshot, stream, started, stop):
     finally:
         if fill is not None:
             fill.end()
-
-
-class _UploadReader:
-    def __init__(self, stream, stop):
-        self.stream, self.stop = stream, stop
-
-    def read(self, size):
-        imagestore.check_stop(self.stop)
-        return self.stream.read(size)
 
 
 def upload_limit(ctx, grant):

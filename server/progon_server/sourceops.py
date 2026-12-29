@@ -39,6 +39,8 @@ from .errors import ProgonError
 
 FEATURE = "source_store"
 PUBLISH_FEATURE = "source_publish"  # `source-ask --publish`, named with FEATURE
+ASK_SECONDS = 60
+PUT_SECONDS = 300  # also the protocol 1 client's budget for `source-ask --publish`
 MANIFEST_FORMAT = 1
 MANIFEST_LIMIT = 64 * 1024 * 1024  # bytes of a manifest, uncompressed
 READ_CHUNK = 1024 * 1024
@@ -201,6 +203,49 @@ def _contents(entries):
     return sizes
 
 
+@contextlib.contextmanager
+def transfer_guard(ctx, grant, deadline, timeout_code):
+    """A transfer's stop signal, safe to check while holding a store lock."""
+    gid = grant["grant_id"]
+    marker = store.open_path(ctx.root, gid)
+
+    def stop():
+        if grant.get("open_file"):
+            closed = not store.marker_may_be_there(marker)
+        else:
+            current = store.read_grant(ctx.root, gid)  # legacy grant without an open marker
+            closed = current is None or grants.is_terminal(current) or store.is_closing(ctx.root, current)
+        if closed:
+            return "grant_released"
+        return "transfer_timeout" if ctx.monotonic() >= deadline else None
+
+    try:
+        yield stop
+    except imagestore.Stopped as exc:
+        if exc.reason == "grant_released":
+            raise ProgonError("grant_released", "the grant was released during the transfer", {"grant_id": gid}) \
+                from None
+        if exc.reason == "transfer_timeout":
+            raise ProgonError(timeout_code, "the source transfer reached its time limit",
+                              {"grant_id": gid, "reason": "timeout"}) from None
+        raise
+
+
+class TransferInput:
+    """Check cancellation between reads, including reads of the archive and source manifest."""
+
+    def __init__(self, stream, stop):
+        self.stream, self.stop = stream, stop
+
+    def read(self, size=-1):
+        imagestore.check_stop(self.stop)
+        return self.stream.read(size)
+
+    def readline(self, size=-1):
+        imagestore.check_stop(self.stop)
+        return self.stream.readline(size)
+
+
 # ---- source-ask ------------------------------------------------------------------------------------------------------
 
 def source_ask(ctx, gid, token, stream, publish=False):
@@ -209,17 +254,23 @@ def source_ask(ctx, gid, token, stream, publish=False):
     as `source-put` receives them, those the store holds already read past; when nothing is lacking then, the tree is
     built and published at once, answered `published` with its counts, and a failure of that is answered as
     `source-put` answers it; else `need` names what is still lacking. Any other answer reads nothing of them."""
-    grants.open_grant(ctx, gid, token)
+    deadline = ctx.monotonic() + (PUT_SECONDS if publish else ASK_SECONDS)
+    grant = grants.open_grant(ctx, gid, token)
     _require_enabled(ctx)
     _refresh(ctx, gid)
+    with transfer_guard(ctx, grant, deadline, sourcestore.UNAVAILABLE) as stop:
+        return _ask_transfer(ctx, gid, TransferInput(stream, stop), publish, stop)
+
+
+def _ask_transfer(ctx, gid, stream, publish, stop):
     manifest, rest = _read_manifest(stream, publish)
-    answer = _source_ask(ctx, gid, manifest)
+    answer = _source_ask(ctx, gid, manifest, stop)
     if not publish or answer.get("action") not in ("none", "need"):
         return answer
     first = rest or stream.read(1)
     if answer["action"] == "need" and not first:
         return answer  # nothing offered: the put sends it
-    put = _put(ctx, gid, answer["op"], _Prefixed(first, stream), offered=True)
+    put = _put(ctx, gid, answer["op"], _Prefixed(first, stream), offered=True, stop=stop)
     if put.get("action") == "need":
         return put
     return {**put, "op": answer["op"], "action": "published"}
@@ -238,11 +289,12 @@ def _refresh(ctx, gid, asked=False):
             grants.refresh_activation(ctx, grant)
 
 
-def _source_ask(ctx, gid, manifest):
+def _source_ask(ctx, gid, manifest, stop):
     from . import runs  # runs imports this module
     with grants.locked_grant(ctx, gid) as grant:
         grants.require_state(grant, "offered")
         runs._require_open(ctx, grant)
+        imagestore.check_stop(stop)
         recover(ctx, grant)
         grants.refresh_activation(ctx, grant)
         current = grant.get("source_op") or {}
@@ -259,7 +311,7 @@ def _source_ask(ctx, gid, manifest):
         if sizes is None:
             return _answer(ctx, grant, action="archive", reason="manifest")
         files, size = check(manifest.entries, runs.upload_limit(ctx, grant))
-        return _ask(ctx, grant, manifest, sizes, files, size)
+        return _ask(ctx, grant, manifest, sizes, files, size, stop)
 
 
 def _repo_is(grant, inode):
@@ -270,7 +322,7 @@ def _repo_is(grant, inode):
         return False
 
 
-def _ask(ctx, grant, manifest, sizes, files, size):
+def _ask(ctx, grant, manifest, sizes, files, size, stop):
     """Under the grant lock, the manifest checked: the store made when absent, what it lacks, and an operation that
     pins what it holds."""
     gid = grant["grant_id"]
@@ -284,7 +336,7 @@ def _ask(ctx, grant, manifest, sizes, files, size):
     try:
         if isinstance(found, sourcestore.Absent):
             with sourceroom.reserve_write(ctx, gid, op, (CREATE_DIRECTORIES + CREATE_FILES) * sourceroom.BLOCK,
-                                          CREATE_DIRECTORIES + CREATE_FILES):
+                                          CREATE_DIRECTORIES + CREATE_FILES, stop=stop):
                 found = sourcestore.create(ctx)
             if not isinstance(found, Path):
                 raise ProgonError(sourcestore.UNAVAILABLE, "the source store could not be made",
@@ -297,12 +349,12 @@ def _ask(ctx, grant, manifest, sizes, files, size):
         lacking = set(missing)
         present = [sha for sha in sizes if sha not in lacking]
         pins_bytes, _ = sourceroom.pins_need(len(present))
-        with sourceroom.reserve_write(ctx, gid, op, RECORD_BYTES + sourceroom.BLOCK + pins_bytes, 2):
+        with sourceroom.reserve_write(ctx, gid, op, RECORD_BYTES + sourceroom.BLOCK + pins_bytes, 2, stop=stop):
             begun = True
             sourcestore.op_begin(ctx, ctx.root, gid, op, "ask", store.open_path(ctx.root, gid),
                                  store.grant_path(ctx.root, gid))
             try:
-                lost = sourceroom.pin_promised(ctx, gid, name, op, present)
+                lost = sourceroom.pin_promised(ctx, gid, name, op, present, stop=stop)
             except sourcestore.Promised:
                 _abandon(ctx, gid, name, op)
                 begun = False
@@ -319,6 +371,7 @@ def _ask(ctx, grant, manifest, sizes, files, size):
         store.make_private_dir(staging)
         (staging / "manifest.gz").write_bytes(manifest.raw)
         (staging / "need.json").write_text(json.dumps(missing))
+        imagestore.check_stop(stop)
     except sourceroom.Refused as exc:
         if begun:
             _abandon(ctx, gid, name, op)
@@ -346,13 +399,16 @@ def _staging(ctx, gid, op):
 # ---- source-put ------------------------------------------------------------------------------------------------------
 
 def source_put(ctx, gid, token, stream):
-    grants.open_grant(ctx, gid, token)
+    deadline = ctx.monotonic() + PUT_SECONDS
+    grant = grants.open_grant(ctx, gid, token)
     _require_enabled(ctx)
     _refresh(ctx, gid, asked=True)
-    return _put(ctx, gid, _op_line(stream), stream)
+    with transfer_guard(ctx, grant, deadline, sourcestore.UNAVAILABLE) as stop:
+        stream = TransferInput(stream, stop)
+        return _put(ctx, gid, _op_line(stream), stream, stop=stop)
 
 
-def _put(ctx, gid, op, stream, offered=False):
+def _put(ctx, gid, op, stream, offered=False, *, stop):
     """The contents of operation `op` received from `stream`, its tree built from the store and published as
     `repo/`: the answer of `source-put`. With `offered` (those of a publishing `source-ask`), the contents the store
     holds already are read past, and what is still lacking after them is answered as `need` of the same operation,
@@ -366,6 +422,7 @@ def _put(ctx, gid, op, stream, offered=False):
         whether its record names a writer that ended."""
         grants.require_state(grant, "offered")
         runs._require_open(ctx, grant)
+        imagestore.check_stop(stop)
         recover(ctx, grant)
         found = grant.get("source_op") or {}
         if found.get("id") != op or found.get("state") != ASKED:
@@ -381,19 +438,19 @@ def _put(ctx, gid, op, stream, offered=False):
                 # After a put that was killed the operation is dead to every other command, which removes its pins:
                 # record this put's writer early if there is room. If short, let normal room-making settle its claim.
                 try:
-                    _record_writer(ctx, gid, name, op, pid, sourceroom._ticks(ctx, pid), allow_eviction=False)
+                    _record_writer(ctx, gid, name, op, pid, sourceroom._ticks(ctx, pid), allow_eviction=False, stop=stop)
                     recorded = True
                 except ProgonError as exc:
                     if (exc.details or {}).get("reason") != sourceroom.LINE:
                         raise
             snapshot = dict(grant)
         # the grant's promise made free before the first write of the put, as `upload`; the grant lock not held
-        room = runs._source_room(ctx, snapshot)
+        room = runs._source_room(ctx, snapshot, stop=stop)
         with grants.locked_grant(ctx, gid) as grant:
             found, _ = current(grant)
             earlier = (found.get("sent_files", 0), found.get("sent_bytes", 0))  # of the contents an ask received
             if not recorded:
-                _record_writer(ctx, gid, name, op, pid, sourceroom._ticks(ctx, pid))
+                _record_writer(ctx, gid, name, op, pid, sourceroom._ticks(ctx, pid), stop=stop)
             snapshot = dict(grant)
     staging = _staging(ctx, gid, op)
     try:
@@ -406,17 +463,18 @@ def _put(ctx, gid, op, stream, offered=False):
     if sizes is None or not isinstance(need, list) or any(sha not in sizes for sha in need):
         raise sourcestore._stale(name)
     received = _receive(ctx, gid, name, op, stream, {sha: sizes[sha] for sha in need},
-                        sizes if offered else None)
+                        sizes if offered else None, stop=stop)
     extra = {"sent_files": earlier[0] + len(received),
              "sent_bytes": earlier[1] + sum(sizes[sha] for sha in received)}
     lacking = [sha for sha in need if sha not in received]
     if lacking:  # only of offered contents: `_receive` refuses a put that lacks any
-        return _still_needed(ctx, gid, name, op, staging, lacking, sum(sizes[sha] for sha in lacking), extra)
+        return _still_needed(ctx, gid, name, op, staging, lacking, sum(sizes[sha] for sha in lacking), extra, stop)
     tree_path = staging / "repo"
     counters = _build(ctx, snapshot, name, manifest, tree_path, room)
     sourcestore.touch(ctx, list(sizes))
 
     def before(locked):
+        imagestore.check_stop(stop)
         current = locked.get("source_op") or {}
         if current.get("id") != op or current.get("state") != ASKED:
             raise sourcestore._stale(name)
@@ -435,11 +493,11 @@ def _put(ctx, gid, op, stream, offered=False):
             "activation_deadline": fresh["activation_deadline"]}
 
 
-def _record_writer(ctx, gid, name, op, pid, ticks, *, allow_eviction=True):
+def _record_writer(ctx, gid, name, op, pid, ticks, *, allow_eviction=True, stop):
     """The writer of operation `name` in its record, written anew beside the old one: reserved first, as every write
     into the store is."""
     try:
-        with sourceroom.reserve_write(ctx, gid, op, RECORD_BYTES, 1, allow_eviction=allow_eviction):
+        with sourceroom.reserve_write(ctx, gid, op, RECORD_BYTES, 1, allow_eviction=allow_eviction, stop=stop):
             sourcestore.op_writer(ctx, name, op, pid, ticks)
     except sourceroom.Refused as exc:
         raise _no_room(exc) from None
@@ -450,7 +508,7 @@ def _no_room(exc):
                        {"reason": exc.reason, **exc.details})
 
 
-def _still_needed(ctx, gid, name, op, staging, lacking, lacking_bytes, extra):
+def _still_needed(ctx, gid, name, op, staging, lacking, lacking_bytes, extra, stop):
     """After the offered contents of a publishing `source-ask`: operation `op` asks for `lacking` alone, with the
     counts of what it received so far; the answer `need`. The operation has no writer again, as after a plain ask:
     this command ends, and an operation whose writer is gone is over to the store (its pins dropped)."""
@@ -458,7 +516,7 @@ def _still_needed(ctx, gid, name, op, staging, lacking, lacking_bytes, extra):
         current = grant.get("source_op") or {}
         if current.get("id") != op or current.get("state") != ASKED:
             raise sourcestore._stale(name)
-        _record_writer(ctx, gid, name, op, None, None)
+        _record_writer(ctx, gid, name, op, None, None, stop=stop)
         store.write_json(staging / "need.json", lacking)
         current.update(extra)  # stored as the lock is left
         return _answer(ctx, grant, op=op, action="need", need=lacking, need_bytes=lacking_bytes)
@@ -474,7 +532,7 @@ def _op_line(stream):
     return op
 
 
-def _receive(ctx, gid, name, op, stream, need, offered=None):
+def _receive(ctx, gid, name, op, stream, need, offered=None, *, stop):
     """Receive the contents `need` ({sha: size}) from the gzip tar on `stream`, each member named by its sha256, into
     the store, pinned by the operation; the set received. An empty input sends nothing. A member not in `need`, one
     sent twice, one of another type or size, or bytes that do not match are `source_mismatch`; a content of `need`
@@ -485,9 +543,9 @@ def _receive(ctx, gid, name, op, stream, need, offered=None):
     received, seen = set(), set()
     first = stream.read(1)
     path = sourcestore.usable(ctx)
-    portions = Portions(ctx, gid, op, (RECEIVE_PORTION_BYTES, RECEIVE_PORTION_INODES), path)
+    portions = Portions(ctx, gid, op, (RECEIVE_PORTION_BYTES, RECEIVE_PORTION_INODES), path, stop=stop)
     try:
-        with sourceroom.reserve_write(ctx, gid, op, *sourceroom.directory_need(), path):
+        with sourceroom.reserve_write(ctx, gid, op, *sourceroom.directory_need(), path, stop=stop):
             sourcestore.incoming_begin(ctx, name, op)
         ahead = _Ahead(path, need)
         archive = tarfile.open(fileobj=_Prefixed(first, stream), mode="r|gz") if first else None

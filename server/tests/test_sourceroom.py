@@ -474,14 +474,15 @@ class UploadEntryTest(SourceRoomCase):
         return sorted(tag for tag in self.site.docker.images if tag.startswith("progon-image:"))
 
     def test_upload_stops_during_docker_eviction_when_the_call_expires_or_the_grant_closes(self):
-        for interruption in ("deadline", "release"):
-            with self.subTest(interruption=interruption):
+        cases = (("deadline", "daemon_info"), ("deadline", "image_disk_usage"), ("release", "image_disk_usage"))
+        for interruption, lookup in cases:
+            with self.subTest(interruption=interruption, lookup=lookup):
                 self.prepare()
                 site = self.site
                 tags = [self.key(n, MIB) for n in (1, 2)]
                 grant = site.grant(key="mine", disk="2")
                 self.leave(site, FLOOR + MIB)
-                inventory = site.docker.image_disk_usage
+                discover = getattr(site.docker, lookup)
                 interrupted = False
 
                 def slow_inventory(stop=None):
@@ -494,9 +495,9 @@ class UploadEntryTest(SourceRoomCase):
                             site.clock.advance(900)
                     if stop is not None:
                         imagestore.check_stop(stop)
-                    return inventory(stop=stop)
+                    return discover(stop=stop)
 
-                with mock.patch.object(site.docker, "image_disk_usage", side_effect=slow_inventory):
+                with mock.patch.object(site.docker, lookup, side_effect=slow_inventory):
                     code, response, _ = self.upload(site, grant)
 
                 self.assertTrue(interrupted)
@@ -1184,6 +1185,26 @@ class ImageStepSourceTest(SourceRoomCase):
         self.assertEqual((caught.exception.reason, sorted(caught.exception.details)), (sourceroom.LEDGER, ["why"]))
         self.assertIsInstance(caught.exception.details["why"], str)
         self.assertTrue(caught.exception.details["why"])
+
+    def test_pinning_releases_the_ledger_when_the_source_lock_stays_busy(self):
+        site = self.make_site()
+        path = self.make_store(site)
+        ctx = self.ctx(site)
+        gid = site.grant(key="pinner", disk="1")["grant_id"]
+        started = site.clock()
+
+        def wait(now):
+            self.assertLessEqual(now - started, 3, "pinning did not stop waiting for the source lock")
+
+        site.on_sleep = wait
+        with imagestore.hold(path / "lock", shared=False):
+            with self.assertRaises(sourceroom.Refused) as refused:
+                sourceroom.pin_promised(ctx, gid, "name", "op1", [])
+            with imagestore.attempt(site.image_store / "ledger.lock", shared=False) as entered:
+                self.assertTrue(entered)
+
+        self.assertEqual(refused.exception.reason, "ledger")
+        self.assertEqual(refused.exception.details["why"], "source_pin_timeout")
 
     def test_a_sweep_removes_only_the_writes_over_for_good_and_reads_past_records_it_cannot_use(self):
         site = self.make_site()

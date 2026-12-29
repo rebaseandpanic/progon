@@ -589,20 +589,23 @@ def _evict_for(root, grant, native, required, locked=False):
     from progon_server import config as config_module, diskledger, imagedisk, imagestore, sourceroom, store as core
     from progon_server.errors import ProgonError
     image_directory = configured_image_directory(root)
-    until = time.monotonic() + imagedisk.EVICTION_SECONDS
-
-    def stop():
+    def grant_stop():
         try:
             _require_active(root, grant)
         except PreparationError as exc:
             return exc.code
-        return imagedisk.EVICTION_TIMEOUT if time.monotonic() >= until else None
+        return None
 
     reclaim_build_cache(root, grant.gid, native.store_docker(), os.stat(root).st_dev, lambda: native.disk_free(root),
                         required, locked=locked, wait_seconds=RECLAIM_WAIT_SECONDS, image_directory=image_directory,
-                        stop=stop)
+                        stop=grant_stop)
     if native.disk_free(root) >= required:
         return 0
+    until = time.monotonic() + imagedisk.EVICTION_SECONDS
+
+    def stop():
+        return grant_stop() or (imagedisk.EVICTION_TIMEOUT if time.monotonic() >= until else None)
+
     source = 0
     try:
         source = sourceroom.free_for_preparation(root, grant.gid, native, required, stop=stop)

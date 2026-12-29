@@ -916,7 +916,7 @@ def _store_received(ctx, path, name, sha, temporary, target, pin):
 
 # ---- pins ----------------------------------------------------------------------------------------------------------
 
-def pin(ctx, name, op, shas, keep=None):
+def pin(ctx, name, op, shas, keep=None, *, stop=imagestore.never):
     """Pin the contents `shas` for operation `name` (`op`, active): its pin directory is made and a hard link to each
     content put there. Returns the shas the store does not hold, which are not pinned. With `keep` (bytes, inodes),
     Promised when the pins would leave the estimate below either of them, and nothing is pinned."""
@@ -925,13 +925,19 @@ def pin(ctx, name, op, shas, keep=None):
         _require_sha(sha)
     path = usable(ctx)
     pin_dir = path / "pins" / name
-    with _guard(path), _locked(ctx, path):
-        _drop_dead_pins(ctx, path)
+    def checkpoint():
+        imagestore.check_stop(stop)
+
+    with _guard(path), _locked(ctx, path, recover=False, stop=stop):
+        checkpoint()
+        _recover_busy(ctx, path, checkpoint)
+        _drop_dead_pins(ctx, path, checkpoint)
         _check_op(path, name, op)
         store.make_private_dirs(path / "pins")
         store.make_private_dir(pin_dir, exist_ok=True)
         missing, present, taken_bytes, taken = [], [], 0, 0
         for sha in shas:
+            checkpoint()
             info = _lstat(object_path(path, sha))
             if info is None or not stat.S_ISREG(info.st_mode):
                 missing.append(sha)
@@ -940,14 +946,16 @@ def pin(ctx, name, op, shas, keep=None):
             if info.st_nlink == 1 and not _pinned_by(pin_dir, sha, info):
                 taken_bytes, taken = taken_bytes + _size(info), taken + 1
         if keep is not None and (taken_bytes or taken):
-            value = _current(ctx, path)
+            value = _current(ctx, path, checkpoint)
             short_bytes = keep[0] > 0 and value.bytes - taken_bytes < keep[0]
             if short_bytes or (keep[1] > 0 and value.inodes - taken < keep[1]):
                 raise Promised()
+        checkpoint()
         with _changing(path):
             if taken:
                 _adjust(ctx, path, -taken_bytes, -taken, durable=True)
             for sha in present:
+                checkpoint()
                 _link_pin(path, pin_dir, sha)
     return missing
 
@@ -1372,10 +1380,10 @@ def _recount(ctx, path, checkpoint=imagestore.never):
     return value
 
 
-def _current(ctx, path):
+def _current(ctx, path, checkpoint=imagestore.never):
     """Under the lock: the estimate on file, counted again when it is missing, unreadable or of another filesystem."""
     value = _on_file(ctx, path)
-    return value if value is not None else _recount(ctx, path)
+    return value if value is not None else _recount(ctx, path, checkpoint)
 
 
 def _on_file(ctx, path):
