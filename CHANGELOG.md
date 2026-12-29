@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: StrykerJS split estimates can use more complete runs to estimate the work left in a partly measured phase, accounting for setup once. (progon-711)
 - Fixed: mutation retries explain when matching checkpoints could not be read and no fallback was usable. (progon-683)
 - Fixed: mutation retries skip checkpoints that fail while reading and report failures writing the new snapshot. (progon-682)
 - Fixed: repartitioned mutation retries explain when the snapshot limit prevented checkpoint reuse and still try matching exact checkpoints. (progon-679)

@@ -231,6 +231,7 @@ def line_history(runs_dir, profile, tool):
 
 
 def _line_sample(path, plan):
+    """A location census, a timing (rate, measured fraction and count, whole run seconds), and setup."""
     try:
         report = model.read_report(path / "report.json")
         mutation = report.get("mutation") or {}
@@ -251,17 +252,19 @@ def _line_sample(path, plan):
         weighted = _weight_measured(report, plan, {"weight": len(mutants)})
         setup = mutation.get("mutation_setup_seconds")
         execution = mutation.get("mutation_execution_seconds")
+        elapsed = report["meta"].get("seconds")
+        whole_seconds = elapsed if type(elapsed) in (float, int) and 0 < elapsed <= sys.float_info.max else None
         overhead = None
         if (type(setup) in (int, float) and math.isfinite(setup) and setup >= 0
                 and type(execution) in (int, float) and math.isfinite(execution) and execution > 0):
             seconds, overhead = execution, setup
         else:
-            seconds = report["meta"].get("mutation_test_seconds") or report["meta"].get("seconds")
+            seconds = report["meta"].get("mutation_test_seconds") or elapsed
         rate = seconds / weighted if weighted and seconds else mutation.get("seconds_per_mutant_estimate")
         timing = None
         if rate is not None and math.isfinite(rate) and rate > 0:
             fraction = weighted / len(mutants) if weighted else 1
-            timing = (rate, fraction)
+            timing = (rate, fraction, weighted, whole_seconds)
         remaining = mutation.get("budget_remaining_seconds")
         timeout = plan.get("timeout_seconds")
         if (timing is not None and type(remaining) in (float, int) and type(timeout) is int

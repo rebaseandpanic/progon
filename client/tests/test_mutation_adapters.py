@@ -3750,6 +3750,40 @@ def cut_record(out):
 class StrykerJsCollectTest(StrykerJsEventsCase):
     """collect with a report that changed while read or cannot be read, and with only the incremental file left."""
 
+    def test_a_source_change_blocks_a_planned_split_and_invalidates_other_timing(self):
+        for final in (False, True):
+            with self.subTest(final=final):
+                out, export = self.run_dir(report=final)
+                required = dict(SJS_SELECTION, split_sources_required=True)
+                adapter = StrykerJsAdapter()
+                _, failures, mutation = adapter.collect(out, {}, required, export)
+                self.assertEqual(failures, [])
+                self.assertTrue(mutation.get("work_comparable", True))
+
+                mismatch = out / "split-source-mismatch.txt"
+                mismatch.write_text("src/numbers.js\n")
+                _, failures, mutation = adapter.collect(out, {}, required, export)
+                self.assertIsNone(mutation)
+                self.assertEqual(len(failures), 1)
+                stage = failures[0]
+                self.assertEqual((stage["name"], stage["status"], stage["cause"]),
+                                 ("test", "fail", "mutation_split_source_changed"))
+                self.assertEqual(stage["log"], str(mismatch))
+                self.assertTrue(stage["reason"])
+
+                _, failures, mutation = adapter.collect(out, {}, SJS_SELECTION, export)
+                self.assertEqual(failures, [])
+                self.assertTrue(mutation["mutants"])
+                self.assertIs(mutation["work_comparable"], False)
+
+    def test_reuse_count_is_read_with_final_and_event_reports(self):
+        for final in (False, True):
+            with self.subTest(final=final):
+                out, export = self.run_dir(report=final)
+                (out / "stream.log").write_text("3 of 27 mutant result(s) are reused\n")
+                mutation = self.collect(out, export, dict(SJS_SELECTION, resume_restored=True))
+                self.assertEqual(mutation["reused"], 3)
+
     def test_a_report_that_changed_while_read_is_partial_after_its_own_reason(self):
         out, export = self.run_dir(report=True, marker={"changed": ["results/stryker-js/mutation.json"]})
         changed = self.collect(out, export)
