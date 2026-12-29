@@ -213,6 +213,36 @@ class InventoryTest(DiskCase):
         with mock.patch.object(self.docker, "daemon_info", side_effect=error):
             self.assertEqual(imagedisk.evictable(self.bound, self.docker, self.device, DOCKER_FS,
                                                 info=self.docker.info), 4000)
+            document = imagedisk.snapshot(self.bound, self.docker, self.device, 0, info=self.docker.info)
+        self.assertEqual(document["filesystems"], [{"st_dev": DOCKER_FS, "evictable_bytes": 4000}])
+
+    def test_inventory_uses_the_configured_docker_image_directory_without_daemon_info(self):
+        self.key(1, 5000, 100, shared=1000)
+        directory = self.bound.path / "docker-images"
+        directory.mkdir()
+        error = ProgonError("docker_unavailable", "daemon info unavailable")
+
+        with mock.patch.object(self.docker, "daemon_info", side_effect=error):
+            document = imagedisk.snapshot(self.bound, self.docker, self.device, 0, image_directory=directory)
+
+        self.assertEqual(document["filesystems"], [{"st_dev": STORE_FS, "evictable_bytes": 4000}])
+
+    def test_inventory_waits_for_an_oci_writer_before_publishing(self):
+        image = Image(self.base, "ext", [b"an external layer"])
+        imageoci.add(self.bound, image.path, imageoci.root_name("ext", image.digest), sleep=quick)
+        clock = FakeClock(0)
+
+        def stop():
+            clock.advance(0.1)
+            if clock.now >= imagedisk.WATCH_SECONDS:
+                return "fixture_deadline"
+
+        with contextlib.ExitStack() as writer:
+            writer.enter_context(self.bound.oci_lock())
+            document = imagedisk.snapshot(self.bound, self.docker, self.device, 0,
+                                          stop=stop, sleep=lambda _seconds: writer.close())
+
+        self.assertEqual(document["filesystems"], [{"st_dev": STORE_FS, "evictable_bytes": image.full_size()}])
 
     def test_inventory_counts_a_healthy_key_after_a_record_with_no_matching_tag(self):
         stale, _ = self.key(1, 6000, 100)
@@ -440,6 +470,33 @@ class ProtectionTest(DiskCase):
         self.assertEqual(report["freed_bytes"], self.free(STORE_FS)() - before)
         self.assertFalse(spare.exists())
         self.assertTrue(promised.is_dir())
+        self.assertEqual(self.keys_left(), [key])
+
+    def test_docker_eviction_can_use_supplied_daemon_info_when_its_lookup_fails(self):
+        key, _ = self.key(1, 4000, 100)
+        free = self.free(DOCKER_FS)
+        error = ProgonError("docker_unavailable", "daemon info unavailable")
+
+        with mock.patch.object(self.docker, "daemon_info", side_effect=error):
+            report = imagedisk.evict(self.bound, self.docker, self.device, DOCKER_FS, free, free() + 1,
+                                     PROJECT, info=self.docker.info)
+
+        self.assertTrue(report["enough"])
+        self.assertEqual(report["keys"], [key])
+        self.assertEqual(self.keys_left(), [])
+
+    def test_eviction_preserves_order_when_docker_might_share_the_store_filesystem(self):
+        key, _ = self.key(1, 4000, 100)
+        tree = imagecontext.content_path(self.bound, self.context(1, 512, 100))
+        free = self.free(STORE_FS)
+        error = ProgonError("docker_unavailable", "daemon info unavailable")
+
+        with mock.patch.object(self.docker, "daemon_info", side_effect=error):
+            with self.assertRaises(ProgonError) as caught:
+                imagedisk.evict(self.bound, self.docker, lambda _path: STORE_FS, STORE_FS, free, free() + 1, PROJECT)
+
+        self.assertEqual(caught.exception.code, "docker_unavailable")
+        self.assertTrue(tree.is_dir())
         self.assertEqual(self.keys_left(), [key])
 
     def test_an_image_step_counts_a_reserve_published_while_it_waits_to_evict(self):
