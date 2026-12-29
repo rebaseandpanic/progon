@@ -707,18 +707,22 @@ class AskAndPutTest(SourceOpsCase):
                 self.warm(entries)
                 previous = self.asked(entries) if replace else None
                 self.site.control_time()
-                limit = self.site.clock.now + 10
+                elapsed = FakeClock(0.0)
+                self.site.elapsed = elapsed
                 with (self.site.source_store / "lock").open("rb") as held:
                     fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
                     def release_on_overrun(now):
-                        if now >= limit:
+                        if elapsed() >= 6.0:
                             held.close()
+                        else:
+                            elapsed.advance(2.0)
 
                     self.site.on_sleep = release_on_overrun
                     result = self.asked(entries)
                     self.assertEqual((result["action"], result.get("reason")), ("archive", "ledger"))
                     self.assertFalse(held.closed)
+                    self.assertEqual(elapsed(), 2.0 if replace else 4.0)
                     self.assertNotIn("op", result)
                     if previous is not None:
                         _, denied, _ = self.put(previous["op"], [])

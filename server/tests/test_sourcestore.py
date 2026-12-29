@@ -1423,6 +1423,19 @@ class LockWaitTest(StoreTest):
         self.assertEqual(caught.exception.reason, "grant_released")
         self.assertEqual(record.read_bytes(), before)
 
+    def test_incoming_cleanup_observes_cancellation_before_waiting_for_the_lock(self):
+        incoming = self.path / "incoming" / self.name
+        self.assertTrue(incoming.is_dir())
+
+        def unexpected_wait(now):
+            self.fail("incoming cleanup waited on the lock after cancellation")
+
+        self.site.on_sleep = unexpected_wait
+        with self.assertRaises(imagestore.Stopped) as caught:
+            sourcestore.incoming_remove(self.ctx, self.name, stop=lambda: "grant_released")
+        self.assertEqual(caught.exception.reason, "grant_released")
+        self.assertTrue(incoming.is_dir())
+
     def test_a_recount_at_its_deadline_counts_no_space_and_can_be_retried(self):
         self.release()
         busy = self.path / "busy"
