@@ -1213,6 +1213,26 @@ class DeadOperationTest(StoreTest):
         self.assertEqual(len(list(pins.iterdir())), 1)
         self.assertEqual(sourcestore.grant_ops(self.ctx, root, GID_B), [])
 
+    def test_explicit_unpin_observes_cancellation_after_removing_a_link(self):
+        self.arrange()
+        pins = self.path / "pins" / self.a
+        unlink = os.unlink
+        released = False
+
+        def release_after_one_pin(path, *args, **kwargs):
+            nonlocal released
+            unlink(path, *args, **kwargs)
+            if Path(path).parent == pins:
+                released = True
+
+        def stop():
+            return "grant_released" if released else None
+
+        with mock.patch("os.unlink", side_effect=release_after_one_pin), self.assertRaises(imagestore.Stopped) as caught:
+            sourcestore.unpin(self.ctx, self.a, stop=stop)
+        self.assertEqual(caught.exception.reason, "grant_released")
+        self.assertEqual(len(list(pins.iterdir())), 1)
+
 
     def test_a_marker_that_cannot_be_looked_at_or_a_writer_without_its_start_keeps_the_pins(self):
         def unreadable():
@@ -1423,17 +1443,18 @@ class LockWaitTest(StoreTest):
         self.assertEqual(caught.exception.reason, "grant_released")
         self.assertEqual(record.read_bytes(), before)
 
-    def test_incoming_cleanup_observes_cancellation_before_waiting_for_the_lock(self):
+    def test_operation_cleanup_observes_cancellation_before_waiting_for_the_lock(self):
         incoming = self.path / "incoming" / self.name
         self.assertTrue(incoming.is_dir())
 
         def unexpected_wait(now):
-            self.fail("incoming cleanup waited on the lock after cancellation")
+            self.fail("operation cleanup waited on the lock after cancellation")
 
         self.site.on_sleep = unexpected_wait
-        with self.assertRaises(imagestore.Stopped) as caught:
-            sourcestore.incoming_remove(self.ctx, self.name, stop=lambda: "grant_released")
-        self.assertEqual(caught.exception.reason, "grant_released")
+        for cleanup in (sourcestore.incoming_remove, sourcestore.unpin, sourcestore.op_remove):
+            with self.subTest(cleanup=cleanup.__name__), self.assertRaises(imagestore.Stopped) as caught:
+                cleanup(self.ctx, self.name, stop=lambda: "grant_released")
+            self.assertEqual(caught.exception.reason, "grant_released")
         self.assertTrue(incoming.is_dir())
 
     def test_a_recount_at_its_deadline_counts_no_space_and_can_be_retried(self):

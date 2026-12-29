@@ -732,6 +732,28 @@ class AskAndPutTest(SourceOpsCase):
                 self.assertEqual(self.links(self.site.source_store, sha(data)), 1)
                 self.nothing_begun()
 
+    def test_an_ask_recovers_its_published_tree_even_when_the_store_is_busy(self):
+        entries = [("kept.txt", "file", b"kept\n")]
+        self.send(entries)
+        grant = self.record()
+        grant["source_op"]["state"] = "publishing"
+        store.write_grant(self.site.root, grant)
+        self.site.control_time()
+        limit = self.site.clock.now + 10
+        with (self.site.source_store / "lock").open("rb") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+            def release_on_overrun(now):
+                if now >= limit:
+                    held.close()
+
+            self.site.on_sleep = release_on_overrun
+            result = self.asked(entries)
+            self.assertFalse(held.closed)
+
+        self.assertEqual((result["action"], result["op"]), ("published", grant["source_op"]["id"]))
+        self.assertEqual(published_tree(self.repo()), published(entries))
+
     def test_a_content_of_need_that_was_not_sent_is_missing_with_its_hash(self):
         first, second = b"sent\n", b"not sent\n"
         answer = self.asked([("one.txt", "file", first), ("two.txt", "file", second)])
