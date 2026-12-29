@@ -303,6 +303,19 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
         self.assertEqual(subtest["extra"]["subtestOf"], "C.test_x")
         self.assertEqual(subtest["extra"]["key"], "m.C.test_x")
 
+    def test_ellipsis_output_between_subtests_keeps_their_parent(self):
+        text = ("PROGON-FILE tests\ntest_x (m.C.test_x) ... \n"
+                "  test_x (m.C.test_x) (i=1) ... FAIL\n"
+                "Connecting ... done\n"
+                "  test_x (m.C.test_x) (i=2) ... FAIL\n"
+                "Ran 1 test in 0.0s\nFAILED (failures=2)\nPROGON-EXIT 1\n")
+
+        first, second = parse_stream(text, by_module=True)
+
+        for result, name in ((first, "C.test_x (i=1)"), (second, "C.test_x (i=2)")):
+            self.assertEqual((result["name"], result["status"]), (name, model.FAILED))
+            self.assertEqual(result["extra"]["key"], "m.C.test_x")
+
     def test_indented_log_outcomes_do_not_create_subtests(self):
         text = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... \n"
                 "  step ... FAIL\n  test_b (m.C.test_b) (i=1) ... ERROR\n  Working\nConnecting ... done\nok\n"

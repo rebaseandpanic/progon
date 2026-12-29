@@ -737,6 +737,7 @@ def parse_stream(text, by_module=False, facts=None):
         header = None
         sub_header = None  # the indented header of a subtest of a test with a docstring
         sub_open = None  # such a subtest whose result follows its output
+        subtest_parent = None  # a confirmed parent, kept across tentative custom openings
         ran = None
         sub_parents = set()
         top_level = 0
@@ -751,6 +752,8 @@ def parse_stream(text, by_module=False, facts=None):
             opened = OPEN_RE.match(line) if not match else None
             summary = RAN_RE.match(line)
             desc = (match or opened).group("desc") if match or opened else line
+            if indented and _is_subtest(desc.strip(), subtest_parent):
+                open_desc = subtest_parent
             active = open_desc if open_desc not in sub_parents else None
             # The standard doctest docstring repeats the ID, even for a single-module target.
             doctest_id = _test_id(header) if header is not None and desc.startswith("Doctest: ") else None
@@ -761,7 +764,7 @@ def parse_stream(text, by_module=False, facts=None):
                                             (qualified and (match or opened or
                                                             not _starts_test(active, None, details))))
             if next_header or summary:
-                sub_header = sub_open = None
+                sub_header = sub_open = subtest_parent = None
             if candidates and (summary or next_header):
                 if len(candidates) == 1 and (not summary or int(summary.group(1)) > top_level + len(sub_parents)):
                     result, reason = next(iter(candidates))
@@ -800,12 +803,13 @@ def parse_stream(text, by_module=False, facts=None):
                 sub_header = sub_open = None
                 if indented and open_desc is not None:
                     sub_parents.add(open_desc)  # the parent gets no result line of its own
+                    subtest_parent = open_desc
                 results.append((desc, match.group("result"), match.group("reason"), indented,
                                 sure and _test_id(desc) is not None))
                 header = None
                 if not indented:
                     top_level += 1
-                    open_desc = None
+                    open_desc = subtest_parent = None
                     candidates.clear()
                 continue
             if opened and sub_header is not None:

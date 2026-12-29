@@ -370,7 +370,9 @@ following test's header on the same line. The following test keeps its own
 result while the run count still accounts for the missing result line.
 An indented subtest repeats the open parent's description with a message or
 parameters. This also applies to tests in function-local classes. A
-qualified next header ends any pending subtest description.
+qualified next header ends any pending subtest description. Ellipsis
+output between subtests leaves later matching subtests attached to that
+parent.
 A bare result can finish an open test only if it starts at the left margin,
 and its identity after output remains unsure.
 

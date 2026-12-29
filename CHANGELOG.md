@@ -8,6 +8,8 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: text-only unittest reports keep later subtests attached to their parent when ellipsis output intervenes. (progon-814)
+
 - Fixed: standalone header-shaped output no longer takes a bare unittest result away from the open test. (progon-813)
 
 - Fixed: damaged legacy mutation reports with readable project and kind metadata still mark acceptance history as unverifiable when the run plan cannot be read. (progon-797)
