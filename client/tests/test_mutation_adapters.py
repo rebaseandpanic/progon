@@ -814,6 +814,40 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
                 self.assertEqual((mutation["completeness"], mutation["mutants"]), ("none", []))
                 self.assertEqual(mutation["cache_reuse_error"], "count_mismatch")
 
+    def test_an_unchanged_edit_with_a_missing_checkpoint_preserves_other_fresh_results(self):
+        old = gm_entry(5, 7, "<", "<=", type_="A")
+        fresh = gm_entry(8, 1, ">", ">=", type_="D")
+        for entries in ([old, fresh], [fresh, old]):
+            for reused, fresh_ordinal in ((1, 2), (2, 2), (1, 1)):
+                with self.subTest(first=entries[0]["type"], reused=reused, fresh_ordinal=fresh_ordinal):
+                    console = ["Discovering mutants... 3 found", f"Cache: {reused} mutant outcomes reused",
+                               gm_line(1, 2, "KILLED", "calc.go:5:7", "<" + GM_ARROW + "<="),
+                               gm_line(fresh_ordinal, 2, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">=")]
+
+                    mutation = self.collect(entries, console, given=[old])
+
+                    if reused == 1 and fresh_ordinal == 2:
+                        self.assertEqual([(m["mutatorName"], m["status"]) for m in mutation["mutants"]],
+                                         [("D", "Killed")])
+                        self.assertEqual((mutation["completeness"], mutation["reused"], mutation["unlisted"],
+                                          mutation["ambiguous_console_results"]), ("partial", 1, 2, 1))
+                    else:
+                        self.assertEqual((mutation["completeness"], mutation["mutants"],
+                                          mutation["cache_reuse_error"]), ("none", [], "count_mismatch"))
+
+    def test_old_only_edit_cannot_explain_more_reuses_than_its_entries(self):
+        old = gm_entry(5, 7, "<", "<=", type_="A")
+        fresh = gm_entry(8, 1, ">", ">=", type_="D")
+        console = ["Discovering mutants... 6 found", "Cache: 2 mutant outcomes reused",
+                   gm_line(1, 4, "KILLED", "calc.go:5:7", "<" + GM_ARROW + "<="),
+                   gm_line(2, 4, "LIVED", "calc.go:5:7", "<" + GM_ARROW + "<="),
+                   gm_line(3, 4, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">=")]
+
+        mutation = self.collect([old, fresh], console, given=[old])
+
+        self.assertEqual((mutation["completeness"], mutation["mutants"], mutation["cache_reuse_error"]),
+                         ("none", [], "count_mismatch"))
+
     def test_a_missing_checkpoint_can_account_for_one_of_several_old_entries(self):
         old = gm_entry(5, 7, "<", "<=", type_="A")
         fresh = gm_entry(5, 7, "<", "<=", type_="B")
@@ -987,6 +1021,37 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
                 self.assertEqual([(m["replacement"], m["status"]) for m in mutation["mutants"]],
                                  [("a", "Killed"), ("b", "Timeout"), ("c", "Killed"), ("d", "Timeout")])
                 self.assertEqual(mutation["ambiguous_console_results"], len(ambiguous))
+
+    def test_competing_previews_do_not_hide_a_later_exact_reuse(self):
+        first = gm_entry(5, 7, "select {\n  first()", "a", type_="A")
+        second = gm_entry(5, 7, "select {\n  second()", "b", status="TIMED OUT", type_="B")
+        old = gm_entry(8, 1, ">", ">=", status="TIMED OUT", type_="C")
+        fresh = gm_entry(8, 1, ">", ">=", type_="D")
+        console = ["Discovering mutants... 4 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 3, "KILLED", "calc.go:5:7", "select {"),
+                   gm_line(2, 3, "TIMED OUT", "calc.go:5:7", "  select {"),
+                   gm_line(3, 3, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">=")]
+
+        mutation = self.collect([first, second, old, fresh], console, given=[old])
+
+        outcomes = {m["mutatorName"]: m["status"] for m in mutation["mutants"]}
+        self.assertEqual((outcomes.get("C"), outcomes.get("D")), ("Timeout", "Killed"))
+        self.assertEqual((mutation["completeness"], mutation["reused"], mutation["ambiguous_console_results"]),
+                         ("partial", 1, 2))
+
+    def test_a_console_completion_without_a_checkpoint_does_not_hide_a_later_exact_reuse(self):
+        old = gm_entry(8, 1, ">", ">=", status="TIMED OUT", type_="C")
+        fresh = gm_entry(8, 1, ">", ">=", type_="D")
+        console = ["Discovering mutants... 3 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 2, "LIVED", "calc.go:5:7", "<" + GM_ARROW + "<="),
+                   gm_line(2, 2, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">=")]
+
+        mutation = self.collect([old, fresh], console, given=[old])
+
+        outcomes = {m["mutatorName"]: m["status"] for m in mutation["mutants"]}
+        self.assertEqual((outcomes.get("C"), outcomes.get("D")), ("Timeout", "Killed"))
+        self.assertEqual(self.lost(mutation), [(5, "<=")])
+        self.assertEqual((mutation["reused"], mutation["unlisted"], mutation["ambiguous_console_results"]), (1, 0, 0))
 
     def test_a_complete_preview_cannot_explain_away_reported_reuse(self):
         entries = [gm_entry(5, 7, "select {\n  first()", "a", type_="A"),
@@ -1871,6 +1936,18 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
                 else:
                     self.assertEqual([t["name"] for t in report["baseline"]["tests_without"]],
                                      ["baseline test run", "TestSaveOnce"])
+
+    @unittest.skipUnless(shutil.which("git") or shutil.which("patch"), "comparison needs git or patch")
+    @needs_diagnostic_tools
+    def test_comparison_after_diagnostics_has_no_runner_errors(self):
+        def verify_runner(text, env, directory):
+            result = subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=60)
+            stages = (directory / "results/progon/stages.tsv").read_text().splitlines()
+            self.assertIn(["baseline-diagnostic", "ok", "0"], [line.split("\t")[:3] for line in stages])
+            self.assertIn(["baseline", "done", "1"], [line.split("\t")[:3] for line in stages])
+            self.assertEqual(result.stderr, b"")
+
+        self.run_fragment(compare_patch=True, runner=verify_runner)
 
     @unittest.skipUnless(shutil.which("git") or shutil.which("patch"), "comparison needs git or patch")
     def test_comparison_starts_when_the_tool_already_reported_its_baseline_failure(self):

@@ -808,9 +808,9 @@ def _console_entries(entries, matches, unchanged, reused_indexes, reused, *, all
             old = [i for i in indexes if i in unchanged]
             fresh = [i for i in indexes if i not in unchanged]
             spare = len(group) - len(fresh)
-            if old and fresh and spare > 0 and _completions_agree(entries, fresh, group, ordinals):
-                # The fresh outcomes explain part of the console. The other completions could come from old
-                # entries or from uncheckpointed mutants sharing the edit. The count cannot bind their identities.
+            if old and spare > 0 and _completions_agree(entries, fresh, group, ordinals):
+                # Completions left after accounting for any fresh checkpoints could come from old entries
+                # or from uncheckpointed mutants sharing the edit. The count cannot bind their identities.
                 most_retested = min(spare, len(old))
                 taken.update(old[:most_retested])
                 possible_reuses += most_retested

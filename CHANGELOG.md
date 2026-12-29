@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: gomutants fallback preserves unrelated fresh checkpoints when an uncheckpointed completion looks identical to a reused edit. (progon-702)
 - Fixed: StrykerJS split estimates can use separate setup and execution times from interrupted parts with a recovered mutant plan. (progon-684)
 - Fixed: StrykerJS split estimates prefer separate phase timings even when newer cached runs include setup in their durations. (progon-685)
 - Fixed: gomutants fallback preserves fresh checkpoints when a baseline reuses the same edit as an uncheckpointed completion. (progon-681)
