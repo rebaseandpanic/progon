@@ -209,7 +209,9 @@ class UnittestFilesTest(unittest.TestCase):
         self.assertEqual(test["line"], 25)
 
     def test_file_that_cannot_import_is_a_failure_with_the_cause(self):
-        test = self.tests[("pkg/broken_test.py", "(file)")]
+        tests = index(parse_stream((FIXTURES / "unit" / "stream.log").read_text()))
+        test = tests[("pkg/broken_test.py", "(file)")]
+        self.assertEqual((test["status"], test["rawStatus"]), (model.FAILED, "file-failed"))
         self.assertEqual(test["message"], "ModuleNotFoundError: No module named 'module_that_does_not_exist'")
         self.assertEqual((test["filePath"], test["line"]), ("pkg/broken_test.py", 3))
         self.assertIn(test["message"], test["trace"].splitlines())
