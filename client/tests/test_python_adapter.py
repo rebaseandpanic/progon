@@ -279,6 +279,72 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                 else:
                     self.assertEqual(result["rawStatus"], "count-mismatch")
 
+    def test_text_fixture_errors_keep_their_module_and_do_not_spend_the_test_count(self):
+        for header, suite in (("setUpClass (pkg.mod.C)", "pkg.mod"),
+                              ("tearDownClass (pkg.mod.C)", "pkg.mod"),
+                              ("setUpModule (pkg.mod.cases)", "pkg.mod.cases"),
+                              ("tearDownModule (pkg.mod.cases)", "pkg.mod.cases")):
+            with self.subTest(header=header):
+                result_line = "test_a (pkg.mod.other.C.test_a) ... "
+                if header.startswith("tearDown"):
+                    progress = result_line + f"ok\n{header} ... ERROR\n"
+                else:
+                    progress = f"{header} ... ERROR\n{result_line}working\nWrite ... ok\n"
+                failed, passed = sorted(parse_stream(
+                    "PROGON-FILE tests\n" + progress + "Ran 1 test in 0.0s\nPROGON-EXIT 1\n",
+                    by_module=True), key=lambda test: test["status"])
+
+                self.assertEqual((failed["name"], failed["suite"], failed["rawStatus"]), (header, [suite], "ERROR"))
+                self.assertEqual((passed["name"], passed["status"]), ("C.test_a", model.PASSED))
+
+    def test_legacy_and_modern_short_names_keep_their_reported_identity(self):
+        for header, name, key in (
+                ("test_a (deep.pkg.mod.C)", "deep.pkg.mod.C", "deep.pkg.mod.C.test_a"),
+                ("test_a (deep.pkg.mod.C.test_a)", "C.test_a", "deep.pkg.mod.C.test_a"),
+                ("test_a (C.test_a)", "C.test_a", "C.test_a"),
+                ("test_a (C)", "C", "C.test_a")):
+            with self.subTest(header=header):
+                result, = parse_stream("PROGON-FILE tests\n" + header + " ... ok\nRan 1 test in 0.0s\n"
+                                       "PROGON-EXIT 0\n", by_module=True)
+
+                self.assertEqual((result["name"], result["extra"]["key"]), (name, key))
+
+    def test_docstring_failure_section_retains_traceback_and_body_dashes(self):
+        heading = "test_write (pkg.mod.C.test_write)"
+        separator, dashes = "=" * 70 + "\n", "-" * 70 + "\n"
+        trace = ("Traceback (most recent call last):\n"
+                 '  File "pkg/mod.py", line 17, in test_write\n'
+                 "RuntimeError: write failed\n")
+        for docstring in ("", "Writes a row.\n"):
+            with self.subTest(docstring=docstring):
+                stream = (f"PROGON-FILE tests\n{heading} ... ERROR\n{separator}ERROR: {heading}\n"
+                          f"{docstring}{dashes}{trace}{dashes}output after the error\n"
+                          f"{dashes}Ran 1 test in 0.0s\nPROGON-EXIT 1\n")
+
+                failed, = parse_stream(stream, by_module=True)
+
+                self.assertEqual((failed["filePath"], failed["line"]), ("pkg/mod.py", 17))
+                self.assertEqual(failed["trace"].splitlines()[-2:], [dashes.rstrip(), "output after the error"])
+
+    def test_truncated_legacy_subtest_section_requires_its_body_delimiter(self):
+        heading = "test_a (pkg.mod.A)"
+        separator, dashes = "=" * 70 + "\n", "-" * 70 + "\n"
+        prefix = (f"PROGON-FILE tests\n{heading} ... Connecting ... ok\n"
+                  "test_b (pkg.mod.B) ... waiting\n")
+        for section, passed in (
+                (separator, True),
+                (f"{separator}FAIL: {heading} (i=1)\n", True),
+                (f"{separator}FAIL: {heading} (i=1)\nChecks a row.\n", True),
+                (f"{separator}FAIL: {heading} (i=1)\nChecks a row.\n{dashes}", False),
+                (f"{separator}FAIL: {heading} (i=1)\n{dashes}", False),
+                (f"{separator}FAIL: {heading} (i=1)\n{dashes}AssertionError: different\n{dashes}", False)):
+            with self.subTest(section=section):
+                *results, timeout = parse_stream(prefix + section + "PROGON-EXIT 124\n", by_module=True)
+
+                self.assertEqual([(t["name"], t["status"]) for t in results],
+                                 [("pkg.mod.A", model.PASSED)] if passed else [])
+                self.assertEqual(timeout["extra"].get("lastActiveTest"), "pkg.mod.B.test_b")
+
     def test_confirmed_appended_result_counts_as_one_test(self):
         prefix = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... ok\n"
                   "test_b (m.C.test_b) ... \nConnecting ... ok\n"
