@@ -835,6 +835,19 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
                         self.assertEqual((mutation["completeness"], mutation["mutants"],
                                           mutation["cache_reuse_error"]), ("none", [], "count_mismatch"))
 
+    def test_old_only_edit_cannot_explain_more_reuses_than_its_entries(self):
+        old = gm_entry(5, 7, "<", "<=", type_="A")
+        fresh = gm_entry(8, 1, ">", ">=", type_="D")
+        console = ["Discovering mutants... 6 found", "Cache: 2 mutant outcomes reused",
+                   gm_line(1, 4, "KILLED", "calc.go:5:7", "<" + GM_ARROW + "<="),
+                   gm_line(2, 4, "LIVED", "calc.go:5:7", "<" + GM_ARROW + "<="),
+                   gm_line(3, 4, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">=")]
+
+        mutation = self.collect([old, fresh], console, given=[old])
+
+        self.assertEqual((mutation["completeness"], mutation["mutants"], mutation["cache_reuse_error"]),
+                         ("none", [], "count_mismatch"))
+
     def test_a_missing_checkpoint_can_account_for_one_of_several_old_entries(self):
         old = gm_entry(5, 7, "<", "<=", type_="A")
         fresh = gm_entry(5, 7, "<", "<=", type_="B")
