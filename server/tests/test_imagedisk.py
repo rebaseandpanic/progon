@@ -201,11 +201,14 @@ class InventoryTest(DiskCase):
         self.key(1, 5000, 100)
         tree = self.context(2, 300, 70)
         held = directory_bytes(imagecontext.content_path(self.bound, tree))
+        dev = imagedisk.device(self.bound.path)
 
         with mock.patch.object(self.docker, "image_disk_usage", side_effect=ProgonError("docker_unavailable", "")):
             document = imagedisk.snapshot(self.bound, self.docker, imagedisk.device, 0, info={})
-        dev = imagedisk.device(self.bound.path)
+            estimate = imagedisk.evictable(self.bound, self.docker, imagedisk.device, dev, info={})
+
         self.assertEqual(document["filesystems"], [{"st_dev": dev, "evictable_bytes": held}])
+        self.assertEqual(estimate, held)
 
     def test_strict_evictable_estimate_refuses_unresolved_docker_filesystem(self):
         self.key(1, 5000, 100)
@@ -586,6 +589,7 @@ class ProtectionTest(DiskCase):
                     imagedisk.evict(self.bound, self.docker, lambda _path: STORE_FS, STORE_FS, free, free() + 1, PROJECT)
 
                 self.assertEqual(caught.exception.code, code)
+                self.assertIsInstance(caught.exception.to_json()["error"]["message"], str)
                 self.assertTrue(tree.is_dir())
                 self.assertEqual(self.keys_left(), [key])
 
