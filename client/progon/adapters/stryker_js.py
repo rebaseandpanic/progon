@@ -159,7 +159,7 @@ def _observed_lines(history, local, checksums, requested):
     """Use one plan per requested span, so a mutant crossing a historical join cannot be missed."""
     from ..estimate import HISTORY
     weights, crossing, timings, inclusive_timings = {}, {}, [], []
-    overhead = 0
+    overhead, census_size = 0, 0
     missing = {(path, first, last) for path, spans in requested.items() for first, last in spans}
     for checked, sample in enumerate(history, 1):
         if sample is not None:
@@ -182,6 +182,7 @@ def _observed_lines(history, local, checksums, requested):
                 for (file, start, end), count in counts.items():
                     if file == path and first <= start <= end <= last:
                         measured[start] += count
+                        census_size += count
                         crossing.setdefault(path, set()).update(range(start + 1, end + 1))
                 lines.update((line, measured[line]) for line in range(first, last + 1))
             missing -= covered
@@ -189,12 +190,12 @@ def _observed_lines(history, local, checksums, requested):
             if checked >= TIMING_LOOKBACK and len(timings) + len(inclusive_timings) >= HISTORY:
                 break
             if len(timings) == HISTORY:
-                _, reference_fraction, _ = max(map(_timing_rank, timings))
-                if len(inclusive_timings) == HISTORY or reference_fraction == 1:
+                reference_size, reference_fraction, _ = max(map(_timing_rank, timings))
+                if len(inclusive_timings) == HISTORY or (reference_fraction == 1 and reference_size >= census_size):
                     break
     if missing:
-        return {}, {}, [], [], 0
-    return weights, crossing, timings, inclusive_timings, overhead
+        return {}, {}, [], [], 0, 0
+    return weights, crossing, timings, inclusive_timings, overhead, census_size
 
 
 def _timing_rank(timing):
@@ -202,7 +203,7 @@ def _timing_rank(timing):
     return round(size or 0), fraction, rate
 
 
-def _representative_rate(timings, inclusive_timings, overhead):
+def _representative_rate(timings, inclusive_timings, overhead, census_size):
     """Return the estimated seconds per mutant and how many samples informed it."""
     if not timings:
         timings, inclusive_timings = inclusive_timings, []
@@ -212,7 +213,8 @@ def _representative_rate(timings, inclusive_timings, overhead):
     legacy_references = []
     for rate, fraction, measured, elapsed in inclusive_timings:
         size = round(measured or 0)
-        if fraction > reference_fraction and size > reference_size and elapsed is not None:
+        broader_complete = fraction == reference_fraction == 1 and reference_size < census_size
+        if size > reference_size and (fraction > reference_fraction or broader_complete) and elapsed is not None:
             # Setup includes preparation before the test stage. Deduct it from
             # whole-run time, then cap the estimate at the original rate so time
             # spent outside the runner cannot inflate the legacy reference.
@@ -315,18 +317,15 @@ class StrykerJsAdapter(MutationAdapter):
                 return None
             checksums = {name: "%d %d" % posix_cksum(local[name].read_bytes()) for name in ranges}
             history = estimate.line_history(runs_dir, profile, self.name)
-            observed, crossing, timings, inclusive_timings, overhead = _observed_lines(
+            observed, crossing, timings, inclusive_timings, overhead, count = _observed_lines(
                 history, local, checksums, ranges)
         except OSError:
             return None
         selected = [(name, first, last) for name, spans in ranges.items() for first, last in spans]
         lines = sum(last - first + 1 for _, first, last in selected)
-        if not observed:
-            return None
-        count = sum(observed[name][line] for name, first, last in selected for line in range(first, last + 1))
         if not count:
             return None
-        rate, runs = _representative_rate(timings, inclusive_timings, overhead)
+        rate, runs = _representative_rate(timings, inclusive_timings, overhead, count)
         if wanted is None and rate is None:
             return None
         if isinstance(wanted, int):

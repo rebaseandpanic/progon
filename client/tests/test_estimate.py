@@ -661,6 +661,24 @@ class PlanTest(unittest.TestCase):
 
         self.assertEqual([work["weight"] for work in plan.works], [5, 5])
 
+    def test_stryker_uses_a_broader_complete_legacy_run_after_complete_phase_subranges(self):
+        source = self.root / "large.ts"
+        for phase_runs in (1, 5):
+            with self.subTest(phase_runs=phase_runs):
+                source.write_text(f"x += {phase_runs};\n" * 100)
+                self.stryker_history(f"a-full-{phase_runs}", source, ["Killed"] * 100, 1130)
+                self.stryker_history(f"b-partial-{phase_runs}", source, ["Killed"] * 5 + ["Pending"] * 95,
+                                     305, phase_timing=(130, 175))
+                for index in range(phase_runs):
+                    self.stryker_history(f"c-subrange-{phase_runs}-{index}", source, ["Killed"] * 10,
+                                         135, phase_timing=(130, 5), target="large.ts:1-10")
+
+                plan = self.stryker_plan(source, 1200)
+
+                # The larger complete sample measures 100 mutants in 1000 s after setup.
+                # That takes two parts at the 60% fill target with 1070 s available per part.
+                self.assertEqual([work["weight"] for work in plan.works], [50, 50])
+
     def test_stryker_stops_opening_reports_when_timing_windows_are_sufficient(self):
         source = self.root / "large.ts"
         for complete_phase in (False, True):
