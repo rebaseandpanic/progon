@@ -25,7 +25,7 @@ from progon.config import Config
 from progon.errors import EXIT_INFRASTRUCTURE, EXIT_USAGE, ProgonError
 from progon.orchestrate import _keep_state, prepare
 from progon.profile import load_profile
-from progon.snapshot import refuse_secret, secret_of
+from progon.snapshot import copy_checked, refuse_secret, secret_of
 
 FIXTURES = Path(__file__).parent / "fixtures" / "mutation"
 
@@ -299,10 +299,11 @@ class PrepareTest(unittest.TestCase):
             native.write_bytes(CACHE)
             report = model.new_report({"resume": {"key": [plan["resume"]["source"], image], "measured": measured}})
             model.write_report(previous / "report.json", report)
-            return native.stat().st_ino
+            return native
 
         candidate("usable", 1)
-        unreadable = candidate("read-failure", 2)
+        unreadable_path = candidate("read-failure", 2)
+        unreadable = unreadable_path.stat().st_ino
         fdopen = os.fdopen
 
         def open_source(fd, mode, *args, **kwargs):
@@ -313,6 +314,10 @@ class PrepareTest(unittest.TestCase):
 
         target = run / "retry"
         with mock.patch.object(os, "fdopen", side_effect=open_source):
+            with self.assertRaises(ProgonError) as error:
+                copy_checked(unreadable_path, run / "copy", None, "is a checkpoint source")
+            self.assertEqual(error.exception.stage, "snapshot")
+            self.assertIn(str(unreadable_path), error.exception.reason)
             self.assertEqual(resume.restore(run, plan, image, target), [filename])
         self.assertEqual((target / filename).read_bytes(), CACHE)
 
@@ -886,6 +891,36 @@ class DirectoryStateTest(unittest.TestCase):
         plan = store.read_json(run_dir / "plan.json")
         self.assertEqual(plan["state"]["restored"], ["mutants.out/", "cache.json"])
         assert_context(self, run_dir, DirectoryStateAdapter.name)
+
+    def test_restore_keeps_missing_entries_quiet_but_reports_source_probe_failures(self):
+        target = self.directory / "restored"
+        self.assertEqual(state.restore(self.kept, ["missing.json", "missing/"], target), [])
+        self.assertFalse(target.exists())
+
+        lstat, stat = os.lstat, os.stat
+        fallback = self.directory / "fallback"
+        state.save(self.directory / "exported", ["cache.json", "mutants.out/"], fallback)
+        probes = {"cache.json": self.kept / "cache.json", "mutants.out/": self.kept / "mutants.out.d"}
+        for name, source in probes.items():
+            with self.subTest(name=name):
+                def deny_probe(probe):
+                    def check(path, *args, **kwargs):
+                        if path in (source, str(source)):
+                            raise PermissionError(errno.EACCES, "permission denied", str(path))
+                        return probe(path, *args, **kwargs)
+                    return check
+
+                refused = self.directory / ("restore-" + source.name)
+                with mock.patch.object(os, "lstat", side_effect=deny_probe(lstat)), \
+                        mock.patch.object(os, "stat", side_effect=deny_probe(stat)):
+                    with self.assertRaises(ProgonError) as error:
+                        state.restore(self.kept, [name], refused)
+                    copied, origins = state.restore_first([self.kept, fallback], [name], target)
+                self.assertEqual(error.exception.stage, "snapshot")
+                self.assertIn(name.rstrip("/"), error.exception.reason)
+                self.assertFalse(refused.exists())
+                self.assertEqual(copied, [name])
+                self.assertEqual(origins[name], fallback)
 
     def test_the_snapshot_with_a_kept_directory_survives_the_upload_archive(self):
         from progon import archive
