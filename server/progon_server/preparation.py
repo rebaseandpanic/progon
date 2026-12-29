@@ -649,8 +649,8 @@ def _evict_for(root, grant, native, required, locked=False):
         return source
 
 
-# How long a step short of disk waits for the preparation flock before it leaves the build cache as it is: longer than a
-# gc pass holds it (buildcache.GC_SECONDS and the removal under way), so such a pass refuses no step.
+# A step short of disk waits for the preparation flock a little longer than a regular cache collection turn.
+# Scheduled legacy recovery can hold this flock while it waits for an active classic build to finish.
 RECLAIM_WAIT_SECONDS = 5
 RECORD_ROOM_SECONDS = 10  # no removal that makes room in the cache's record starts later than this
 
@@ -742,7 +742,7 @@ BUILD_ADMISSION_LOCK = "builds-admission.lock"
 
 
 @contextlib.contextmanager
-def _reusing_steps(root, grant, docker, deadline, write):
+def _reusing_steps(root, grant, docker, deadline, write, *, monotonic, sleep):
     """Held by a classic build while it runs: a step it finds in the daemon's layer cache may be another root's, whose
     build cache is not removed meanwhile. A scheduled collector can briefly close admission to drain existing
     readers. Take preparation, admission and build locks in that order. Keep the build lock through the terminal
@@ -753,14 +753,14 @@ def _reusing_steps(root, grant, docker, deadline, write):
     def check_wait():
         nonlocal waiting
         _require_active(root, grant)
-        if time.monotonic() >= deadline:
+        if monotonic() >= deadline:
             raise PreparationError("preparation_busy", "Timed out waiting for image collection", EXIT_CAPACITY)
         if not waiting:
             write(b'{"status":"Waiting for image collection"}\n')
             waiting = True
 
-    def sleep(seconds):
-        time.sleep(min(seconds, max(0.0, deadline - time.monotonic())))
+    def pause(seconds):
+        sleep(min(seconds, max(0.0, deadline - monotonic())))
 
     with contextlib.ExitStack() as stack:
         path = _builds_lock_path(root, docker)
@@ -769,9 +769,9 @@ def _reusing_steps(root, grant, docker, deadline, write):
                 # If admission cannot be opened, still use the original build fence.
                 with contextlib.suppress(OSError):
                     admission.enter_context(imagestore.hold(path.with_name(BUILD_ADMISSION_LOCK), shared=True,
-                                                            stop=check_wait, sleep=sleep))
+                                                            stop=check_wait, sleep=pause))
                 with contextlib.suppress(OSError):
-                    stack.enter_context(imagestore.hold(path, shared=True, stop=check_wait, sleep=sleep))
+                    stack.enter_context(imagestore.hold(path, shared=True, stop=check_wait, sleep=pause))
         yield
 
 
@@ -1666,7 +1666,7 @@ def _swallowing_output(on_output):
 
 
 def build(root, grant, context, options, *, native, caps, network, on_output, wait_seconds=REQUEST_WAIT_SECONDS,
-          budget=None):
+          budget=None, monotonic=time.monotonic, sleep=time.sleep):
     """Build an image for the grant. `caps()` returns (cpu, memory_bytes) and is called under the flock and under
     `budget` (the broker's budget lock, a context manager): the caps and the published reservation of the build are
     one step against the broker's creates and starts, which check the budget under the same lock."""
@@ -1678,12 +1678,15 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
     refuse_reserved_labels(context, options.dockerfile)
     output = _swallowing_output(on_output)
     write = buildcache.StepTap(output)
-    deadline = time.monotonic() + wait_seconds
-    with preparation_lock(root, grant, wait_seconds, native=native, on_wait=lambda: output(
-            b'{"status":"Waiting for image preparation"}\n')), contextlib.ExitStack() as stack:
+    deadline = monotonic() + wait_seconds
+    with preparation_lock(root, grant, wait_seconds, stop=lambda: monotonic() >= deadline,
+                          native=native, monotonic=monotonic, sleep=sleep,
+                          on_wait=lambda: output(b'{"status":"Waiting for image preparation"}\n')), \
+            contextlib.ExitStack() as stack:
         _admit(root, grant, native)
         _make_record_room(root, native)
-        stack.enter_context(_reusing_steps(root, grant, native.store_docker(), deadline, output))
+        stack.enter_context(_reusing_steps(root, grant, native.store_docker(), deadline, output,
+                                           monotonic=monotonic, sleep=sleep))
         with budget if budget is not None else contextlib.nullcontext():
             cpu, memory = caps()
             job_id = secrets.token_hex(12)

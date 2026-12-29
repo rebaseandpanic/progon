@@ -540,6 +540,8 @@ When scheduled legacy recovery has candidates to remove, it gives current classi
 finish while new classic builds wait to enter the shared cache. Background GC passes still try these locks
 without waiting. Older roots keep the original build fence. Their builds can still enter during the wait and
 defer recovery until a later turn.
+During that wait, the scheduled pass keeps this root's GC lock. It also keeps this root's preparation lock once
+taken, so a newly requested pull, build, commit or load may wait for it.
 If a grant's deferred image ancestry checks exhaust the cleanup turn, `gc` reports the affected grant and
 ancestor image IDs under `build_cache.ancestry_budget_deferred`.
 The classic Docker image store can omit the tag timestamp. A named pull with an absent or changed timestamp stays
@@ -555,6 +557,10 @@ to report candidates only can set `image_gc_mode = "dry-run"`. Run `gc --dry-run
 for a read-only observation. Its legacy inventory count is a set of candidates for further verification.
 
 ### Rollback
+
+Use the older release's installer during a rollback. A timer from a release with `gc --scheduled` needs the
+older installer's `gc --detached` service command when the restored server predates scheduled GC. If timer setup
+is skipped during rollback, update or disable that timer before restoring the older server.
 
 A server older than project images (its `acquire` names no `image_build` feature) builds none:
 clients with an `image_build` profile take the VMs that do. Two things the newer server kept stay on

@@ -1558,8 +1558,8 @@ def _recovery_fence(ctx, bound, scheduled):
 
     # Classic builds take the same locks in the same order. Close admission before draining the shared readers.
     # The exclusive build fence is sufficient once taken, so reopen admission while scanning and removing.
-    with preparation.preparation_lock(ctx.root, None, _RECOVERY_FENCE_WAIT_SECONDS, monotonic=ctx.monotonic,
-                                      sleep=ctx.sleep), contextlib.ExitStack() as fence:
+    with preparation.preparation_lock(ctx.root, None, _RECOVERY_FENCE_WAIT_SECONDS, stop=stop,
+                                      monotonic=ctx.monotonic, sleep=sleep), contextlib.ExitStack() as fence:
         try:
             with imagestore.hold(build_lock.with_name(preparation.BUILD_ADMISSION_LOCK), shared=False,
                                  stop=stop, sleep=sleep):

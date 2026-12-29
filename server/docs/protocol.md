@@ -1211,6 +1211,8 @@ with shared store locks. They release admission after taking `builds.lock`, whic
 job record. The collector releases admission when it takes the build fence or its wait expires. It verifies
 ownership and removes steps only while holding the build fence. Older roots share `builds.lock` and may still start
 during the wait. Other GC modes try the preparation and build locks without waiting.
+The scheduled pass holds the root's GC lock through recovery, so requests skip starting another background pass
+during the wait. Once recovery has the root's preparation lock, native preparations on that root wait for it too.
 Ordinary GC returns `legacy_recovery{eligible, removed, protected?, skipped?, error?}`. `protected` counts images
 excluded by recorded ownership. With no removal the report names the skip or error, such as `builds_busy`,
 `recent` or `no_safe_candidates`. A candidate whose grant record or image history cannot be read is retried in a
@@ -1529,8 +1531,8 @@ is its graph's time (every stage that uses the folder sets it), an external imag
 - Pull/build/commit/load hold `state/preparation.lock` from publishing the job until the
   terminal result is stored. A request waits up to 900 s for the flock (less when its
   grant closes meanwhile); `preparation-clear` waits 45 s; then `preparation_busy`
-  (exit 10). Classic builds use the same wait budget for the admission and build locks
-  and report a wait in the build output stream. One exception: the `image` command without
+  (exit 10). Classic builds use the same wait budget for the admission and build locks.
+  The broker reports these waits in the Docker build stream. One exception: the `image` command without
   `--setup` answers an image already in the daemon and checked within the interval (below)
   without the flock and without a job (nothing is pulled; a job record would only make the
   image one of the grant's, and the runner image is shown to the broker through the run spec
