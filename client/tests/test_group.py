@@ -318,7 +318,8 @@ class GroupCommandTest(unittest.TestCase):
                 report["results"]["tests"].append(model.new_test("ran", model.PASSED, []))
             model.write_report(run_dir / "report.json", report)
             store.update_state(run_dir, status="finished")
-            orchestrate._notify(config, run_dir, plan, 0)
+            if plan["project"] == "main":
+                orchestrate._notify(config, run_dir, plan, 0)
 
         with mock.patch("progon.orchestrate.start_background", side_effect=finish):
             code, out, err = self.run_cli("--group", "--background", "--part", "api", "unit",
