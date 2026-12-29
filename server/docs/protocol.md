@@ -1419,9 +1419,11 @@ touched. Eviction inventories candidate data only on the filesystem it needs to 
 take an eligible OCI root at the head of the local order without looking up the Docker filesystem when the
 remaining local candidates alone back other grants' claims. Before taking a folder ahead of recorded key images,
 eviction must establish whether those images lie on the target filesystem using the configured directory or
-current daemon information. If the daemon gives no image directory, the refusal is `docker_error` with
-`details.cause: docker_image_dir_missing`. If that directory or the configured override cannot be inspected,
-`details.cause` is `docker_image_dir_unavailable` and `details.directory` names it.
+current daemon information. Eviction for an image step reports `docker_error` with
+`details.cause: docker_image_dir_missing` if the daemon gives no image directory. If that directory or the
+configured override cannot be inspected, `details.cause` is `docker_image_dir_unavailable` and
+`details.directory` names it. Ordinary preparation and source-room recovery handle discovery failure as a
+shortage if the available space still does not meet their target.
 Order: neighbour roots (the daemon's key image gives one again without a registry), then external images,
 then key images, then folders' content, the least recently used first within each (a neighbour root by its key's
 record's `used_at`, before any other when the key has no record, an external image by the time of its manifest
