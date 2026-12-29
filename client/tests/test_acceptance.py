@@ -468,6 +468,20 @@ class FinishedTest(unittest.TestCase):
             cli.cmd_accept(self.runs.config, ["demo-damaged", "p1:1", "--reason", "equivalent"])
         self.assertEqual([(arg, code) for arg, code, _ in refused.exception.problems], [("run", "not-finished")])
 
+    def test_accept_refuses_a_group_if_reading_a_siblings_report_is_denied(self):
+        self.runs.group("demo-denied", [("finished", [mutant(1)], "full"), ("finished", [], "full")])
+        broken = self.runs.config.runs_dir / "demo-denied-p2" / "report.json"
+        is_file = Path.is_file
+
+        def stat_report(path):
+            if path == broken:
+                raise PermissionError(path)
+            return is_file(path)
+
+        with mock.patch.object(Path, "is_file", stat_report), self.assertRaises(cli.AcceptRefused) as refused:
+            cli.cmd_accept(self.runs.config, ["demo-denied", "p1:1", "--reason", "equivalent"])
+        self.assertEqual([(arg, code) for arg, code, _ in refused.exception.problems], [("run", "not-finished")])
+
     def test_a_part_whose_group_is_gone(self):
         self.runs.run("demo-gx-p2", group={"id": "demo-gx", "part": 2, "parts": 2})
         with self.assertRaises(UsageError) as caught:

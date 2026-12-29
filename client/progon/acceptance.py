@@ -483,9 +483,9 @@ def _history_status(run_dir):
 def _report_state(run_dir):
     """("ok", report), ("missing", None) or ("unreadable", None) of a run's report.json."""
     path = Path(run_dir) / "report.json"
-    if not path.is_file():
-        return "missing", None
     try:
+        if not path.is_file():
+            return "missing", None
         return "ok", model.read_report(path)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
         # A legacy report may fail while its mutation completeness is inferred from its records.
