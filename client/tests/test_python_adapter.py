@@ -68,13 +68,40 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
     def test_tests_that_were_run_but_not_read_fail_the_run(self):
         tests = self.read("noise")
         lost = tests["(unparsed tests)"]
-        self.assertEqual(lost["status"], model.FAILED)
+        self.assertEqual((lost["status"], lost["rawStatus"]), (model.FAILED, "count-mismatch"))
         self.assertIn("ran 4 tests", lost["message"])
+        self.assertIn("test_d (tests.daemon.m.C.test_d) ... noise", lost["extra"]["output"].splitlines())
 
     def test_failing_subtests_are_not_counted_as_lost(self):
         text = ("PROGON-FILE t\ntest_x (m.C.test_x) ... \n  test_x (m.C.test_x) (i=1) ... FAIL\n"
                 "\n" + "-" * 70 + "\nRan 1 test in 0.0s\n\nFAILED (failures=1)\n\nPROGON-EXIT 1\n")
-        self.assertNotIn("(unparsed tests)", {t["name"] for t in parse_stream(text)})
+        subtest, = parse_stream(text)
+        self.assertEqual((subtest["name"], subtest["status"]), ("C.test_x (i=1)", model.FAILED))
+        self.assertEqual(subtest["extra"]["subtestOf"], "C.test_x")
+        self.assertEqual(subtest["extra"]["key"], "m.C.test_x")
+
+    def test_subtest_docstrings_keep_their_parent_when_output_interrupts_a_result(self):
+        text = ("PROGON-FILE tests\n"
+                "test_a (m.C.test_a)\n"
+                "First case ... \n"
+                "  test_a (m.C.test_a) (i=1)\n"
+                "First case ... FAIL\n"
+                "test_b (m.C.test_b)\n"
+                "Second case ... \n"
+                "  test_b (m.C.test_b) (i=2)\n"
+                "Second case ... worker printed here\n"
+                "FAIL\n"
+                "Ran 2 tests in 0.0s\n"
+                "FAILED (failures=2)\nPROGON-EXIT 1\n")
+
+        first, second = parse_stream(text, by_module=True)
+
+        for result, name, parent in ((first, "C.test_a (i=1)", "C.test_a"), (second, "C.test_b (i=2)", "C.test_b")):
+            with self.subTest(name=name):
+                self.assertEqual((result["name"], result["status"]), (name, model.FAILED))
+                self.assertEqual(result["extra"]["subtestOf"], parent)
+                self.assertTrue(result["extra"]["unsure"])
+                self.assertNotIn("key", result["extra"])
 
 
 class UnittestFilesTest(unittest.TestCase):
@@ -123,7 +150,35 @@ class UnittestFilesTest(unittest.TestCase):
 
     def test_cut_stream_leaves_the_running_test_incomplete(self):
         tests = parse_stream("PROGON-FILE a_test.py\ntest_x (__main__.T.test_x) ... ok\ntest_y (__main__.T.test_y) ... \n")
-        self.assertEqual([(t["name"], t["status"]) for t in tests], [("T.test_x", model.PASSED), ("T.test_y", model.OTHER)])
+        passed, incomplete = tests
+        self.assertEqual((passed["name"], passed["status"]), ("T.test_x", model.PASSED))
+        self.assertEqual((incomplete["name"], incomplete["status"], incomplete["rawStatus"]),
+                         ("T.test_y", model.OTHER, "incomplete"))
+
+    def test_bare_output_without_an_open_test_does_not_create_a_result(self):
+        text = ("PROGON-FILE matching_test.py\nok\n"
+                "test_a (__main__.T.test_a) ... skipped 'offline'\n"
+                "Ran 1 test in 0.0s\nOK (skipped=1)\nPROGON-EXIT 0\n")
+
+        skipped, no_tests = parse_stream(text)
+
+        self.assertEqual((skipped["name"], skipped["status"], skipped["message"]),
+                         ("T.test_a", model.SKIPPED, "offline"))
+        self.assertEqual((no_tests["status"], no_tests["rawStatus"]), (model.SKIPPED, "no-tests"))
+
+    def test_nonzero_exit_after_passing_tests_is_attributed_to_its_own_file(self):
+        text = ("PROGON-FILE first_test.py\ntest_a (__main__.T.test_a) ... FAIL\n"
+                "Ran 1 test in 0.0s\nFAILED (failures=1)\nPROGON-EXIT 1\n"
+                "PROGON-FILE second_test.py\ntest_b (__main__.T.test_b) ... ok\n"
+                "Ran 1 test in 0.0s\nOK\nshutdown failed\nPROGON-EXIT 7\n")
+
+        failed, passed, aborted = parse_stream(text)
+
+        self.assertEqual((failed["suite"], failed["status"]), (["first_test.py"], model.FAILED))
+        self.assertEqual((passed["suite"], passed["status"]), (["second_test.py"], model.PASSED))
+        self.assertEqual((aborted["suite"], aborted["status"], aborted["rawStatus"]),
+                         (["second_test.py"], model.FAILED, "file-failed"))
+        self.assertEqual(aborted["extra"]["output"].splitlines()[-1], "shutdown failed")
 
     def test_file_timeout_keeps_the_file_and_any_running_test_as_its_failure(self):
         unknown, = parse_stream("PROGON-FILE a_test.py\nwaiting for setup\nPROGON-EXIT 124\n")
@@ -724,6 +779,13 @@ class UnittestRunnerTest(unittest.TestCase):
         self.assertEqual(tests["T.test_skip"]["message"], "e2e-why")
         self.assertEqual(tests["T.test_xpass"]["message"], "unexpected success")
         self.assertIn("KeyError: 'e2e'", tests["T.test_error"]["message"])
+
+        # Older streams can lack outcome records. They still distinguish expected failures and unexpected passes.
+        from_text = {t["name"]: t for t in parse_stream(stream, by_module=True)}
+        self.assertEqual((from_text["T.test_xfail"]["status"], from_text["T.test_xfail"]["rawStatus"]),
+                         (model.PASSED, "expected"))
+        self.assertEqual((from_text["T.test_xpass"]["status"], from_text["T.test_xpass"]["rawStatus"]),
+                         (model.FAILED, "unexpected"))
 
     # tests that see any call unittest itself would not make: an id() that sets a flag a later test reads, an
     # exception whose __str__ counts its calls (and fails the first), a subtest parameter whose repr counts its calls
