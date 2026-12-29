@@ -594,6 +594,18 @@ class PlanTest(unittest.TestCase):
                 self.assertEqual(len(plan.selections), parts)
                 self.assertEqual(sum(work["weight"] for work in plan.works), 10)
 
+    def test_stryker_auto_ignores_invalid_rates_from_saved_budget_refusals(self):
+        source = self.root / "large.ts"
+        for index, rate in enumerate((-1, 0, float("inf"))):
+            with self.subTest(rate=rate):
+                source.write_text(f"x += {index};\n" * 10)
+                pending = ["Pending"] * 10
+                self.stryker_history(f"a-refusal-{index}", source, pending, 800, budget=(105, 1000))
+                self.stryker_history(f"z-bad-rate-{index}", source, pending, 1800, budget=(rate, 0))
+
+                plan = self.stryker_plan(source, 1800)
+                self.assertEqual([work["weight"] for work in plan.works], [5, 5])
+
     def test_stryker_auto_preserves_files_missing_from_the_previous_mutant_plan(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)
