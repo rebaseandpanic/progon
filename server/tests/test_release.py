@@ -1305,6 +1305,60 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(resumed, {"eligible": 1, "removed": 1})
         self.assertIsNone(docker.image_inspect(next_image))
 
+    def test_legacy_recovery_waits_for_a_bounded_terminal_peer_tag_lookup(self):
+        site = self.site
+        docker = site.docker
+        imagestore.bind(config.load(site.root), docker)
+        start = self.leave_recoverable_build_history()
+        image_id = "sha256:" + "8" * 64
+        self.add_orphaned_classic_step(image_id, start)
+        peer = Site(self, toml=site.toml)
+        peer.docker = docker
+        terminal = peer.grant()
+        peer_id = terminal["grant_id"]
+        peer_tag = "pg-%s/load:1" % peer_id[:12]
+        write_job(peer.root, "a" * 24, peer_id, state="succeeded", kind="load", images=[{"id": image_id}])
+        with imagestore.hold(site.image_store / "builds.lock", shared=True):
+            peer.ok(peer.call("release", *peer.cred(terminal)))
+            queued = site.ok(site.call("gc"))["legacy_recovery"]
+        self.assertEqual(queued["skipped"], "builds_busy")
+        record = peer.stored(terminal)
+        record["images_left"] = {"tags": [peer_tag], "images": {}}
+        store.write_grant(peer.root, record)
+        docker.images[peer_tag] = docker.images[image_id]
+        inspect = docker.image_inspect
+
+        def delayed_tag(ref, stop=None):
+            if ref == peer_tag:
+                site.clock.advance(buildcache.GC_SECONDS)
+                if stop is not None:
+                    imagestore.check_stop(stop)
+                site.clock.advance(1)
+            return inspect(ref, stop=stop)
+
+        started = site.clock.now
+        with mock.patch.object(docker, "image_inspect", side_effect=delayed_tag):
+            bounded = site.ok(site.call("gc"))["legacy_recovery"]
+        self.assertEqual(site.clock.now - started, buildcache.GC_SECONDS)
+        self.assertEqual(bounded, {"eligible": 0, "removed": 0, "skipped": "budget"})
+        self.assertIsNotNone(inspect(image_id))
+
+        def completed_tag(ref, stop=None):
+            info = inspect(ref, stop=stop)
+            if ref == peer_tag:
+                docker.images.pop(peer_tag)
+            return info
+
+        with mock.patch.object(docker, "image_inspect", side_effect=completed_tag):
+            protected = site.ok(site.call("gc"))["legacy_recovery"]
+        self.assertEqual(protected, {"eligible": 0, "removed": 0, "protected": 1, "skipped": "protected"})
+        self.assertIsNone(inspect(peer_tag))
+        self.assertIsNotNone(inspect(image_id))
+
+        site.clock.advance(3600)
+        self.assertEqual(site.ok(site.call("gc"))["legacy_recovery"], {"eligible": 1, "removed": 1})
+        self.assertIsNone(inspect(image_id))
+
     def test_gc_reports_unavailable_image_history_and_retains_the_candidate_for_retry(self):
         site = self.site
         imagestore.bind(config.load(site.root), site.docker)
