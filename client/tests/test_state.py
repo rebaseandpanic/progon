@@ -20,7 +20,7 @@ from progon import cli, group, images, model, resume, script, state, store
 from progon.adapters.base import STATE_FAILED, STATE_OK, Adapter
 from progon.adapters.cosmic_ray import STATE_TREE, CosmicRayAdapter
 from progon.adapters.gomutants import GomutantsAdapter
-from progon.adapters.stryker_js import StrykerJsAdapter
+from progon.adapters.stryker_js import INCREMENTAL, StrykerJsAdapter
 from progon.config import Config
 from progon.errors import EXIT_INFRASTRUCTURE, EXIT_USAGE, ProgonError
 from progon.orchestrate import _keep_state, prepare
@@ -227,6 +227,45 @@ class PrepareTest(unittest.TestCase):
             resume.restore(run, plan, image, refused, secret=secret_of(credentials, "run.netrc_file"))
         self.assertEqual(error.exception.stage, "config")
         self.assertFalse(refused.exists())
+
+    def test_repartitioned_retry_distinguishes_staging_and_merged_size_from_no_match(self):
+        run = store.create_run_dir(self.config.runs_dir, "retry")
+        image = "sha256:" + "a" * 64
+        plan = {"resume": {"fresh": False, "source": "retry", "scope": "all", "files": [INCREMENTAL]},
+                "selection": {"targets": ["app.js"]}}
+        adapter = StrykerJsAdapter()
+
+        def candidate(key, line):
+            previous = store.create_run_dir(self.config.runs_dir, "%s-%d" % (key, line))
+            checkpoint = previous / "results" / resume.DIRECTORY
+            checkpoint.mkdir(parents=True)
+            mutant = {"id": str(line), "status": "Killed", "mutatorName": "NumberLiteral", "replacement": "0",
+                      "location": {"start": {"line": line, "column": 1}, "end": {"line": line, "column": 2}}}
+            contents = json.dumps({"files": {"app.js": {"source": "1;\n2;\n", "mutants": [mutant]}}}).encode()
+            (checkpoint / INCREMENTAL).write_bytes(contents)
+            report = model.new_report({"resume": {"key": [key, image], "scope": ["all", image], "measured": 1}})
+            model.write_report(previous / "report.json", report)
+            return contents
+
+        left, right = candidate("left", 1), candidate("right", 2)
+        for room in (min(len(left), len(right)) - 1, max(len(left), len(right))):
+            with self.subTest(room=room):
+                target = run / "refused"
+                with self.assertRaises(state.TooLarge):
+                    resume.restore(run, plan, image, target, max_bytes=room, adapter=adapter)
+                self.assertFalse(target.exists())
+
+        target = run / "unselected"
+        unselected = dict(plan, selection={"targets": ["other.js"]})
+        self.assertEqual(resume.restore(run, unselected, image, target, max_bytes=max(len(left), len(right)),
+                                        adapter=adapter), [])
+        self.assertFalse(target.exists())
+
+        exact = candidate("retry", 1)
+        fallback = run / "fallback"
+        self.assertEqual(resume.restore(run, plan, image, fallback, max_bytes=len(exact), adapter=adapter),
+                         [INCREMENTAL])
+        self.assertEqual((fallback / INCREMENTAL).read_bytes(), exact)
 
     def test_completed_part_is_restored_only_if_its_group_was_interrupted(self):
         from progon.adapters.gomutants import read_cache

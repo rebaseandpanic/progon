@@ -179,20 +179,24 @@ def restore(run_dir, plan, image, target, secret=None, max_bytes=None, adapter=N
                 raise  # a configuration error, including a configured secret found in the checkpoint
             return []
 
+    too_large = None
     if scope is not None and any(not exact for exact, _, _ in candidates):
         def copies():
+            nonlocal too_large
             for _, _, path in candidates:
                 try:
                     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
                         staged = Path(tmp) / "checkpoint"
                         if stage(path, staged):
                             yield staged
-                except state.TooLarge:
-                    continue
+                except state.TooLarge as exc:
+                    too_large = exc
         with closing(copies()) as inputs:
-            if names := adapter.combine_resume(inputs, target, plan["selection"], max_bytes):
-                return names
-    too_large = None
+            try:
+                if names := adapter.combine_resume(inputs, target, plan["selection"], max_bytes):
+                    return names
+            except state.TooLarge as exc:
+                too_large = exc
     for exact, _, path in candidates:
         if not exact:
             continue
