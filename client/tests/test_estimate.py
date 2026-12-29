@@ -297,7 +297,7 @@ class PlanTest(unittest.TestCase):
 
     def stryker_history(self, name, source, statuses, elapsed, budget=None, *,
                         options=None, plan_size=None, work_comparable=True, first_line=1, target=None,
-                        test_seconds=None, phase_timing=None):
+                        test_seconds=None, phase_timing=None, timed_out=False):
         source_name = "large.ts"
         path = self.runs / name
         path.mkdir()
@@ -328,7 +328,8 @@ class PlanTest(unittest.TestCase):
             report["mutation"].update(seconds_per_mutant_estimate=rate, budget_remaining_seconds=remaining)
             report["stages"].append(dict(model.new_stage("test", "fail"), cause="mutation_budget_exceeded"))
         elif partial:
-            report["stages"].append(dict(model.new_stage("test", "fail"), cancelled=True))
+            stopped = "timeout" if timed_out else "cancelled"
+            report["stages"].append(dict(model.new_stage("test", "fail"), **{stopped: True}))
         model.write_report(path / "report.json", report)
 
     def stryker_plan(self, source, timeout, split="auto", *, targets=None, **options):
@@ -397,6 +398,19 @@ class PlanTest(unittest.TestCase):
                              test_seconds=1300, phase_timing=(800, 700))
         plan = self.stryker_plan(source, 1800)
         self.assertEqual(len(plan.selections), 3)
+
+    def test_stryker_retry_uses_the_execution_rate_of_a_timed_out_part(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("a-refusal", source, ["Pending"] * 10, 800, budget=(105, 1000))
+
+        self.assertEqual(len(self.stryker_plan(source, 1800).selections), 2)
+
+        # Five results took 1000 s with 800 s setup. The partial rate of 200 s per mutant
+        # applies to half the work, and the previous 105 s per mutant estimates the rest.
+        self.stryker_history("b-timed-out", source, ["Killed"] * 5 + ["Pending"] * 5, 1800,
+                             phase_timing=(800, 1000), timed_out=True)
+        self.assertEqual(len(self.stryker_plan(source, 1800).selections), 3)
 
     def test_stryker_reuses_setup_when_the_previous_run_had_no_remaining_budget(self):
         source = self.root / "large.ts"

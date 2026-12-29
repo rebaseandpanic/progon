@@ -1,4 +1,4 @@
-import { realpathSync, writeFileSync } from 'node:fs';
+import { realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -17,8 +17,10 @@ class BudgetReporter {
 
   onMutationTestingPlanReady({ mutantPlans }) {
     this.mutationStarted = performance.now();
+    const mutationStartedAt = Date.now() / 1000;
     const started = Number(process.env.PROGON_STRYKER_RUN_STARTED);
-    this.setup = started > 0 ? Math.max(Date.now() / 1000 - started, process.uptime()) : process.uptime();
+    this.setup = started > 0 ? Math.max(mutationStartedAt - started, process.uptime()) : process.uptime();
+    this.recordTiming({ started: mutationStartedAt });
 
     const pending = mutantPlans.filter(({ plan, runOptions }) =>
       plan === 'Run' && runOptions.testFilter?.length !== 0);
@@ -67,9 +69,17 @@ class BudgetReporter {
     if (this.mutationStarted === undefined) {
       return;
     }
-    const execution = (performance.now() - this.mutationStarted) / 1000;
+    this.recordTiming({ execution: (performance.now() - this.mutationStarted) / 1000 });
+  }
+
+  recordTiming(timing) {
+    const path = process.env.PROGON_STRYKER_TIMING;
+    if (!path) {
+      return;
+    }
     try {
-      writeFileSync(process.env.PROGON_STRYKER_TIMING, JSON.stringify({ setup: this.setup, execution }));
+      writeFileSync(`${path}.tmp`, JSON.stringify({ setup: this.setup, ...timing }));
+      renameSync(`${path}.tmp`, path);
     } catch {
       // Timing is optional; a write failure must not interfere with the test report.
     }

@@ -43,7 +43,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from .. import model, state
+from .. import death, model, state
 from .. import targets as targets_module
 from ..errors import NothingToMutate, UsageError
 from .base import (CHANNEL_FILE, DISABLED, ENABLED, MUTANTS_FILE, STATE_FAILED, STATE_OK, changed_inputs, channel_decision,
@@ -631,6 +631,10 @@ class StrykerJsAdapter(MutationAdapter):
         # holds what StrykerJS had written, not every mutant of the run
         incremental = read_incremental(report_dir, selection, export)
         result = read_events(report_dir, selection, export, incremental)
+        if result is not None:
+            timing = read_timing(report_dir, selection, export, allow_stop=True)
+            if timing is not None:
+                result["mutation_setup_seconds"], result["mutation_execution_seconds"] = timing
         if result is None and incremental is not None:
             mutants, changed, unreadable, _ = incremental
             result = model.new_mutation(
@@ -756,17 +760,29 @@ def _version(report_dir):
         return None
 
 
-def read_timing(report_dir, selection, export):
+def read_timing(report_dir, selection, export, *, allow_stop=False):
     if ("budget_plugins" not in (selection or {}) or _version(report_dir) not in SUPPORTED_VERSIONS
             or changed_inputs(export, report_dir, [TIMING_REPORT])):
         return None
     try:
         value = json.loads((report_dir / TIMING_REPORT).read_text(encoding="utf-8"))
-        setup, execution = value["setup"], value["execution"]
+        setup = value["setup"]
+        execution = value.get("execution")
+        if allow_stop and "execution" not in value:
+            started = value["started"]
+            if not (type(started) in (float, int) and math.isfinite(started) and started > 0):
+                return None
+            if changed_inputs(export, report_dir, ["../progon/" + death.STOP_FILE]):
+                return None
+            stop = death.read_stop(report_dir.parent / "progon")
+            if stop is None or stop[1] != death.RUNNING:
+                return None
+            # Use the runner's clock before termination, not the client's elapsed time or the end of collection.
+            execution = int(stop[0]) - started
         if (all(type(n) in (float, int) and math.isfinite(n) for n in (setup, execution))
                 and setup >= 0 and execution > 0):
             return setup, execution
-    except (OSError, ValueError, KeyError, TypeError, ArithmeticError, RecursionError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ArithmeticError, RecursionError):
         pass
     return None
 

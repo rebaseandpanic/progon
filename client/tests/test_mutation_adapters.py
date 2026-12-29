@@ -2787,6 +2787,26 @@ class StrykerJsEventsCase(unittest.TestCase):
 class StrykerJsEventsTest(StrykerJsEventsCase):
     """A run without its JSON report: the event-recorder's events (D1, D3)."""
 
+    def test_interrupted_plan_keeps_timing_when_the_runner_observed_the_stop(self):
+        for marker, changed, expected in (
+            ("2000\trunning\n", [], (800, 199.5)),
+            ("2000\trunning\n", ["results/progon/stop.txt"], (None, None)),
+            ("2000\texited\n", [], (None, None)),
+            ("1800\trunning\n", [], (None, None)),
+            (None, [], (None, None)),
+        ):
+            with self.subTest(marker=marker, changed=changed):
+                out, export = self.run_dir("cancel", marker={"changed": changed})
+                (out / "mutation-timing.json").write_text('{"setup": 800, "started": 1800.5}')
+                if marker is not None:
+                    stop = out.parent / "progon" / "stop.txt"
+                    stop.parent.mkdir()
+                    stop.write_text(marker)
+                mutation = self.collect(out, export, dict(SJS_SELECTION, budget_plugins=[]))
+                self.assertEqual(mutation["plan_size"], 27)
+                self.assertEqual((mutation.get("mutation_setup_seconds"), mutation.get("mutation_execution_seconds")),
+                                 expected)
+
     def test_interruption_reports_a_late_outcome_without_carrying_it_into_the_retry(self):
         out, export = self.run_dir("cancel", drop=["00025-onMutantTested.json", "00026-onMutantTested.json"])
         results, run_dir = out.parent, out.parent.parent
