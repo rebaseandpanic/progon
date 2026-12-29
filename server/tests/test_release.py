@@ -2626,7 +2626,7 @@ class ReleaseTest(unittest.TestCase):
                 for ref in (peer_tag, child_id, step, base["Id"]):
                     self.assertIsNone(docker.image_inspect(ref), ref)
 
-    def deferred_shared_stack(self, *, independent=False):
+    def deferred_shared_stack(self, *, independent=False, another_shared=False):
         tags, step = self.stacked_builds()
         site = self.site
         docker = site.docker
@@ -2642,7 +2642,13 @@ class ReleaseTest(unittest.TestCase):
         offer = peer.grant()
         peer_id = offer["grant_id"]
         docker.images["pg-%s/load:1" % peer_id[:12]] = child
-        write_job(peer.root, "c" * 24, peer_id, state="succeeded", kind="load", images=[{"id": child_id}])
+        peer_images = [{"id": child_id}]
+        if another_shared:
+            tags.append("pg-%s/load:2" % self.gid[:12])
+            another = {"Id": "sha256:" + "5" * 64, "Config": {"Labels": dict(self.labels)}}
+            docker.images[tags[-1]] = docker.images["pg-%s/load:2" % peer_id[:12]] = another
+            peer_images.append({"id": another["Id"]})
+        write_job(peer.root, "c" * 24, peer_id, state="succeeded", kind="load", images=peer_images)
         with imagestore.hold(site.image_store / "builds.lock", shared=True):
             site.ok(site.call("release", *self.cred))
         return tags, step, child_id
@@ -2701,6 +2707,18 @@ class ReleaseTest(unittest.TestCase):
         self.assertIsNone(docker.image_inspect(tags[1]))
         for ref in (child_id, tags[0], step):
             self.assertIsNotNone(docker.image_inspect(ref), ref)
+
+    def test_deferred_gc_saves_each_shared_family_before_removing_its_tag(self):
+        tags, step, child_id = self.deferred_shared_stack(another_shared=True)
+        docker = self.site.docker
+        other_id = docker.images[tags[-1]]["Id"]
+        report = self.site.ok(self.site.call("gc"))
+        self.assertNotIn("error", report["build_cache"])
+        self.assertIsNone(docker.image_inspect(tags[1]))
+        self.assertIsNone(docker.image_inspect(tags[-1]))
+        pending = self.site.stored(self.grant)["images_left"]
+        self.assertEqual(pending["peer_wait"], {child_id: step, other_id: None})
+        self.assertIsNotNone(docker.image_inspect(step))
 
     def test_deferred_gc_preserves_shared_ancestry_across_an_interrupted_untag(self):
         for interruption, external in (("after_untag", False), ("after_untag", True), ("legacy_after_untag", False),
