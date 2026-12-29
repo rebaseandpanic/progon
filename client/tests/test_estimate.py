@@ -616,12 +616,16 @@ class PlanTest(unittest.TestCase):
 
     def test_stryker_projection_keeps_one_run_when_a_scheduled_mutant_cannot_fit(self):
         source = self.root / "large.ts"
-        for remaining in (0, 9):
-            with self.subTest(remaining=remaining):
-                source.write_text(f"x += {remaining};\n" * 100)
-                self.stryker_history(f"refusal-{remaining}", source, ["Pending"] + ["NoCoverage"] * 99,
+        for index, (remaining, phase_sample) in enumerate(((0, False), (9, False), (9, True))):
+            with self.subTest(remaining=remaining, phase_sample=phase_sample):
+                source.write_text(f"x += {index};\n" * 100)
+                self.stryker_history(f"b-refusal-{index}", source, ["Pending"] + ["NoCoverage"] * 99,
                                      300, budget=(10, remaining), budget_mutants=1,
                                      original_timeout=300 + remaining)
+                if phase_sample:
+                    # The older run has a higher census rate (20 s over 100 mutants) but
+                    # does not make the most recent projected 10 s test fit in 9 s.
+                    self.stryker_history(f"a-phase-{index}", source, ["Killed"] * 100, 320, phase_timing=(300, 20))
 
                 plan = self.stryker_plan(source, 300 + remaining)
 

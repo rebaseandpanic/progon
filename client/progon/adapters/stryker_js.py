@@ -216,8 +216,8 @@ def _representative_rate(timings, inclusive_timings, overhead, census_size):
         return None, 0, None
     reference_timing = max(timings, key=_timing_rank)
     reference_size, reference_fraction, reference = _timing_rank(reference_timing)
-    reference_projection = reference_timing.projected_rate
-    narrow_reference = reference_fraction == 1 and 0 < reference_size < census_size and reference_projection is None
+    narrow_reference = (reference_fraction == 1 and 0 < reference_size < census_size
+                        and reference_timing.projected_rate is None)
     legacy_references = []
     for timing in inclusive_timings:
         size = round(timing.size or 0)
@@ -232,7 +232,6 @@ def _representative_rate(timings, inclusive_timings, overhead, census_size):
                 legacy_references.append((size, timing.fraction, execution_rate))
     if legacy_references:
         _, _, reference = max(legacy_references)
-        reference_projection = None
     # Apply a partial report's observed rate to the share it measured. Estimate the
     # rest from a more representative sample if there is one.
     candidates = []
@@ -241,9 +240,9 @@ def _representative_rate(timings, inclusive_timings, overhead, census_size):
         if legacy_references and narrow_reference and fraction == 1 and timing.projected_rate is None:
             # A complete measurement of a small range still leaves the rest of the selection unmeasured.
             fraction = min(1, (timing.size or 0) / census_size)
-        candidates.append((reference + (timing.rate - reference) * fraction,
-                           timing.projected_rate or (reference_projection if fraction < 1 else None) or 0))
-    rate, projected_rate = max(candidates)
+        candidates.append(reference + (timing.rate - reference) * fraction)
+    rate = max(candidates)
+    projected_rate = max(timing.projected_rate or 0 for timing in timings)
     return rate, len(timings) + len(legacy_references), max(rate, projected_rate)
 
 
