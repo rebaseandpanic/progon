@@ -1444,8 +1444,9 @@ only when the grant's project is among its record's projects. `inventory.json` {
 evictable_bytes}]} in the image store estimates what is eligible for eviction per filesystem. It excludes locked
 keys and their exports, dangling or mismatched key records, and OCI blobs held by live writers. When key records
 exist but the Docker image filesystem is unresolved, the snapshot and fresh backing measurements omit folders.
-One Docker
-disk-usage response supplies the key tags, ids and sizes. Eviction rechecks the tag while holding the selected key's
+Each scan reads the key records it finds and samples which keys are held at the time it checks them. A record
+published or a key released during a scan may first be seen on a later scan. One Docker disk-usage response
+supplies the key tags, ids and sizes. Eviction rechecks the tag while holding the selected key's
 lock before removing it.
 
 Lifecycle. `gc` runs it only on an image store bound to this root's Docker daemon: it checks the binding first and
