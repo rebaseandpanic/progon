@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: StrykerJS split planning skips legacy timing estimates when a complete phase covers the whole selection, even when a smaller phase tested the same number of mutants. (progon-865)
 - Fixed: text-only unittest reports retain an earlier test's pending result when a timeout leaves a joined standalone header at the end of the stream. (progon-864)
 - Fixed: text-only unittest discovery puts legacy test descriptions in their module suites. (progon-863)
 - Fixed: text-only unittest reports attribute inline legacy results to the following test when an interrupted run has no timeout marker. (progon-862)

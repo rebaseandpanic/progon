@@ -1279,6 +1279,28 @@ class PlanTest(unittest.TestCase):
 
         self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
 
+    def test_stryker_complete_census_keeps_a_narrow_tie_from_relying_on_legacy_timing(self):
+        source = self.root / "large.ts"
+        for narrow_runs in (1, 4):
+            with self.subTest(narrow_runs=narrow_runs):
+                source.write_text(f"x += {narrow_runs};\n" * 100)
+                legacy = self.stryker_history(f"{narrow_runs}-a-legacy", source, ["Killed"] * 100, 5130)
+                full = self.stryker_history(f"{narrow_runs}-b-full", source, ["Killed"] * 10 + ["NoCoverage"] * 90,
+                                            480, phase_timing=(130, 350))
+                self.save_stryker_coverage_inputs(full, source)
+                for index in range(narrow_runs):
+                    self.stryker_history(f"{narrow_runs}-c-narrow-{index}", source, ["Killed"] * 10,
+                                         480, phase_timing=(130, 350), target="large.ts:1-10")
+
+                # Both phase samples measured 35 s per tested mutant, within the 40 s after setup.
+                with mock.patch.object(model, "read_report", wraps=model.read_report) as read_report:
+                    plan = self.stryker_plan(source, 170)
+
+                self.assertTrue(plan.grouped)
+                self.assertEqual(sum(work["weight"] for work in plan.works), 100)
+                if narrow_runs == 4:
+                    self.assertNotIn(legacy / "report.json", [call.args[0] for call in read_report.call_args_list])
+
     def test_stryker_stops_opening_reports_when_timing_windows_are_sufficient(self):
         source = self.root / "large.ts"
         for complete_phase in (False, True):
