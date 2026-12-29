@@ -925,6 +925,19 @@ class SummaryTest(unittest.TestCase):
         self.assertEqual(infra_lines(data)[-2:], ["broker refused 2 request(s): image_build_failed 503 \u00d72",
                                                   "  image_build_failed 503, latest: " + message])
 
+    def test_infra_view_keeps_the_stage_log_reason_and_routine_refusals(self):
+        stage = model.new_stage("fixture", "fail", "database offline", "fixture.log")
+        stage["tail"] = ["connecting", "database offline"]
+        data = report(stages=[stage])
+        data["meta"]["broker"] = {"refused": 0, "benign": [["client_gone", 499, 2]]}
+
+        lines = infra_lines(data)
+
+        self.assertIn("database offline", [line.strip() for line in lines])
+        refusal = next(line for line in lines if "client_gone" in line)
+        self.assertIn("499", refusal)
+        self.assertIn("\u00d72", refusal)
+
     def test_infra_view_names_the_details_of_the_latest_refusal(self):
         data = report(passing(1))
         message = "POST /containers/create: The grant's containers would exceed its CPU or memory"

@@ -49,7 +49,7 @@ def verdict(report):
     baseline = report.get("baseline")
     if overall["failed"]:
         return EXIT_TESTS_FAILED, "FAILED"
-    if mutation is None and overall["passed"] == 0:
+    if mutation is None and overall["passed"] == 0 and overall["other"] == 0:
         return EXIT_TESTS_FAILED, "NOT GREEN (no test executed)"
     if mutation is not None:
         counts, _ = model.mutation_counts(mutation["mutants"])

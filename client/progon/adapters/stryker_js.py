@@ -208,7 +208,7 @@ def _observed_lines(history, local, checksums, requested, coverage_key):
                     if not timings:
                         overhead = setup
                     timings.append(timing)
-                    if not full_phase and timing.complete_rate is not None:
+                    if not full_phase and timing.complete_rate is not None and timing.fraction == 1:
                         full_phase = all(any(a <= first <= last <= b for a, b in matching.get(path, ()))
                                          for path, first, last in requested_spans)
             covered = {(path, first, last) for path, first, last in missing

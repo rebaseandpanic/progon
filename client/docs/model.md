@@ -751,7 +751,7 @@ In this order, the first that applies:
    client's protocol), else `INFRASTRUCTURE FAILURE` (2);
 2. a test with `rawStatus` `timeout`: `TIMEOUT` (3);
 3. a counted failure: `FAILED` (1);
-4. a test run (no `mutation`) without a passed test: `NOT GREEN (no test executed)` (1);
+4. a test run (no `mutation`) with zero passed and zero incomplete tests: `NOT GREEN (no test executed)` (1);
 5. a mutation run without a measured mutant (Killed, Survived or Timeout):
    `NOT GREEN (no mutant measured)` (1);
 6. a mutation run with a mutant of its plan not measured (`Pending`, of any reason, or `unlisted`), or with kills

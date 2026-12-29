@@ -350,6 +350,10 @@ their normalized ID in both recorded and text-only results.
 The text collector uses the module before the class for both
 `test_a (pkg.mod.C.test_a)` and the older `test_a (pkg.mod.C)` form.
 If the class has no module in the description, it uses the discover block's label.
+Legacy headers do not mark where the module ends and a nested class begins.
+For `test_a (pkg.mod.Outer.Inner)` the text fallback takes the final segment
+as the class and uses `pkg.mod.Outer` as the suite. The reported name is
+`pkg.mod.Outer.Inner` and the baseline key is `pkg.mod.Outer.Inner.test_a`.
 
 When a named test is open and has not printed a subtest result, ordinary
 ellipsis output such as `Connecting ... done` keeps it open, even after
@@ -371,7 +375,11 @@ cannot be normalized.
 Older unittest versions can leave a subtest's parent header on the same line
 as the next test. In an interrupted text report or in live progress, a
 qualified inline header with its own separator identifies the next test.
+An earlier unittest summary in the same process does not end parsing of
+an interrupted later run.
 A joined standalone header still needs a corroborating docstring.
+If the stream ends without an exit marker or corroboration, the collector
+reports an incomplete test without attributing it to either joined header.
 While a test is open, `Connecting ... ok` could be output or an appended
 result. The same applies when it follows the opening separator on the
 test's own line. A later bare result takes precedence. The next qualified test, an inline
@@ -385,13 +393,15 @@ distinct custom results, those results keep their own descriptions with
 unsure identity. The first result is still reported missing.
 Class and module fixture outcomes are reported separately from the tests
 counted by unittest's `Ran N` summary.
+The text collector checks for missing results using the final count and the
+results through that summary. Earlier summaries can come from nested test output.
 In older unittest output, a failure heading for a subtest can explain a
 following test's header on the same line. The following test keeps its own
 result while the run count still accounts for the missing result line.
-If the stream ends before those failure headings because of a timeout, a
-failed exit without a run count, or a missing exit marker and run count,
-a following docstring line can support the second description with unsure
-identity. A bare result alone cannot distinguish the two.
+A timeout, a failed exit, or a missing exit marker can cut off the failure
+headings before the interrupted run prints its own count. A following
+docstring can support the second description with unsure identity. A bare
+result alone leaves both descriptions uncertain.
 An indented subtest repeats the open parent's description with a message or
 parameters. This also applies to tests in function-local classes. A
 qualified next header ends any pending subtest description. Ellipsis
