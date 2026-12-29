@@ -847,6 +847,42 @@ class GroupCountsTest(unittest.TestCase):
                 self.assertEqual(summary["parts"][1]["report"]["mutation"]["mutants"][0]["status"], "Survived")
                 self.assertIn("a.go", self.show("--survived"))
 
+    def test_bad_cached_diagnostics_do_not_hide_a_healthy_group_part(self):
+        self.add_part(self.per_mutant(["Survived"], 1, model.COMPLETE), timed_out=True)
+        self.add_part(self.per_mutant(["Survived"], 1, model.COMPLETE))
+        damaged = self.runs / self.info["parts"][0]["run_id"] / "report.json"
+        report = model.read_report(damaged)
+        cases = (
+            ("image", "busybox"), ("image", {"reference": "busybox", "id": 12}),
+            ("image_build", {"images": ["base"]}),
+            ("image_build", {"images": [{"folder": "base", "key": []}]}),
+            ("image_build", {"error": ["failed"]}),
+            ("warnings", 123), ("warnings", [123]),
+            ("death", {"cause": "killed", "observations": [None]}),
+            ("files", "logs"), ("files", {"total": 1, "files": [{}]}),
+            ("files", {"incomplete": "truncated", "skipped": [{"path": "a"}]}),
+            ("vm", {"name": "VM"}), ("vm_host", ["host"]),
+            ("runner_memory", {"state": "final", "peak": 1, "limit": "max", "oom_kills": "one"}),
+            ("runner_cpu", model.new_runner_cpu("measured", scope="test", seconds=10, periods=100,
+                                               throttled=50, throttled_share="half")),
+        )
+        for field, value in cases:
+            with self.subTest(field=field, value=value):
+                model.write_report(damaged, dict(report, meta=dict(report["meta"], **{field: value})))
+                self.assertIn(self.info["parts"][1]["run_id"], self.show())
+                self.assertIn(self.info["parts"][1]["run_id"], self.show("--infra"))
+                failure, = json.loads(self.show("--failed", "--json"))["stages"]
+                self.assertEqual((failure["part"], failure["reason_code"]), (1, "unreadable_report"))
+                rows = json.loads(self.show("--survived", "--json"))["mutants"]
+                self.assertEqual([row["part"] for row in rows], [2])
+
+        legacy = dict(report["meta"], image={"reference": "busybox", "id": "image-id"},
+                      image_build={"images": [{"folder": "base"}]}, runner_cpu={"state": "none"},
+                      runner_memory={"state": "unavailable"}, files={"declared": ["log"], "server_unsupported": True})
+        model.write_report(damaged, dict(report, meta=legacy))
+        rows = json.loads(self.show("--survived", "--json"))["mutants"]
+        self.assertEqual([row["part"] for row in rows], [1, 2])
+
     def test_a_group_of_counters_makes_up_no_reason_why_none_ran(self):
         self.add_part(model.new_mutation("t", [], model.COUNTER, "counter", plan_size=4, done=2))
         self.add_part(model.new_mutation("t", [], model.NONE, "final"))

@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: malformed cached image, export, VM, or runner diagnostics no longer hide healthy group parts. (progon-825)
 - Fixed: StrykerJS split timing ignores saved rates that lack a measured or scheduled mutant count, while retaining known locations. (progon-830)
 - Fixed: with a broader legacy measurement, StrykerJS split sizing scales narrow phase timings by the share of the current selection they represent. (progon-820)
 - Fixed: StrykerJS keeps the single-mutant timeout warning when a complete phase's measured rate is higher than the blended split estimate. (progon-819)
