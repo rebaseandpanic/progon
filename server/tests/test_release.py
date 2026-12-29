@@ -1204,6 +1204,27 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn(forged, self.site.docker.images)
         self.assertEqual(self.site.docker.removed_by_id, [grant_step])
 
+    def test_deferred_discovery_keeps_the_parent_of_a_reused_cached_build(self):
+        site = self.site
+        parent, cached = ("sha256:" + digit * 64 for digit in "89")
+        for image_id, below in ((parent, None), (cached, parent)):
+            site.docker.images[image_id] = {"Id": image_id, "Parent": below,
+                                           "Config": {"Labels": dict(self.labels)}}
+        site.docker.parent_with_child_refused = False
+        now = site.clock.now
+        entry = {"parent": parent, "created_at": now, "used_at": now}
+        buildcache.write(site.root, {cached: entry})
+        write_job(site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=cached,
+                  grant_steps=[cached, parent], grant_steps_complete=False)
+        with imagestore.hold(site.image_store / "builds.lock", shared=True):
+            site.ok(site.call("release", *self.cred))
+
+        site.ok(site.call("gc"))
+
+        self.assertIn(parent, site.docker.images)
+        self.assertIn(cached, site.docker.images)
+        self.assertEqual(buildcache.read(site.root), {cached: entry})
+
     def test_only_the_head_of_an_unrecorded_chain_is_removed(self):
         # A step with children needs independent evidence of ownership.
         final, grant_step, run_step = self.grant_build()
