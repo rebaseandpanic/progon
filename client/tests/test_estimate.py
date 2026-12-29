@@ -559,6 +559,30 @@ class PlanTest(unittest.TestCase):
 
         self.assertEqual([work["weight"] for work in plan.works], [5, 5])
 
+    def test_stryker_stops_opening_reports_when_timing_windows_are_sufficient(self):
+        source = self.root / "large.ts"
+        for complete_phase in (False, True):
+            with self.subTest(complete_phase=complete_phase):
+                source.write_text(f"x += {int(complete_phase)};\n" * 10)
+                self.stryker_history(f"{int(complete_phase)}-a-older", source, ["Killed"] * 10, 3000)
+                recent = []
+                for index in range(5):
+                    measured = 10 if complete_phase and index == 0 else 5
+                    recent.append(self.stryker_history(
+                        f"{int(complete_phase)}-c-phase-{index}", source,
+                        ["Killed"] * measured + ["Pending"] * (10 - measured),
+                        200, phase_timing=(100, 100)))
+                    if not complete_phase:
+                        recent.append(self.stryker_history(
+                            f"0-b-legacy-{index}", source, ["Killed"] * 10, 300))
+
+                with mock.patch.object(model, "read_report", wraps=model.read_report) as read_report:
+                    plan = self.stryker_plan(source, 1800)
+
+                self.assertEqual(plan.works, [{"weight": 10, "basis": "mutants"}])
+                self.assertCountEqual([call.args[0] for call in read_report.call_args_list],
+                                      [path / "report.json" for path in recent])
+
     def test_stryker_retry_looks_past_unrelated_runs_to_find_separate_timings(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)
