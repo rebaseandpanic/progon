@@ -634,6 +634,42 @@ class PlanTest(unittest.TestCase):
                 self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
                 self.assertTrue(any("setup" in line and "raise --timeout" in line for line in plan.lines))
 
+    def test_stryker_full_plan_projection_needs_no_legacy_rate_for_uncovered_mutants(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-legacy", source, ["Killed"] * 100, 3630)
+        self.stryker_history("b-partial", source, ["Killed"] * 5 + ["Pending"] * 95,
+                             305, phase_timing=(130, 175))
+        self.stryker_history("c-projection", source, ["Pending"] * 50 + ["NoCoverage"] * 50,
+                             130, budget=(4, 70), budget_mutants=50, original_timeout=200)
+
+        # The projection covers the full plan, with tests scheduled for 50 mutants.
+        # A partial phase can refine that estimate without importing the 35 s legacy rate.
+        plan = self.stryker_plan(source, 1800)
+
+        self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
+
+    def test_stryker_projection_without_any_pending_mutants_cannot_supply_a_rate(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("damaged-refusal", source, ["NoCoverage"] * 10, 300, budget=(10, 1500),
+                             budget_mutants=1)
+
+        # The retained count is inconsistent with the plan. Auto split can still divide the known census.
+        plan = self.stryker_plan(source, 1800)
+
+        self.assertEqual([work["weight"] for work in plan.works], [5, 5])
+
+    def test_stryker_subsecond_mutant_fits_when_setup_leaves_less_than_a_second(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("phase", source, ["Killed"] * 10, 104.25, phase_timing=(99.25, 5))
+
+        # A measured 0.5 s mutant still fits in the 0.75 s remaining after setup.
+        plan = self.stryker_plan(source, 100)
+
+        self.assertTrue(plan.grouped)
+
     def test_stryker_sparse_phase_reference_deducts_setup_from_whole_run_time(self):
         source = self.root / "large.ts"
         cases = (
