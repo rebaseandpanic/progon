@@ -410,6 +410,38 @@ class ProtectionTest(DiskCase):
         self.assertFalse(imagecontext.content_path(self.bound, spare).exists())
         self.assertTrue(protected.is_dir())
 
+    def test_docker_eviction_keeps_backing_for_a_peer_when_the_separate_oci_index_is_corrupt(self):
+        self.key(1, 1000, 100)
+        promised, _ = self.key(2, 4000, 200)
+        self.claim(DOCKER_FS, 4000)
+        self.external("unreadable", 100)
+        (imageoci.layout_path(self.bound) / "index.json").write_text("invalid JSON")
+
+        report = self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)
+
+        self.assertTrue(report["enough"])
+        self.assertEqual(report["count"], 1)
+        self.assertEqual(report["freed_bytes"], 1000)
+        self.assertEqual(self.keys_left(), [promised])
+
+    def test_store_eviction_keeps_backing_for_a_peer_when_separate_docker_usage_fails(self):
+        key, _ = self.key(1, 4000, 100)
+        spare = imagecontext.content_path(self.bound, self.context(1, 512, 100))
+        promised = imagecontext.content_path(self.bound, self.context(2, 8192, 200))
+        self.claim(STORE_FS, directory_bytes(promised))
+        before = self.free(STORE_FS)()
+
+        with mock.patch.object(self.docker, "image_disk_usage",
+                               side_effect=ProgonError("docker_unavailable", "disk usage unavailable")):
+            report = self.evict(STORE_FS, before + 1)
+
+        self.assertTrue(report["enough"])
+        self.assertEqual(report["count"], 1)
+        self.assertEqual(report["freed_bytes"], self.free(STORE_FS)() - before)
+        self.assertFalse(spare.exists())
+        self.assertTrue(promised.is_dir())
+        self.assertEqual(self.keys_left(), [key])
+
     def test_an_image_step_counts_a_reserve_published_while_it_waits_to_evict(self):
         self.key(1, 4000, 100)
         self.key(2, 4000, 200)

@@ -1404,7 +1404,8 @@ neighbour images (roots `key:` of `oci/`, image store's filesystem), saved exter
 image store's filesystem), key images `progon-image:<key>` with their records (the filesystem the daemon
 keeps its images on, §2 "Build cache"), and the content of received folders `contexts/<x>/` (image store's filesystem; its syntactic graph
 in `contexts/meta/` stays). A plain `image`, a fixture, a grant's image or any other image of the daemon is never
-touched. Order: neighbour roots (the daemon's key image gives one again without a registry), then external images,
+touched. Eviction inventories candidate data only on the filesystem it needs to free.
+Order: neighbour roots (the daemon's key image gives one again without a registry), then external images,
 then key images, then folders' content, the least recently used first within each (a neighbour root by its key's
 record's `used_at`, before any other when the key has no record, an external image by the time of its manifest
 record, which every stage that resolves the base or reads it touches, the record of the image a pinned index stands

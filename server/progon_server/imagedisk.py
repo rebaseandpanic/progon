@@ -277,9 +277,10 @@ def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestor
                 while free() < required:
                     imagestore.check_stop(stop)
                     guard = protected(bound.path)
-                    found = candidates(bound, docker, device, info, stop, sleep, image_directory=image_directory)
+                    found = candidates(bound, docker, device, info, stop, sleep,
+                                       image_directory=image_directory, fs=fs)
                     options = [candidate for candidate in found
-                               if candidate["fs"] == fs and (candidate["kind"], candidate["name"]) not in tried
+                               if (candidate["kind"], candidate["name"]) not in tried
                                and not is_protected(candidate, guard)]
                     if keep:
                         options = _claim_safe_options(bound, options, guard, keep)
