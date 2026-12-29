@@ -930,6 +930,21 @@ class AdmissionEvictionTest(unittest.TestCase):
         self.assertEqual(raised.exception.details, {"available_bytes": self.required - GIB // 2,
                                                     "required_bytes": self.required, "evictable_bytes": 0})
 
+    def test_an_ordinary_step_reports_remaining_capacity_after_partial_eviction(self):
+        self.key(1, GIB)
+        kept = self.key(2, GIB)
+        self.neighbour(GIB)
+        peer = self.root / "other-root"
+        self.diskledger.claim(self.bound.path, peer, "f" * 32, os.stat(self.root).st_dev, GIB)
+
+        with self.assertRaises(BrokerError) as caught:
+            self.admit(self.required - 2 * GIB)
+
+        self.assertEqual(caught.exception.code, "insufficient_disk")
+        self.assertEqual(caught.exception.details["available_bytes"], self.required - GIB)
+        self.assertEqual(caught.exception.details["evictable_bytes"], GIB)
+        self.assertEqual(self.keys(), ["progon-image:" + kept])
+
 
 class RecoveryTest(unittest.TestCase):
     def setUp(self):

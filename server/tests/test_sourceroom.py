@@ -784,11 +784,18 @@ class PreparationEvictionTest(unittest.TestCase):
         for image_store in ("bound", "absent", "not bound"):
             with self.subTest(image_store=image_store):
                 root, grant, native, docker, path, shas = self.make(image_store)
+                if image_store == "bound":
+                    gid = grant["grant_id"]
+                    store.open_path(root, gid).touch()
+                    ledger = root / "image-store"
+                    diskledger.ensure_directories(ledger)
+                    diskledger.source_claim(ledger, root, gid, os.stat(root).st_dev, 2 * MIB, 0)
                 preparation.pull(root, grant, "alpine:3.20", native=native)
                 self.assertEqual(len(native.pulls), 1)
                 left = [digest for digest in shas if os.path.lexists(path / "objects" / digest[:2] / digest)]
                 self.assertEqual(len(left), 1)  # two of 1 MiB: what was short, no more
                 if image_store == "bound":  # the source store first: the image store's data is kept
+                    self.assertFalse(diskledger.source_claim_path(ledger, root, gid).exists())
                     self.assertEqual([tag for tag in docker.images if tag.startswith("progon-image:")],
                                      [imagestore.image_reference("1" * 64)])
 
