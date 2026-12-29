@@ -1009,6 +1009,23 @@ class GomutantsConsoleAndCacheTest(unittest.TestCase):
                                  [("a", "Killed"), ("b", "Timeout"), ("c", "Killed"), ("d", "Timeout")])
                 self.assertEqual(mutation["ambiguous_console_results"], len(ambiguous))
 
+    def test_competing_previews_do_not_hide_a_later_exact_reuse(self):
+        first = gm_entry(5, 7, "select {\n  first()", "a", type_="A")
+        second = gm_entry(5, 7, "select {\n  second()", "b", status="TIMED OUT", type_="B")
+        old = gm_entry(8, 1, ">", ">=", status="TIMED OUT", type_="C")
+        fresh = gm_entry(8, 1, ">", ">=", type_="D")
+        console = ["Discovering mutants... 4 found", "Cache: 1 mutant outcomes reused",
+                   gm_line(1, 3, "KILLED", "calc.go:5:7", "select {"),
+                   gm_line(2, 3, "TIMED OUT", "calc.go:5:7", "  select {"),
+                   gm_line(3, 3, "KILLED", "calc.go:8:1", ">" + GM_ARROW + ">=")]
+
+        mutation = self.collect([first, second, old, fresh], console, given=[old])
+
+        outcomes = {m["mutatorName"]: m["status"] for m in mutation["mutants"]}
+        self.assertEqual((outcomes.get("C"), outcomes.get("D")), ("Timeout", "Killed"))
+        self.assertEqual((mutation["completeness"], mutation["reused"], mutation["ambiguous_console_results"]),
+                         ("partial", 1, 2))
+
     def test_a_complete_preview_cannot_explain_away_reported_reuse(self):
         entries = [gm_entry(5, 7, "select {\n  first()", "a", type_="A"),
                    gm_entry(5, 7, "select {\n  second()", "b", type_="B")]
