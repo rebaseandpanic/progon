@@ -872,7 +872,8 @@ scenario) on VSTest; xUnit v3, MSTest, NUnit and TUnit in MTP mode; MSTest and T
 invocation in `unittest-discover` mode, including a narrowed run (with `timeout`
 from coreutils or busybox when the image has it). A file timeout names the
 running test if available. A discovery timeout is a suite failure and gives
-the last active test as context when available. A file that fails
+the last active test as context when available. A recognized open test takes
+precedence over later output that resembles a bare test header. A file that fails
 before running its tests (e.g. an import error) is a `(file)` failure with the
 cause; a file that executed no test that was not skipped adds a skipped
 `(file)` record, so it never counts as passed.

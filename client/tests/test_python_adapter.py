@@ -166,6 +166,17 @@ class DiscoverTest(unittest.TestCase):
                     self.assertIn(active_id, failure_text(timeout))
                     self.assertTrue(timeout["message"].startswith(no_context["message"]))
 
+    def test_discover_timeout_keeps_the_open_test_after_header_like_output(self):
+        active_id = "tests.test_one.OneTest.test_a"
+        for output in ("worker (ready)", "retry (3)"):
+            with self.subTest(output=output):
+                stream = (f"PROGON-FILE tests\ntest_a ({active_id}) ... \n"
+                          f"{output}\nPROGON-EXIT 124\n")
+                timeout, = parse_stream(stream, by_module=True)
+
+                self.assertEqual(timeout["extra"].get("lastActiveTest"), active_id)
+                self.assertIn(active_id, failure_text(timeout))
+
 
 class PytestTest(unittest.TestCase):
     def test_junit_report(self):

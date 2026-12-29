@@ -751,7 +751,8 @@ def parse_stream(text, by_module=False, facts=None):
                 open_desc = None
                 header = None
         running = open_desc if ran is None else None
-        if by_module and exit_code == 124 and ran is None and header is not None:
+        if by_module and exit_code == 124 and ran is None and header is not None and (
+                not running or _test_id(running) is None):
             running = header
         executed = 0
         for desc, result, reason, indented, sure in results:
