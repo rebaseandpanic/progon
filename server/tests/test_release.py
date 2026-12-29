@@ -1045,6 +1045,24 @@ class ReleaseTest(unittest.TestCase):
         preview = site.ok(site.call("gc", "--dry-run"))
         self.assertEqual(preview["legacy_recovery"]["skipped"], "recent")
 
+    def test_gc_reports_unavailable_image_history_and_retains_the_candidate_for_retry(self):
+        site = self.site
+        imagestore.bind(config.load(site.root), site.docker)
+        start = self.leave_recoverable_build_history()
+        recovered = "sha256:" + "8" * 64
+        self.add_orphaned_classic_step(recovered, start)
+
+        with mock.patch.object(site.docker, "image_creation_command",
+                               side_effect=ProgonError("docker_unavailable", "image history unavailable")):
+            unavailable = site.ok(site.call("gc"))["legacy_recovery"]
+        self.assertEqual(unavailable["error"], "docker_unavailable")
+        self.assertEqual(unavailable["removed"], 0)
+        self.assertIsNotNone(site.docker.image_inspect(recovered))
+
+        retry = site.ok(site.call("gc"))["legacy_recovery"]
+        self.assertEqual(retry["removed"], 1)
+        self.assertIsNone(site.docker.image_inspect(recovered))
+
     def test_gc_waits_an_hour_before_scanning_again_after_an_empty_or_finished_recovery(self):
         site = self.site
         imagestore.bind(config.load(site.root), site.docker)

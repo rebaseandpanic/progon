@@ -1476,14 +1476,14 @@ def _recover_grant_images(ctx, now, report):
         if ctx.monotonic() >= until:
             raise _ImageRetryBudget
 
-    ready = {}
+    ready, retry_checks = {}, []
     examined = 0
     scope = imagestage.root_hash(ctx.root)
     for image_id, gid, owner in todo[:buildcache.GC_AT_ONCE]:
         if ctx.monotonic() >= until:
             report["skipped"] = "budget"
             break
-        with contextlib.suppress(OSError, ValueError, ProgonError):
+        try:
             grant = store.read_grant(ctx.root, gid)
             if grant is None or (grants.is_terminal(grant) and not grant.get("cleanup_pending")
                                  and not grant.get("images_left") and grant["owner"] == owner):
@@ -1494,6 +1494,9 @@ def _recover_grant_images(ctx, now, report):
                                f"/bin/sh -c #(nop)  LABEL progon.image.root={scope}",
                                f"/bin/sh -c #(nop)  LABEL progon.owner={owner}"):
                     ready[examined] = (image_id, gid, owner)
+        except (OSError, ValueError, ProgonError) as exc:
+            report["error"] = exc.code if isinstance(exc, ProgonError) else "image_recovery_unavailable"
+            retry_checks.append(examined)
         examined += 1
     consumed = min(ready, default=examined)
     try:
@@ -1526,7 +1529,8 @@ def _recover_grant_images(ctx, now, report):
                     consumed = examined
     finally:
         if consumed:
-            store.write_json(cursor, {"scanned_at": scanned, "daemon": bound.daemon_id, "images": todo[consumed:]})
+            remaining = todo[consumed:] + [todo[index] for index in retry_checks if index < consumed]
+            store.write_json(cursor, {"scanned_at": scanned, "daemon": bound.daemon_id, "images": remaining})
     if not report["removed"] and "skipped" not in report and "error" not in report:
         report["skipped"] = ("docker_refused" if report["eligible"] else "protected" if report.get("protected")
                              else "no_safe_candidates")
