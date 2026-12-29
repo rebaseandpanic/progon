@@ -265,18 +265,17 @@ def _line_sample(path, plan):
         if rate is not None and math.isfinite(rate) and rate > 0:
             fraction = weighted / len(mutants) if weighted else 1
             timing = (rate, fraction, weighted, whole_seconds)
-        remaining = mutation.get("budget_remaining_seconds")
-        timeout = plan.get("timeout_seconds")
-        if (timing is not None and type(remaining) in (float, int) and type(timeout) is int
-                and 0 <= remaining < timeout and any(stage.get("cause") == "mutation_budget_exceeded"
-                                                     for stage in report["stages"])):
-            overhead = timeout - remaining
+        if timing is not None and any(stage.get("cause") == "mutation_budget_exceeded" for stage in report["stages"]):
             if weighted is None:
                 pending = sum(m["status"] == "Pending" for m in mutants)
                 projected = mutation.get("budget_mutants")
                 # Older reports retained the pending plan but omitted the reporter's test-filtered count.
                 size = projected if type(projected) is int and 0 < projected <= pending else pending
-                timing = rate, 1, size, whole_seconds
+                timing = rate, 1, size, None  # The refusal elapsed time contains no mutation execution.
+            remaining = mutation.get("budget_remaining_seconds")
+            timeout = plan.get("timeout_seconds")
+            if type(remaining) in (float, int) and type(timeout) is int and 0 <= remaining < timeout:
+                overhead = timeout - remaining
         return targets, counts, checksums, timing, overhead
     except (OSError, ValueError, KeyError, TypeError, ArithmeticError, RecursionError):
         return None

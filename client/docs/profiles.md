@@ -2139,6 +2139,7 @@ legacy runs, the planner prefers the one that measured the most mutants, then th
 subtracts the latest measured setup from the legacy run's whole duration, which includes preparation, and caps
 the result at the test-stage duration when available. With only legacy timings, the planner also prefers
 the sample that measured the most mutants, then the larger share of its plan.
+A budget refusal without remaining time supplies a projection for legacy-only estimates.
 The planner looks for both types of timing in up to 50 recent entries for the same project, kind and runner options.
 It can keep looking for legacy timings when the separate reference is partial. It reads further back when it
 still needs a complete plan for a selected range or has fewer than five comparable timing samples.

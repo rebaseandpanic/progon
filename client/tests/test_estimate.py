@@ -326,7 +326,9 @@ class PlanTest(unittest.TestCase):
             report["mutation"].update(mutation_setup_seconds=setup, mutation_execution_seconds=execution)
         if budget is not None:
             rate, remaining = budget
-            report["mutation"].update(seconds_per_mutant_estimate=rate, budget_remaining_seconds=remaining)
+            report["mutation"]["seconds_per_mutant_estimate"] = rate
+            if remaining is not None:
+                report["mutation"]["budget_remaining_seconds"] = remaining
             if budget_mutants is not None:
                 report["mutation"]["budget_mutants"] = budget_mutants
             report["stages"].append(dict(model.new_stage("test", "fail"), cause="mutation_budget_exceeded"))
@@ -534,6 +536,16 @@ class PlanTest(unittest.TestCase):
 
         self.assertFalse(plan.grouped)
         self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
+
+    def test_stryker_prefers_a_broader_legacy_projection_without_known_setup(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-partial", source, ["Killed"] * 10 + ["Pending"] * 90, 350)
+        self.stryker_history("b-legacy-budget", source, ["Pending"] * 100, 500, budget=(10, None))
+
+        plan = self.stryker_plan(source, 1800)
+
+        self.assertEqual([work["weight"] for work in plan.works], [50, 50])
 
     def test_stryker_separate_reference_uses_sample_size_including_projected_mutants(self):
         source = self.root / "large.ts"
