@@ -1423,6 +1423,9 @@ Notes per tool:
   evidence for the whole group, since the console omits the mutator. Distinct completions can account for any
   fresh checkpoints of an exact edit and still leave room for an uncheckpointed completion and a reuse.
   Fresh checkpoints of other edits remain reportable even if this edit has only unchanged entries.
+  In that fallback, a single exact completion at an edit with one unchanged entry is listed as `Pending`,
+  `result lost`, with unknown mutator, when its status differs from the kept outcome. A matching status leaves
+  the completion unlisted when reuse is ambiguous.
   A truncated preview can still name a different
   edit even when it matches only one unchanged entry. Unattributable old outcomes remain unlisted, including other
   reuse candidates when their reuse cannot be distinguished from those of a shared edit. The plan's other mutants
