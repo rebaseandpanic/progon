@@ -632,6 +632,14 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: cleanup of stacked builds can finish across two roots even when one finished grant still has unrelated images awaiting removal. (progon-513)
+- Fixed: interrupted grant image discovery rechecks names when a peer stops holding a stacked image. (progon-516)
+- Fixed: periodic cleanup of derived BuildKit images proceeds using verified usage marks even when the daemon's image catalog is slow. (progon-701)
+- Fixed: cleanup of older deferred image records preserves ancestry after it removes a shared descendant's local tag. (progon-517)
+- Fixed: the original grant can reclaim a shared descendant that survives removal of its last peer tag. (progon-518)
+- Fixed: resumed image cleanup rechecks tags and digests before touching their ancestors. (progon-467)
+- Fixed: later GC passes can reclaim earlier steps of an unrecorded classic build as they become dangling. (progon-468)
+- Fixed: legacy grant image recovery runs independently of image store housekeeping and reports results and skip reasons. (progon-713)
 - Fixed: image steps keep verified image-store backing when Docker info fails or reaches the inventory deadline. (progon-704)
 - Fixed: image eviction inventories only candidate data on the filesystem that needs space. (progon-703)
 - Fixed: image steps keep completed backing measurements when the Docker images and stored folders are on different filesystems. (progon-680)

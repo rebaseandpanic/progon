@@ -133,13 +133,21 @@ class ImageGCTest(unittest.TestCase):
         self.assertIsNotNone(self.docker.image_inspect(peer_image))
         self.assertIsNone(self.docker.image_inspect(owned))
 
-    def test_known_pulls_can_be_removed_when_build_inventory_is_unavailable(self):
+    def test_known_pulls_can_be_removed_when_a_derived_image_cannot_be_inspected(self):
+        builder = self.put_derived_builder()
         image = self.put("example.test/owned:old", "1")
         self.site.clock.advance(61)
-        with mock.patch.object(self.docker, "labelled_image_summaries",
-                               side_effect=ProgonError("docker_unavailable", "Docker timed out")):
+        inspect = self.docker.image_inspect
+
+        def sometimes_unavailable(ref, stop=None):
+            if ref == builder:
+                raise ProgonError("docker_unavailable", "Docker timed out")
+            return inspect(ref, stop=stop)
+
+        with mock.patch.object(self.docker, "image_inspect", side_effect=sometimes_unavailable):
             self.assertEqual(self.gc(), {"eligible": 1, "removed": 1, "partial": True})
         self.assertIsNone(self.docker.image_inspect(image))
+        self.assertIsNotNone(self.docker.image_inspect(builder))
 
     def test_collection_resumes_after_the_image_that_consumed_the_previous_budget(self):
         stuck = self.put("example.test/owned:stuck", "1")
@@ -489,11 +497,12 @@ class ImageGCTest(unittest.TestCase):
         grant = store.read_grant(self.site.root, offer["grant_id"])
         cases = ("owned-same-time", "owned", "timestamp-only", "foreign-before", "foreign-after", "unreported",
                  "no-timestamp", "retagged", "other-daemon", "absent-from-inventory", "inventory-timeout",
-                 "inventory-timeout-new-digest", "inventory-timeout-other-daemon")
+                 "inventory-timeout-new-digest", "inventory-timeout-other-daemon",
+                 "inventory-timeout-digest-missing-before")
         daemon = self.docker.info["ID"]
         inventory = self.docker.image_ids
 
-        for case, digit in zip(cases, "1234567890cde", strict=True):
+        for case, digit in zip(cases, "1234567890cdef", strict=True):
             repo = "example.test/" + case
             ref = repo + ":old"
             foreign = repo + "@sha256:" + "f" * 64
@@ -504,8 +513,11 @@ class ImageGCTest(unittest.TestCase):
 
             native.after_pull = None if case == "no-timestamp" else stamp
             preparation.pull(self.site.root, grant, ref, native=native, now=self.site.clock)
+            original_tag_time = native.images[ref].get("Metadata", {}).get("LastTagTime")
             if case == "foreign-before":
                 native.images[ref]["RepoDigests"].append(foreign)
+            if case == "inventory-timeout-digest-missing-before":
+                native.images[ref]["RepoDigests"].clear()
             if case == "retagged":
                 native.images[ref]["Metadata"]["LastTagTime"] = store.iso(self.site.clock.now + 1)
 
@@ -520,7 +532,8 @@ class ImageGCTest(unittest.TestCase):
                     digests[:] = [foreign]
 
             native.after_pull = after_refresh
-            same_digest = case in ("timestamp-only", "inventory-timeout", "inventory-timeout-other-daemon")
+            same_digest = case in ("timestamp-only", "inventory-timeout", "inventory-timeout-other-daemon",
+                                   "inventory-timeout-digest-missing-before")
             native.registry[ref] = (digit, "d" if same_digest else "e")
             if case != "owned-same-time":
                 self.site.clock.advance(10)
@@ -537,13 +550,17 @@ class ImageGCTest(unittest.TestCase):
             image = native.images[ref]
             for name in image["RepoDigests"]:
                 self.docker.images[name] = image
+            if case == "inventory-timeout-digest-missing-before":
+                record = imageownership.read(self.cache / (digit * 64 + ".json"))
+                self.assertEqual(record["last_tag_time"], original_tag_time, case)
 
         self.site.ok(self.site.call("release", *self.site.cred(offer)))
         self.site.clock.advance(600)
-        self.assertEqual(self.gc("--dry-run"), {"eligible": 4, "removed": 0, "retained_unproven_pull": 1})
+        self.assertEqual(self.gc("--dry-run"), {"eligible": 4, "removed": 0, "retained_unproven_pull": 2})
         attempts_before = len(self.docker.removed_by_id)
         self.assertEqual(self.gc()["eligible"], 4)
         self.assertEqual(self.docker.removed_by_id[attempts_before:], ["sha256:" + digit * 64 for digit in "123c"])
+        self.assertIsNotNone(self.docker.image_inspect("sha256:" + "f" * 64))
 
     def test_an_unusable_image_store_does_not_break_pull_or_grant_gc(self):
         grant_id = self.site.grant()["grant_id"]
@@ -574,6 +591,44 @@ class ImageGCTest(unittest.TestCase):
         for names in cases:
             for name in names:
                 self.assertIsNotNone(self.docker.image_inspect(name))
+
+    def put_derived_builder(self):
+        root = imagestage.root_hash(self.site.root)
+        labels = {"progon.image.root": root, "progon.buildkit.base": "sha256:" + "e" * 64}
+        tag = "progon-buildkit:" + "a" * 16
+        image_id = "sha256:" + "0" * 64
+        self.docker.images[tag] = {"Id": image_id, "CreatedEpoch": int(self.site.clock.now),
+                                   "Config": {"Labels": labels}}
+        imageownership.note_derived_use(self.cache, self.docker.image_inspect(tag), self.site.clock.now,
+                                        owner_labels=labels)
+        return image_id
+
+    def test_used_derived_builder_is_collected_even_when_label_inventory_times_out(self):
+        image_id = self.put_derived_builder()
+        self.site.clock.advance(61)
+        [tag] = self.docker.image_inspect(image_id)["RepoTags"]
+        self.docker.images[tag]["Created"] = store.iso(self.site.clock.now)
+        self.assertEqual(self.gc("--dry-run"), {"eligible": 0, "removed": 0})
+        self.site.clock.advance(61)
+
+        def late_inventory(label, stop):
+            self.site.clock.advance(1)
+            imagestore.check_stop(stop)
+
+        with mock.patch.object(self.docker, "labelled_image_summaries", side_effect=late_inventory, create=True):
+            self.assertEqual(self.gc()["removed"], 1)
+        self.assertIsNone(self.docker.image_inspect(image_id))
+
+    def test_a_missing_derived_builder_drops_its_use_stamp_on_enforcement(self):
+        image_id = self.put_derived_builder()
+        stamp = self.site.image_store / imageownership.DERIVED_USES / image_id.removeprefix("sha256:")
+        self.assertTrue(self.docker.remove_image(image_id))
+        self.site.clock.advance(61)
+
+        self.assertEqual(self.gc("--dry-run"), {"eligible": 0, "removed": 0})
+        self.assertTrue(stamp.is_file())
+        self.assertEqual(self.gc(), {"eligible": 0, "removed": 0})
+        self.assertFalse(stamp.exists())
 
     def test_a_derived_builder_stays_while_a_key_names_it(self):
         root = imagestage.root_hash(self.site.root)

@@ -55,6 +55,7 @@ the per-grant Docker broker. Code cites the sections as `protocol §N`. Installi
   state/build-cache.json     the root's build cache: the untagged images its builds made (below, "Build cache")
   state/build-cache-gc.json  the last image cleanup turn GC started (a grant id or "old-cache"), under preparation.lock
   state/grant-image-recovery.json   the last legacy grant-image scan and its remaining candidates, under grant-image-recovery.lock
+  state/grant-image-recovery-report.json  the last recovery result reported by ordinary GC
   state/disk-refusal.json    the root's last refusal for disk: {code, at, at_epoch, fs, available_bytes, required_bytes,
                              grant_id, alert} (atomic write; §3 `status`, `disk_refusal`); a refusal replaces it
                              only when none later is there, compared under state/disk-refusal.lock (flock)
@@ -1178,7 +1179,13 @@ The collector can
 consider one tag and multiple proven digests from its repository. The
 collector also considers labelled build outputs with a matching key record or derived BuildKit tag. Docker
 checks references and container use before removal, and the collector defers while any registered root has a live
-grant. `gc --dry-run` reports the periodic plan and the legacy dangling-image inventory candidates without
+grant. Legacy grant-image recovery uses its own binding, build fence and peer-ownership checks. It can remove
+verified dangling steps of finished grants while other grants are live, before image store housekeeping runs.
+Ordinary GC returns `legacy_recovery{eligible, removed, protected?, skipped?, error?}`. `protected` counts images
+excluded by recorded ownership. With no removal the report names the skip or error, such as `builds_busy`,
+`recent` or `no_safe_candidates`. A candidate whose grant record or image history cannot be read is retried in a
+later turn. The timer logs this result. `gc --dry-run` reports the periodic plan, the legacy
+dangling-image inventory candidates and the last recorded `legacy_recovery` result, when available, without
 changing state. These operator options preserve the client-server protocol version.
 
 `room = measured free − reserves − startup debt − CPU floor debt` per resource, with reserves
@@ -1992,8 +1999,9 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   it carries the grant's label and no tag) from the ids the records name and from the images the namespace's tags
   name (a build whose record lost its result). The label fallback lists only untagged heads (`docker image ls
   --filter dangling=true`). With incomplete records, images named by another root's build cache or preparation
-  records are protected, including candidates from the grant's own records or parent walk. History of a peer grant
-  that ended and has no cleanup or images pending no longer protects images. When its grant record is missing,
+  records are protected, including candidates from the grant's own records or parent walk. Once a peer grant ends
+  and completes its cleanup, its preparation history protects only images still awaiting cleanup by ID or by a
+  pending tag. When its grant record is missing,
   the preparation record still protects the image. Release or GC removes a
   grant tag on a peer-owned image only while another reference will keep the image. Otherwise GC retries the tag
   after a later change in references or ownership. A lower tag or step held by a peer-owned descendant also stays
@@ -2005,10 +2013,14 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   roots are skipped, and roots that have yet to register are unknown. An unreadable or malformed peer cache or job
   record leaves images in place when the grant's ownership records are incomplete. The grant's record keeps the
   tags and unverified candidates; GC resumes discovery once peer ownership is readable and retries a failed Docker
-  listing. It batches missing listings outside the builder locks and uses `discovery.retry_at` to wait 300 seconds
-  after a failure while continuing the known work. A failed listing,
+  listing. When a peer hold changes during discovery, GC checks the affected image's names again before deciding
+  whether its ancestors can be reclaimed. GC batches missing listings outside the builder locks and uses
+  `discovery.retry_at` to wait 300 seconds after a failure while continuing the known work. A failed listing,
   unreadable registry or ambiguous peer record is
   recorded as an `image_list_failed` diagnostics event and does not fail the cleanup.
+  For a legacy head found only by label, the grant records its parent as a follow-up candidate. Once the head is
+  no longer waiting for removal, a later shared listing must also report the parent as dangling before it can
+  enter cleanup. A parent with another child or a recorded peer owner is kept.
   Children go first, tags too: of two tagged images of the grant, one made from the other, the upper one's tag goes
   before the lower one's, which stays while the upper is refused, and for good when something outside the namespace
   names the upper one. This ordering follows parent links through unlabelled steps and loaded images.
@@ -2030,10 +2042,18 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   ownership was incomplete. For such grants and old records without the flag, every GC turn checks peer ownership
   again under the classic build fence before it removes a tag or adopts an image. If that check fails, the turn
   leaves the pending work for GC to retry. Optional `tag_plan` records each pending tag, its
-  image id and ancestors at release. Old records without it build the plan on retry. Optional `parents` retains
+  image id and ancestors at release. Old records without it build the plan on retry. GC retains the ancestry of
+  tags it has already removed, since another root can still own the tagged image. Optional `parents` retains
   links through inspected images, including peer-held descendants that have already lost the releasing grant's
-  tag. The optional `retry` object saves checked names, the rechecked tag order, the cursor and ancestors blocked
-  by a refusal or a peer hold. A change to the relevant peer holds invalidates the saved retry checks and order.
+  tag. Optional `peer_wait` keeps labelled images whose grant tag was removed for reconsideration after the peer
+  releases them. These entries do not themselves create peer ownership. The optional `retry` object saves
+  image identity and ancestry checks, tag order, the cursor and ancestors blocked by a refusal or a peer hold.
+  Before untagging or adopting a family, GC inspects the relevant image names within the current turn. A moved
+  tag is planned again before it is removed. If an inspect spends the remaining budget, only previously verified
+  work can be completed in that turn. The next turn can resume at an independent family while the deferred
+  family's ancestors remain pending. A nonzero `build_cache.inspect_budget_deferred` counts the grant turns
+  whose final inspect spent the remaining budget.
+  Inspecting a finished peer's pending tags uses the same turn budget during grant cleanup.
   Each pass resumes under the same time limit and atomically saves its progress. A tag whose removal was
   refused has its names and ancestry checked again on the next attempt. GC rotates through grants with pending
   images and through the build cache. A pass starts after the last turn attempted by the previous pass, even

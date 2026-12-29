@@ -309,30 +309,9 @@ class ImageRemovalTest(unittest.TestCase):
         self.assertEqual(json.loads(parse_qs(path.query)["filters"][0]),
                          {"dangling": ["true"], "label": ["progon.grant"]})
 
-    def test_the_owned_image_inventory_queries_docker_for_the_root_label(self):
-        label = "progon.image.root=1234567890abcdef"
-        images = [{"Id": "sha256:" + "e" * 64, "Created": 42}]
-        with mock.patch("progon_server.docker.DockerClient") as client:
-            request = client.return_value.json
-            request.return_value = images
-            self.assertEqual(Docker().labelled_image_summaries(label, lambda: None), images)
-            method, url = request.call_args.args
-        path = urlsplit(url)
-        self.assertEqual((method, path.path), ("GET", "/images/json"))
-        query = parse_qs(path.query)
-        self.assertEqual(query["all"], ["1"])
-        self.assertEqual(json.loads(query["filters"][0]), {"label": [label]})
-
-    def test_the_owned_image_inventory_stops_before_querying_docker(self):
-        with mock.patch("progon_server.docker.DockerClient") as client, self.assertRaises(Stopped) as stopped:
-            Docker().labelled_image_summaries("progon.image.root", lambda: "budget")
-        self.assertEqual(stopped.exception.reason, "budget")
-        client.assert_not_called()
-
     def test_inventory_requests_interrupt_a_socket_waiting_for_a_reply(self):
         docker = Docker()
-        for inventory, args in ((docker.labelled_image_summaries, ("progon.image.root",)),
-                                (docker.container_image_ids, ())):
+        for inventory, args in ((docker.container_image_ids, ()),):
             with self.subTest(inventory=inventory.__name__):
                 reading = threading.Event()
                 shutdown = threading.Event()
