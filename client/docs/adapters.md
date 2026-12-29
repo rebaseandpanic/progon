@@ -356,7 +356,9 @@ may already be finished, so the text fallback also permits custom test
 descriptions. A matching failure heading or a standard doctest docstring
 can identify a new test even when the previous result is missing. Without
 such evidence, an unqualified custom description can be indistinguishable
-from output of the earlier test. While a modern test header is open, a
+from output of the earlier test. A unittest loader error can identify
+itself by its matching loader target and dotted import name, even before
+its failure details arrive. While a modern test header is open, a
 legacy-shaped description needs a matching class or a failure heading to
 displace it. The timeout omits `lastActiveTest` if the active description
 cannot be normalized.

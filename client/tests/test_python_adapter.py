@@ -633,6 +633,21 @@ class DiscoverTest(unittest.TestCase):
                 self.assertEqual(timeout["rawStatus"], "timeout")
                 self.assertEqual(timeout["extra"].get("lastActiveTest"), active)
 
+    def test_dotted_loader_failures_keep_their_own_ids_before_details(self):
+        test_id = "unittest.loader._FailedTest.tests.test_x"
+        for target in (test_id, "unittest.loader._FailedTest"):
+            with self.subTest(target=target):
+                stream = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... starting\n"
+                          f"tests.test_x ({target}) ... ERROR\nPROGON-EXIT 124\n")
+
+                failed, timeout = parse_stream(stream, by_module=True)
+
+                self.assertEqual((failed["name"], failed["status"], failed["rawStatus"]),
+                                 ("tests.test_x", model.FAILED, "ERROR"))
+                self.assertEqual(failed["extra"]["key"], test_id)
+                self.assertEqual(failed["suite"], ["unittest.loader._FailedTest"])
+                self.assertNotIn("lastActiveTest", timeout["extra"])
+
     def test_unexpected_success_has_a_diagnostic_before_unittest_prints_details(self):
         text = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... unexpected success\n"
                 "PROGON-EXIT 124\n")

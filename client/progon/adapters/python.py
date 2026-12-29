@@ -297,11 +297,24 @@ def _split_blocks(text):
 
 
 FIXTURE_NAMES = ("setUpClass", "tearDownClass", "setUpModule", "tearDownModule")
+LOADER_FAILURE = "unittest.loader._FailedTest"
+
+
+def _loader_test_id(desc):
+    """Translate a loader failure's module name and its modern or legacy display target."""
+    name, _, target = desc.partition(" (")
+    test_id = LOADER_FAILURE + "." + name
+    if target in (test_id + ")", LOADER_FAILURE + ")") and all(part.isidentifier() for part in name.split(".")):
+        return test_id
+    return None
 
 
 def _short_name(desc):
     """`test_x (pkg.mod.Class.test_x)` → `Class.test_x`; a class or module fixture's (`setUpClass (pkg.mod.Class)`)
     keeps its phase and its whole name; other descriptions stay as they are."""
+    loader_id = _loader_test_id(desc)
+    if loader_id is not None:
+        return _id_short(loader_id)
     match = re.match(r"^(\S+) \(([\w.]+)\)(.*)$", desc)
     if not match:
         return desc
@@ -456,6 +469,9 @@ def _parent_name(desc):
 
 def _module_of(desc):
     """`test_x (pkg.mod.Class.test_x)` → `pkg.mod`, or None."""
+    loader_id = _loader_test_id(desc)
+    if loader_id is not None:
+        return _id_module(loader_id)
     match = re.match(r"^(\S+) \(([\w.]+)\)", desc)
     if not match:
         return None
@@ -622,6 +638,9 @@ def _from_outcomes(records, file, by_module):
 def _test_id(desc, *, parent_only=False):
     """The id unittest gives the test a description names: `test_x (pkg.mod.Class.test_x) (value=2)` →
     `pkg.mod.Class.test_x (value=2)` (before Python 3.11 the parentheses hold `pkg.mod.Class`); None for another."""
+    loader_id = _loader_test_id(desc)
+    if loader_id is not None:
+        return loader_id
     match = re.match(r"^([A-Za-z_]\w*) \(((?:(?:[A-Za-z_]\w*|<locals>)\.)*[A-Za-z_]\w*)\)("
                      + SUBTEST_SUFFIX + r"*)$",
                      desc.split("\n", 1)[0])
@@ -664,7 +683,7 @@ def _qualified_header(desc, active=None):
     if not desc or not HEADER_RE.fullmatch(desc):
         return False
     name, _, target = desc.partition(" (")
-    if name in FIXTURE_NAMES or name == "unittest.case.FunctionTestCase":
+    if name in FIXTURE_NAMES or name == "unittest.case.FunctionTestCase" or _loader_test_id(desc) is not None:
         return True
     target = target[:-1]
     parts = target.split(".")

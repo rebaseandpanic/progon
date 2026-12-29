@@ -8,6 +8,8 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: text-only unittest reports attribute dotted module import failures to the loader test before its failure details arrive. (progon-816)
+
 - Fixed: text-only unittest reports keep distinct custom outcomes after an unfinished custom test when the run count corroborates them. (progon-815)
 
 - Fixed: text-only unittest reports keep later subtests attached to their parent when ellipsis output intervenes. (progon-814)
