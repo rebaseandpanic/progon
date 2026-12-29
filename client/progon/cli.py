@@ -410,18 +410,19 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
         units, unknown, covers = None, set(), {}
     rate, runs = estimate.speed(config.runs_dir, profile.project, profile.kind, basis)
     overhead = 0
+    single_mutant_rate = rate
     max_parts = estimate.AUTO_MAX_PARTS
     refine = getattr(adapter, "refine_split", None)
     if units and refine is not None and not options.get("baseline_without"):
         refined = refine(profile, selection, files, config.runs_dir, wanted, rate, runs)
         if refined:
-            units, rate, runs, refined_basis, overhead = refined
+            units, rate, runs, refined_basis, overhead, single_mutant_rate = refined
             basis = refined_basis or basis
             unknown, covers = set(), {}
             if wanted is not None:
                 max_parts = len(units)
     if (basis == "mutants" and wanted in (None, "auto") and not options.get("no_split")
-            and estimate.setup_leaves_no_room_for_one_mutant(profile.timeout_seconds, overhead, rate)):
+            and estimate.setup_leaves_no_room_for_one_mutant(profile.timeout_seconds, overhead, single_mutant_rate)):
         selection.pop("split_sources_expected", None)
         work = estimate.work_of(units, basis, unknown, covers)
         line = ("warning: running as one: setup takes about %s and leaves too little time for one mutant "

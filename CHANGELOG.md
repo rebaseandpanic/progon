@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: StrykerJS split sizing distributes the projected cost of scheduled tests over the full mutant plan, so uncovered mutants do not inflate the estimate. (progon-796)
 - Fixed: a complete StrykerJS phase timing for a small range can use a broader complete legacy measurement to estimate a larger selection. (progon-795)
 - Fixed: StrykerJS can reuse split history for selected files whose names begin with two dots. (progon-788)
 - Fixed: a small complete StrykerJS phase timing no longer hides a broader legacy timing when the separate reference is partial. (progon-779)

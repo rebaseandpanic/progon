@@ -2154,8 +2154,9 @@ When the planner has a more representative timing sample, a partial run's rate a
 Among separate timings, the planner estimates the remaining share from the sample covering the most mutants,
 then the largest fraction of its plan. A budget projection is ranked by the number of mutants whose
 tests informed it. For older reports that omit this number, the planner uses the pending mutant count.
-The complete plan still supplies mutant locations for splitting, including for literal source names that begin
-with two dots.
+The planner spreads the projected execution time over the full historical census when sizing parts, including
+locations with no test coverage. The per-scheduled-mutant estimate still informs the check that one mutant fits.
+The complete plan supplies mutant locations for splitting, including for literal source names that begin with two dots.
 The early check applies to the command runner, runs without test bail, and plans with one test per mutant
 when no mutation checker can discard work. Use `--no-split` to run a selection as given with a warning
 from available history.

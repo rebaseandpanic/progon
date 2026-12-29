@@ -199,34 +199,40 @@ def _observed_lines(history, local, checksums, requested):
 
 
 def _timing_rank(timing):
-    rate, fraction, size, _ = timing
-    return round(size or 0), fraction, rate
+    return round(timing.size or 0), timing.fraction, timing.rate
 
 
 def _representative_rate(timings, inclusive_timings, overhead, census_size):
-    """Return the estimated seconds per mutant and how many samples informed it."""
+    """Return the census rate, number of supporting samples and estimate for one scheduled mutant."""
     if not timings:
         timings, inclusive_timings = inclusive_timings, []
     if not timings:
-        return None, 0
-    reference_size, reference_fraction, reference = max(map(_timing_rank, timings))
+        return None, 0, None
+    reference_timing = max(timings, key=_timing_rank)
+    reference_size, reference_fraction, reference = _timing_rank(reference_timing)
+    reference_projection = reference_timing.projected_rate
     legacy_references = []
-    for rate, fraction, measured, elapsed in inclusive_timings:
-        size = round(measured or 0)
-        broader_complete = fraction == reference_fraction == 1 and reference_size < census_size
-        if size > reference_size and (fraction > reference_fraction or broader_complete) and elapsed is not None:
+    for timing in inclusive_timings:
+        size = round(timing.size or 0)
+        broader_complete = timing.fraction == reference_fraction == 1 and reference_size < census_size
+        if (size > reference_size and (timing.fraction > reference_fraction or broader_complete)
+                and timing.elapsed is not None):
             # Setup includes preparation before the test stage. Deduct it from
             # whole-run time, then cap the estimate at the original rate so time
             # spent outside the runner cannot inflate the legacy reference.
-            execution_rate = min(rate, (elapsed - overhead) / measured)
+            execution_rate = min(timing.rate, (timing.elapsed - overhead) / timing.size)
             if execution_rate > 0:
-                legacy_references.append((size, fraction, execution_rate))
+                legacy_references.append((size, timing.fraction, execution_rate))
     if legacy_references:
         _, _, reference = max(legacy_references)
+        reference_projection = None
     # Apply a partial report's observed rate to the share it measured. Estimate the
     # rest from a more representative sample if there is one.
-    rate = max(reference + (rate - reference) * fraction for rate, fraction, _, _ in timings)
-    return rate, len(timings) + len(legacy_references)
+    rate, projected_rate = max(
+        (reference + (timing.rate - reference) * timing.fraction,
+         timing.projected_rate or (reference_projection if timing.fraction < 1 else None) or 0)
+        for timing in timings)
+    return rate, len(timings) + len(legacy_references), max(rate, projected_rate)
 
 
 def _line_parts(ranges, weights, capacity, crossing):
@@ -325,14 +331,14 @@ class StrykerJsAdapter(MutationAdapter):
         lines = sum(last - first + 1 for _, first, last in selected)
         if not count:
             return None
-        rate, runs = _representative_rate(timings, inclusive_timings, overhead, count)
+        rate, runs, single_mutant_rate = _representative_rate(timings, inclusive_timings, overhead, count)
         if wanted is None and rate is None:
             return None
         if isinstance(wanted, int):
             parts = wanted
         elif rate is None:
             parts = estimate.AUTO_PARTS_WITHOUT_ESTIMATE
-        elif estimate.setup_leaves_no_room_for_one_mutant(profile.timeout_seconds, overhead, rate):
+        elif estimate.setup_leaves_no_room_for_one_mutant(profile.timeout_seconds, overhead, single_mutant_rate):
             parts = 1
         else:
             need = count * rate / (estimate.mutation_budget(profile.timeout_seconds, overhead) * estimate.AUTO_FILL)
@@ -345,7 +351,7 @@ class StrykerJsAdapter(MutationAdapter):
         if not units:
             return None
         selection["split_sources_expected"] = checksums
-        return units, rate, runs, "mutants", overhead
+        return units, rate, runs, "mutants", overhead, single_mutant_rate
 
     def part_selection(self, selection, targets):
         if any(t not in selection["targets"] for t in targets):

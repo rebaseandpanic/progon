@@ -298,13 +298,14 @@ class PlanTest(unittest.TestCase):
 
     def stryker_history(self, name, source, statuses, elapsed, budget=None, *,
                         options=None, plan_size=None, work_comparable=True, first_line=1, target=None,
-                        test_seconds=None, phase_timing=None, timed_out=False, kind="m", budget_mutants=None):
+                        test_seconds=None, phase_timing=None, timed_out=False, kind="m", budget_mutants=None,
+                        original_timeout=1800):
         source_name = source.name
         path = self.runs / name
         path.mkdir()
         store.write_json(path / "plan.json", {
             "project": "p", "kind": kind, "adapter": "stryker-js", "options": options or {},
-            "timeout_seconds": 1800,
+            "timeout_seconds": original_timeout,
             "selection": {"targets": [target or source_name],
                           "split_sources": {source_name: "%d %d" % posix_cksum(source.read_bytes())}},
         })
@@ -569,7 +570,7 @@ class PlanTest(unittest.TestCase):
 
     def test_stryker_projection_ranks_only_scheduled_work_and_keeps_all_locations(self):
         source = self.root / "large.ts"
-        cases = ((10, 1, 4), (10, 2, 4), (2, None, 4), (10, 0, 2))
+        cases = ((10, 1, 4), (10, 2, 4), (2, None, 4), (10, 0, 1))
         for index, (pending, scheduled, parts) in enumerate(cases):
             with self.subTest(pending=pending, scheduled=scheduled):
                 source.write_text(f"x += {index};\n" * 100)
@@ -594,10 +595,40 @@ class PlanTest(unittest.TestCase):
         files = {"large.ts": source}
         selection = {"targets": ["large.ts"]}
 
-        _, _, runs, _, _ = StrykerJsAdapter().refine_split(
+        _, _, runs, _, _, _ = StrykerJsAdapter().refine_split(
             self.profile, selection, files, self.runs, wanted="auto", rate=None, runs=0)
 
         self.assertEqual(runs, 2)
+
+    def test_stryker_projection_sizes_the_complete_census_using_only_scheduled_work(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 1000)
+        statuses = ["Pending"] * 100 + ["NoCoverage"] * 900
+        self.stryker_history("budget-refusal", source, statuses, 300, budget=(10, 900),
+                             budget_mutants=100, original_timeout=1200)
+
+        # 100 scheduled mutants need 1000 s with 900 s available. The 60% fill
+        # target gives two parts, with all locations still used to partition them.
+        plan = self.stryker_plan(source, 1200)
+        self.assertEqual([work["weight"] for work in plan.works], [500, 500])
+        selected = {target for part in plan.selections for target in part["targets"]}
+        self.assertEqual(selected, {"large.ts:1-500", "large.ts:501-1000"})
+
+    def test_stryker_projection_keeps_one_run_when_a_scheduled_mutant_cannot_fit(self):
+        source = self.root / "large.ts"
+        for remaining in (0, 9):
+            with self.subTest(remaining=remaining):
+                source.write_text(f"x += {remaining};\n" * 100)
+                self.stryker_history(f"refusal-{remaining}", source, ["Pending"] + ["NoCoverage"] * 99,
+                                     300, budget=(10, remaining), budget_mutants=1,
+                                     original_timeout=300 + remaining)
+
+                plan = self.stryker_plan(source, 300 + remaining)
+
+                self.assertFalse(plan.grouped)
+                self.assertEqual(plan.selections[0]["targets"], ["large.ts"])
+                self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
+                self.assertTrue(any("setup" in line and "raise --timeout" in line for line in plan.lines))
 
     def test_stryker_sparse_phase_reference_deducts_setup_from_whole_run_time(self):
         source = self.root / "large.ts"
