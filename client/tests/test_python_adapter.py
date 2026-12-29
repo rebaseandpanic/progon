@@ -206,6 +206,11 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                 report["results"]["tests"] = completed + [incomplete]
                 self.assertEqual(verdict(report), (EXIT_TESTS_FAILED, "NOT GREEN (incomplete tests)"))
 
+    def test_interrupted_stream_without_a_test_header_reports_no_tests(self):
+        test, = parse_stream("PROGON-FILE tests\nStarting the test runner\n", by_module=True)
+
+        self.assertEqual((test["status"], test["rawStatus"]), (model.SKIPPED, "no-tests"))
+
     def test_completed_stream_keeps_legacy_header_shaped_output_with_the_open_test(self):
         stream = ("PROGON-FILE tests\ntest_a (m.A) ... worker (pool.main) ... ok\nok\n"
                   "PROGON-EXIT 0\n")
@@ -1487,7 +1492,7 @@ class UnittestRunnerTest(unittest.TestCase):
         return subprocess.run([sys.executable, str(self.RUNNER)] + args, cwd=str(cwd or root), env=env,
                               capture_output=True, text=True)
 
-    def test_discover_timeout_after_complete_records_keeps_outcomes_and_has_suite_scope(self):
+    def test_discover_interruption_after_complete_records_keeps_outcomes(self):
         root = self.project({"test_example.py": (
             "import unittest\n"
             "class Example(unittest.TestCase):\n"
@@ -1496,15 +1501,20 @@ class UnittestRunnerTest(unittest.TestCase):
         )})
         run = self.run_runner(root, ["discover", "-v"], root / FACTS_FILE)
         self.assertEqual(run.returncode, 0)
-        # A wrapper timeout can arrive after unittest finished, for example during interpreter shutdown.
-        (root / "stream.log").write_text(f"PROGON-FILE .\n{run.stderr}\nPROGON-EXIT 124\n")
+        # A runner can stop after unittest finished but before writing an ordinary exit marker.
+        for marker, scope in (("", None), ("PROGON-EXIT 124\n", "suite")):
+            with self.subTest(marker=marker):
+                (root / "stream.log").write_text(f"PROGON-FILE .\n{run.stderr}\n{marker}")
 
-        passed, timeout = PythonAdapter().collect(root, {"mode": "unittest-discover"}, {})[0]
+                passed, *diagnostics = PythonAdapter().collect(root, {"mode": "unittest-discover"}, {})[0]
 
-        self.assertEqual((passed["status"], passed["extra"]["key"]), (model.PASSED, "test_example.Example.test_ok"))
-        self.assertEqual((timeout["status"], timeout["rawStatus"]), (model.FAILED, "timeout"))
-        self.assertEqual(timeout["extra"]["timeoutScope"], "suite")
-        self.assertNotIn("lastActiveTest", timeout["extra"])
+                self.assertEqual((passed["status"], passed["extra"]["key"]),
+                                 (model.PASSED, "test_example.Example.test_ok"))
+                self.assertEqual([(t["status"], t["rawStatus"]) for t in diagnostics],
+                                 [(model.FAILED, "timeout")] if scope else [])
+                if scope:
+                    self.assertEqual(diagnostics[0]["extra"]["timeoutScope"], scope)
+                    self.assertNotIn("lastActiveTest", diagnostics[0]["extra"])
 
     def test_repeated_file_blocks_use_their_own_records_and_exit(self):
         name = "example_test.py"
