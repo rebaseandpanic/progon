@@ -365,7 +365,8 @@ legacy-shaped description needs a matching class or a failure heading to
 displace it. The timeout omits `lastActiveTest` if the active description
 cannot be normalized.
 While a test is open, `Connecting ... ok` could be output or an appended
-result. A later bare result takes precedence. The next qualified test or a
+result. The same applies when it follows the opening separator on the
+test's own line. A later bare result takes precedence. The next qualified test or a
 `Ran N` count with a missing result can supply enough context to use a
 single candidate outcome for the open test. That outcome has unsure
 identity. A timeout without that context leaves the result unknown.

@@ -165,6 +165,21 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
         self.assertEqual((failed["name"], failed["status"]), ("A.test_a (i=1)", model.FAILED))
         self.assertEqual(failed["extra"]["subtestOf"], "A.test_a")
 
+    def test_result_shaped_opening_output_can_be_overridden_by_a_subtest_or_bare_result(self):
+        prefix = "PROGON-FILE tests\ntest_a (m.A.test_a) ... Connecting ... ok\n"
+        for following, name, status, raw in (
+                ("  test_a (m.A.test_a) (i=1) ... FAIL\n", "A.test_a (i=1)", model.FAILED, "FAIL"),
+                ("FAIL\n", "A.test_a", model.FAILED, "FAIL"),
+                ("", "A.test_a", model.PASSED, "ok")):
+            with self.subTest(following=following):
+                result, = parse_stream(prefix + following + "Ran 1 test in 0.0s\nPROGON-EXIT 0\n", by_module=True)
+
+                self.assertEqual((result["name"], result["status"], result["rawStatus"]), (name, status, raw))
+                if "(i=1)" in name:
+                    self.assertEqual(result["extra"]["subtestOf"], "A.test_a")
+                else:
+                    self.assertTrue(result["extra"]["unsure"])
+
     def test_timeout_keeps_a_possible_appended_result_pending_until_the_next_test(self):
         text = "PROGON-FILE tests\ntest_a (m.C.test_a) ... \nConnecting ... ok\n"
         for following, active, finished in (

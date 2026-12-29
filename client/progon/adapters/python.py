@@ -796,7 +796,16 @@ def parse_stream(text, by_module=False, facts=None):
             stripped = line.strip()
             indented = line.startswith((" ", "\t"))
             match = RESULT_RE.match(stripped)
-            opened = OPEN_RE.match(line) if not match else None
+            opened = OPEN_RE.match(line) if not match or " ... " in match.group("desc") else None
+            opening_candidate = None
+            if match and opened:
+                # The second separator can belong to output of the test after the first.
+                opening = opened.group("desc")
+                if _qualified_header(opening) and _test_id(opening) is not None:
+                    opening_candidate = (opening, match.group("result"), match.group("reason"))
+                    match = None
+                else:
+                    opened = None
             summary = RAN_RE.match(line)
             desc = (match or opened).group("desc") if match or opened else line
             if indented and _is_subtest(desc.strip(), subtest_parent):
@@ -887,6 +896,8 @@ def parse_stream(text, by_module=False, facts=None):
                         desc = header
                 open_desc = desc
                 header = None
+                if opening_candidate and _test_id(desc, parent_only=True) not in failed_subtest_parents:
+                    candidates.append(opening_candidate)
                 continue
             if not summary and not indented and (qualified or HEADER_RE.match(line)):
                 header = line
