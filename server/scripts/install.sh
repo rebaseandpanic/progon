@@ -185,13 +185,17 @@ systemctl --user show --property=Version --value >/dev/null
 name=$(python3 -c 'import hashlib, os, sys; print("progon-gc-" + hashlib.sha256(os.fsencode(os.path.realpath(sys.argv[1]))).hexdigest()[:16])' "$root")
 units=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 mkdir -p "$units"
+gc_mode=--detached
+if python3 "$root/bin/progon-server.pyz" gc --help | grep -Fq -e '--scheduled'; then
+    gc_mode=--scheduled
+fi
 cat > "$units/$name.service" <<UNIT
 [Unit]
 Description=Progon garbage collection for $root
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/env python3 $root/bin/progon-server.pyz gc --protocol 1 --root $root --scheduled
+ExecStart=/usr/bin/env python3 $root/bin/progon-server.pyz gc --protocol 1 --root $root $gc_mode
 UNIT
 cat > "$units/$name.timer" <<UNIT
 [Unit]

@@ -542,6 +542,8 @@ without waiting. Older roots keep the original build fence. Their builds can sti
 defer recovery until a later turn.
 During that wait, the scheduled pass keeps this root's GC lock. It also keeps this root's preparation lock once
 taken, so a newly requested pull, build, commit or load may wait for it.
+While the GC lock is held, a grant that expires after the initial grant scan may continue to occupy quota until
+the next pass. Space shown by `status` may also stay lower until GC refreshes the image-store snapshot.
 If a grant's deferred image ancestry checks exhaust the cleanup turn, `gc` reports the affected grant and
 ancestor image IDs under `build_cache.ancestry_budget_deferred`.
 The classic Docker image store can omit the tag timestamp. A named pull with an absent or changed timestamp stays
@@ -558,9 +560,9 @@ for a read-only observation. Its legacy inventory count is a set of candidates f
 
 ### Rollback
 
-Use the older release's installer during a rollback. A timer from a release with `gc --scheduled` needs the
-older installer's `gc --detached` service command when the restored server predates scheduled GC. If timer setup
-is skipped during rollback, update or disable that timer before restoring the older server.
+Keep timer setup enabled during a rollback. The installer uses `gc --detached` if the server it installs
+predates `gc --scheduled`. If timer setup is skipped, update or disable the existing timer before restoring an
+older server.
 
 A server older than project images (its `acquire` names no `image_build` feature) builds none:
 clients with an `image_build` profile take the VMs that do. Two things the newer server kept stay on
