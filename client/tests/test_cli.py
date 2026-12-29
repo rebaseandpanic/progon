@@ -156,6 +156,12 @@ class ListAndWaitTest(unittest.TestCase):
         run = mutation_run(self.config, "demo-mutation-damaged", None)
         path = run / "report.json"
         report = model.read_report(path)
+        path.rename(run / "old-report.json")
+        code, lines = self.output(cmd_list, [])
+        self.assertEqual(code, 0)
+        without_report = lines[-1].split("  ")
+        self.assertEqual(without_report, [run.name, "mutation", "finished exit=0"])
+
         for field in ("unlisted", "unreadable"):
             with self.subTest(field=field):
                 damaged = dict(report, mutation={"mutants": [], field: 1e99})
@@ -165,8 +171,9 @@ class ListAndWaitTest(unittest.TestCase):
 
                 self.assertEqual(code, 0)
                 self.assertEqual(len(lines), 4)
-                self.assertEqual(lines[-1].split()[:4], [run.name, "mutation", "finished", "exit=0"])
-                self.assertEqual(len(lines[-1].split("  ")), 4)  # includes the report diagnostic
+                with_damaged_report = lines[-1].split("  ")
+                self.assertEqual(with_damaged_report[:3], without_report)
+                self.assertEqual(len(with_damaged_report), 4)  # includes the report diagnostic
                 self.assertEqual(lines[0].split()[:4], ["demo-unit-3", "unit", "exit=0", "GREEN"])
 
     def test_list_leaves_out_a_run_removed_during_its_report_read(self):
