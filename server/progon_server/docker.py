@@ -473,8 +473,8 @@ class Docker:
     def list_volumes(self, label):
         return self._ids(["volume", "ls", "-q", "--filter", "label=" + label])
 
-    def inspect_volume(self, ref):
-        return self._inspect(["volume", "inspect", ref])
+    def inspect_volume(self, ref, stop=None):
+        return self._inspect(["volume", "inspect", ref], stop=stop)
 
     def create_volume(self, name, labels):
         args = ["volume", "create"]

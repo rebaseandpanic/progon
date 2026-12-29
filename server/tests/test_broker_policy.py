@@ -2008,7 +2008,7 @@ class LoadDiskTest(PolicyCase):
         self.native.eviction_docker = self.daemon
         untag = self.daemon.untag_image
 
-        def freeing(tag):  # the root's filesystem gets the image's bytes back
+        def freeing(tag, stop=None):  # the root's filesystem gets the image's bytes back
             size = (self.daemon.images.get(tag) or {}).get("Size", 0)
             done = untag(tag)
             if done:

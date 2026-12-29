@@ -208,22 +208,23 @@ def bind(config, docker, info=None):
     return Store(path, daemon_id)
 
 
-def check_binding(config, docker, info=None):
+def check_binding(config, docker, info=None, *, stop=never):
     """The checks of `bind` that write nothing: (path, daemon_id, anchored, volume) when what is there may serve this
     daemon, else Unusable. The directory, its format and anchor are checked when they are there, the anchor against
     the daemon, and the daemon's volume (None when absent) against the path. `info` is as in `bind`."""
     path = Path(os.path.realpath(configured_path(config)))
-    daemon_id = _daemon_id(docker.daemon_info() if info is None else info)
-    anchored, volume = _check_path_binding(path, docker, daemon_id)
+    options = {} if stop is never else {"stop": stop}
+    daemon_id = _daemon_id(docker.daemon_info(**options) if info is None else info)
+    anchored, volume = _check_path_binding(path, docker, daemon_id, **options)
     return path, daemon_id, anchored, volume
 
 
-def _check_path_binding(path, docker, daemon_id):
+def _check_path_binding(path, docker, daemon_id, **options):
     _check_files(path)
     anchored = os.path.lexists(path / "anchor.json")
     if anchored:
         _check_anchor(path, daemon_id)
-    volume = docker.inspect_volume(VOLUME)
+    volume = docker.inspect_volume(VOLUME, **options)
     if volume is not None:
         _check_volume_labels(volume, path, daemon_id)
     return anchored, volume

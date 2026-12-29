@@ -771,6 +771,111 @@ class ProtectionTest(DiskCase):
                 self.assertEqual(stopped.exception.reason, "cancelled")
                 self.assertEqual(self.keys_left(), [key])
 
+    def test_another_ledger_writer_can_enter_during_docker_inventory_and_removal(self):
+        self.key(1, 4000, 100)
+        writers = []
+
+        def while_docker_waits(operation, *args, **kwargs):
+            with imagestore.attempt(self.bound.path / "ledger.lock", shared=False) as entered:
+                writers.append(entered)
+            return operation(*args, **kwargs)
+
+        inventory, remove = self.docker.image_disk_usage, self.docker.untag_image
+        with mock.patch.object(self.docker, "image_disk_usage",
+                               side_effect=lambda *a, **kw: while_docker_waits(inventory, *a, **kw)), \
+                mock.patch.object(self.docker, "untag_image",
+                                  side_effect=lambda *a, **kw: while_docker_waits(remove, *a, **kw)):
+            report = self.evict(DOCKER_FS, CAPACITY)
+
+        self.assertTrue(report["enough"])
+        self.assertEqual(self.keys_left(), [])
+        self.assertEqual(writers, [True, True])
+
+    def test_a_claim_from_a_legacy_admission_during_inventory_keeps_its_backing(self):
+        first, _ = self.key(1, 4000, 100)
+        second, _ = self.key(2, 4000, 200)
+        gid = "b" * 32
+        root = self.roots[1]
+        store.open_path(root, gid).touch()
+        inventory = self.docker.image_disk_usage
+        published = False
+
+        def late_claim(stop=None):
+            nonlocal published
+            if not published:
+                # The previous server version takes only the ledger when it publishes a claim.
+                with imagestore.attempt(self.bound.path / "ledger.lock", shared=False) as entered:
+                    self.assertTrue(entered)
+                    diskledger.claim(self.bound.path, root, gid, DOCKER_FS, 8000)
+                published = True
+            return inventory(stop=stop)
+
+        with mock.patch.object(self.docker, "image_disk_usage", side_effect=late_claim):
+            report = self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)
+
+        self.assertTrue(published)
+        self.assertFalse(report["enough"])
+        self.assertEqual(self.keys_left(), [first, second])
+
+    def test_a_cancelled_oci_sweep_counts_the_detached_root_and_settles_the_space_already_freed(self):
+        digest = self.external("removing", 0)
+        original = self.blob_files()
+        gid = "a" * 32
+        root = self.roots[0]
+        store.open_path(root, gid).touch()
+        diskledger.claim(self.bound.path, root, gid, STORE_FS, 3000)
+        report = imagedisk.empty_report()
+
+        def free():
+            return 100 * len(original - self.blob_files())
+
+        def stop():
+            return "cancelled" if free() else None
+
+        with self.assertRaises(imagestore.Stopped) as caught:
+            imagedisk.evict(self.bound, self.docker, self.device, STORE_FS, free, 1000, PROJECT,
+                            stop=stop, gid=gid, report=report)
+
+        self.assertEqual(caught.exception.reason, "cancelled")
+        self.assertNotIn("ext:" + digest, imageoci.roots(self.bound))
+        self.assertEqual((report["count"], report["freed_bytes"]), (1, 100))
+        self.assertEqual([claim["bytes"] for claim in diskledger.claims(self.bound.path)], [2900])
+
+    def test_a_cancelled_eviction_does_not_wait_for_a_busy_ledger_to_settle_its_claim(self):
+        self.key(1, 4000, 100)
+        second, _ = self.key(2, 4000, 200)
+        gid = "a" * 32
+        root = self.roots[0]
+        store.open_path(root, gid).touch()
+        diskledger.claim(self.bound.path, root, gid, DOCKER_FS, 4000)
+        remove = self.docker.untag_image
+        report = imagedisk.empty_report()
+        cancelled = False
+
+        with contextlib.ExitStack() as other_writer:
+            def remove_then_cancel(tag, stop=None):
+                nonlocal cancelled
+                removed = remove(tag, stop=stop)
+                other_writer.enter_context(self.bound.ledger_lock())
+                cancelled = True
+                return removed
+
+            def wait(_):
+                self.fail("cancelled eviction waited for the ledger")
+
+            with mock.patch.object(self.docker, "untag_image", side_effect=remove_then_cancel):
+                with self.assertRaises(imagestore.Stopped) as caught:
+                    imagedisk.evict(self.bound, self.docker, self.device, DOCKER_FS, self.free(DOCKER_FS), CAPACITY,
+                                    PROJECT, stop=lambda: "cancelled" if cancelled else None, sleep=wait,
+                                    gid=gid, report=report)
+            self.assertEqual(caught.exception.reason, "cancelled")
+            with imagestore.attempt(self.bound.path / "evict.lock", shared=False) as entered:
+                self.assertTrue(entered)
+
+        self.assertEqual(self.keys_left(), [second])
+        self.assertEqual((report["count"], report["freed_bytes"]), (1, 4000))
+        self.assertEqual([claim["bytes"] for claim in diskledger.claims(self.bound.path)], [4000])
+
     def test_eviction_waits_for_an_oci_writer_at_removal(self):
         digest = self.external("pending", 0)
         free = self.free(STORE_FS)
@@ -785,13 +890,16 @@ class ProtectionTest(DiskCase):
                 return sizes
 
             def stop():
-                clock.advance(0.1)
                 if clock.now >= imagedisk.WATCH_SECONDS:
                     return "fixture_deadline"
 
+            def wait(seconds):
+                clock.advance(seconds)
+                writer.close()
+
             with mock.patch.object(imageoci, "unique_sizes", side_effect=inventory):
                 report = imagedisk.evict(self.bound, self.docker, self.device, STORE_FS, free, target, PROJECT,
-                                         stop=stop, sleep=lambda _: writer.close())
+                                         stop=stop, sleep=wait)
 
         self.assertTrue(report["enough"])
         self.assertEqual(report["count"], 1)
@@ -908,7 +1016,7 @@ class SourceRoomEvictionTest(DiskCase):
         self.bound.path.chmod(0o700)
         imagestore.bind(config, self.docker)
         return SimpleNamespace(config=config, root=self.roots[0], docker=self.docker,
-                               device=lambda _path: STORE_FS, statvfs=statvfs, sleep=quick)
+                               device=lambda _path: STORE_FS, statvfs=statvfs, sleep=quick, monotonic=FakeClock())
 
     def test_source_room_retries_after_an_oci_removal_and_a_transient_docker_lookup_failure(self):
         def statvfs(_path):
@@ -1265,6 +1373,24 @@ class StepsTest(DiskCase):
 
         with mock.patch.object(self.docker, "daemon_info", side_effect=AssertionError("Docker info was consulted")):
             room.require("store", self.bound.path, 0, publish=False)
+
+    def test_an_image_step_with_unverified_backing_refuses_when_eviction_stays_busy(self):
+        self.key(1, 3000, 100)
+        peer, gid = self.roots[1], "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 3000)
+        have = self.free(DOCKER_FS)()
+
+        def wait(_):
+            self.clock[0] += imagedisk.EVICTION_SECONDS
+
+        room = self.room(have - 2000, sleep=wait)
+        with self.bound.evict_lock(shared=False), self.assertRaises(ProgonError) as caught:
+            room.require("docker", self.docker.info["DockerRootDir"], 1000, publish=False)
+
+        self.assertEqual(caught.exception.code, "image_insufficient_disk")
+        self.assertEqual(caught.exception.details["required_bytes"], have + 3000)
+        self.assertEqual(self.keys_left(), [key_of(1)])
 
     def test_watch_does_not_count_folder_backing_before_verifying_the_docker_location(self):
         self.key(1, 4000, 100)

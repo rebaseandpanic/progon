@@ -64,6 +64,8 @@ INVENTORY_FILE = "inventory.json"
 COMPACT_KEEP_SECONDS = 90 * 24 * 3600
 ROOTS_AT_ONCE = 64  # roots `key:<key>` gc removes in one pass of the index, each under its key's flock
 WATCH_SECONDS = 2  # how often a running build, export or import has its filesystems measured
+EVICTION_SECONDS = 120
+EVICTION_TIMEOUT = "eviction_timeout"
 DISK_FULL = "disk_full"  # the stop reason of a step whose filesystem fell below its line
 
 
@@ -88,7 +90,7 @@ def _marker_live(document):
     return isinstance(marker, str) and os.path.exists(marker)
 
 
-def protected(store_path):
+def protected(store_path, stop=imagestore.never):
     """(images, trees) that the live `uses/` records of every root name. `images` holds each record's `images` (a
     final image's id) and its running stage's `inputs`: the digests of external images, the ids of neighbours' key
     images and the names of `oci/` roots (`key:<key>`)."""
@@ -99,6 +101,7 @@ def protected(store_path):
     except FileNotFoundError:
         return images, trees
     for name in names:
+        imagestore.check_stop(stop)
         document = imagestore.read_json(directory / name)
         if not _marker_live(document):
             continue
@@ -259,8 +262,9 @@ def _stop_options(stop):
     return {} if stop is imagestore.never else {"stop": stop}
 
 
-def _estimates(bound, found, guard):
+def _estimates(bound, found, guard, stop=imagestore.never):
     for candidate in found:
+        imagestore.check_stop(stop)
         with _eligible(bound, candidate, guard) as eligible:
             if eligible:
                 yield candidate
@@ -268,10 +272,10 @@ def _estimates(bound, found, guard):
 
 def snapshot(bound, docker, device, now, info=None, stop=imagestore.never, sleep=time.sleep, *, image_directory=None):
     """Write `inventory.json`: per filesystem, the estimate of every candidate nothing protects."""
-    guard = protected(bound.path)
+    guard = protected(bound.path, stop)
     totals = {}
     found = candidates(bound, docker, device, info, stop, sleep, image_directory=image_directory)
-    for candidate in _estimates(bound, found, guard):
+    for candidate in _estimates(bound, found, guard, stop):
         totals[candidate["fs"]] = totals.get(candidate["fs"], 0) + candidate["estimate_bytes"]
     document = {"measured_at": store.iso(now),
                 "filesystems": [{"st_dev": fs, "evictable_bytes": total} for fs, total in sorted(totals.items())]}
@@ -310,43 +314,56 @@ def _pinned_roots(bound, guard):
 
 
 def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestore.never, sleep=time.sleep,
-          info=None, *, report=None, image_directory=None, gid=None, line=None):
+          info=None, *, report=None, image_directory=None, gid=None, line=None, monotonic=time.monotonic):
     """Free the filesystem `fs` until `free()` (its free bytes now) reaches `target_bytes`, or nothing is left to
-    try without using the capacity promised to other grants. An image step adds its `line()` under the ledger
-    lock. Settle the grant's claim there by the bytes freed as measured, even when eviction stops partway.
+    try without using the capacity promised to other grants. Admission holds the eviction lock shared while
+    measuring and publishing new image claims. Only read and settle claims under the ledger lock.
     `keys` names an evicted key only when the grant's project is among the projects of its record."""
     report = empty_report() if report is None else report
     tried = set()
-    with bound.evict_lock(shared=False, stop=stop, sleep=sleep):
-        with bound.ledger_lock(stop=stop, sleep=sleep):
-            required = target_bytes + (line() if line is not None else 0)
-            report["required_bytes"] = required
-            keep = diskledger.other_image_claims(bound.path, fs, gid)
-            try:
-                while free() < required:
-                    imagestore.check_stop(stop)
-                    guard = protected(bound.path)
-                    options = _eviction_options(bound, docker, device, fs, info, stop, sleep, image_directory,
-                                                tried, guard, keep)
-                    if not options:
-                        break
-                    candidate = options[0]
-                    tried.add((candidate["kind"], candidate["name"]))
-                    before = free()
-                    imagestore.check_stop(stop)
-                    with _eligible(bound, candidate, guard) as eligible:
-                        if not eligible or not _remove(bound, docker, candidate, guard, stop, sleep):
+    until = monotonic() + EVICTION_SECONDS
+
+    def cancelled():
+        return stop() or (EVICTION_TIMEOUT if monotonic() >= until else None)
+
+    imagestore.check_stop(cancelled)
+    with bound.evict_lock(shared=False, stop=cancelled, sleep=sleep):
+        imagestore.check_stop(cancelled)
+        required = target_bytes + (line(cancelled) if line is not None else 0)
+        try:
+            while free() < required:
+                imagestore.check_stop(cancelled)
+                with bound.ledger_lock(stop=cancelled, sleep=sleep):
+                    keep = diskledger.other_image_claims(bound.path, fs, gid)
+                guard = protected(bound.path, cancelled)
+                options = _eviction_options(bound, docker, device, fs, info, cancelled, sleep, image_directory,
+                                            tried, guard, keep)
+                if not options:
+                    break
+                candidate = options[0]
+                before = free()
+                imagestore.check_stop(cancelled)
+                with _eligible(bound, candidate, guard) as eligible:
+                    # A server on the previous version can add a claim without holding evict.lock.
+                    with bound.ledger_lock(stop=cancelled, sleep=sleep):
+                        if diskledger.other_image_claims(bound.path, fs, gid) > keep:
                             continue
-                    report["count"] += 1
-                    report["estimate_bytes"] += candidate["estimate_bytes"]
-                    report["freed_bytes"] += max(0, free() - before)
-                    if candidate["kind"] == KEY and project in candidate["projects"]:
-                        report["keys"].append(candidate["name"])
-                imagestore.check_stop(stop)
-                report["enough"] = free() >= required
-            finally:
-                if gid is not None:
+                    tried.add((candidate["kind"], candidate["name"]))
+                    if not eligible or not _remove(bound, docker, candidate, guard, cancelled, sleep):
+                        continue
+                report["count"] += 1
+                report["estimate_bytes"] += candidate["estimate_bytes"]
+                report["freed_bytes"] += max(0, free() - before)
+                if candidate["kind"] == KEY and project in candidate["projects"]:
+                    report["keys"].append(candidate["name"])
+            imagestore.check_stop(cancelled)
+            report["enough"] = free() >= required
+        finally:
+            if gid is not None and report["freed_bytes"]:
+                # Leaving a conservative claim is safe if a stopped eviction cannot get the ledger immediately.
+                with contextlib.suppress(imagestore.Stopped), bound.ledger_lock(stop=cancelled, sleep=sleep):
                     diskledger.settle(bound.path, gid, fs, report["freed_bytes"])
+        imagestore.check_stop(cancelled)
     return report
 
 
@@ -362,7 +379,7 @@ def _eviction_options(bound, docker, device, fs, info, stop, sleep, image_direct
         local = available_options(sorted(_store_candidates(bound, store_fs, records, stop, sleep),
                                          key=_candidate_order))
         # Try the first eligible OCI root. A later one must not jump ahead of a root that only needs more backing.
-        eligible = list(_estimates(bound, local, guard)) if keep else local
+        eligible = list(_estimates(bound, local, guard, stop)) if keep else local
         if eligible and eligible[0]["kind"] != CONTEXT:
             if not keep or _estimated_bytes(eligible) - eligible[0]["estimate_bytes"] >= keep:
                 return eligible[:1]
@@ -374,16 +391,12 @@ def _eviction_options(bound, docker, device, fs, info, stop, sleep, image_direct
                                        require_location=any(candidate["kind"] == CONTEXT for candidate in local))
     keys = _docker_candidates(records, docker, docker_fs, fs, stop)
     options = sorted(local + available_options(keys), key=_candidate_order)
-    return _claim_safe_options(bound, options, guard, keep) if keep else options
+    return _claim_safe_options(bound, options, guard, keep, stop) if keep else options
 
 
-def _claim_safe_options(bound, options, guard, keep):
+def _claim_safe_options(bound, options, guard, keep, stop):
     """Only take a candidate if enough eligible bytes would still back the other grants' claims."""
-    eligible_options = []
-    for candidate in options:
-        with _eligible(bound, candidate, guard) as eligible:
-            if eligible:
-                eligible_options.append(candidate)
+    eligible_options = list(_estimates(bound, options, guard, stop))
     spare = _estimated_bytes(eligible_options) - keep
     return [candidate for candidate in eligible_options if candidate["estimate_bytes"] <= spare]
 
@@ -406,7 +419,7 @@ def evictable(bound, docker, device, fs, info=None, stop=imagestore.never, sleep
               allow_unresolved_docker=False, require_docker_location=False, enough_local_bytes=None):
     """Estimate what eviction could free on `fs`. If local backing reaches `enough_local_bytes`,
     return that estimate without looking for more backing in Docker."""
-    guard = protected(bound.path)
+    guard = protected(bound.path, stop)
     records, found, store_fs = _local_inventory(bound, device, fs, stop, sleep)
     if found and enough_local_bytes is not None:
         local_bytes = _estimated_bytes(_estimates(bound, _local_without_docker(found, records), guard))
@@ -537,12 +550,16 @@ class Room:
                 with self.evicting():
                     evict(self.bound, self.docker, self.device, fs, free, extra, self.project,
                           stop=self.stop, sleep=self.sleep, report=report, image_directory=self.image_directory,
-                          gid=self.gid, line=lambda: self._required(fs, free(), extra, self.stop) - extra)
+                          gid=self.gid, line=lambda stop: self._required(fs, free(), extra, stop) - extra,
+                          monotonic=self.monotonic)
+            except imagestore.Stopped as exc:
+                if exc.reason != EVICTION_TIMEOUT:
+                    raise
             finally:
                 add_eviction(self.evicted, report)
                 if report["count"] and self.on_evict is not None:
                     self.on_evict(report)
-            required = report["required_bytes"]
+            _, required = self._preflight(fs, free, extra)
         if publish or short:
             self.publish()
         have = free()
@@ -554,20 +571,39 @@ class Room:
                                               sleep=self.sleep, image_directory=self.image_directory)}))
 
     def _preflight(self, fs, free, extra):
-        """Check the current backing under the ledger lock, without evicting under it."""
+        with self._checked_space(fs, free, extra) as space:
+            return space
+
+    @contextlib.contextmanager
+    def _checked_space(self, fs, free, extra):
+        """Check the line and let a writer reserve room under the ledger. Measure image backing outside it."""
         with self.bound.ledger_lock(stop=self.stop, sleep=self.sleep):
+            imagestore.check_stop(self.stop)
             have = free()
-            return have, self._required(fs, have, extra, self.stop)
+            line, discount, claims = diskledger.image_step_line(self.bound.path, fs, self.gid, self.floor_bytes,
+                                                              self.lives)
+            if not discount or have >= line + extra + discount:
+                yield have, line + extra
+                return
+        # A writer contending with an eviction can use the full reserve line. It needs the eviction lock
+        # only if it cannot meet that line and needs to make space itself.
+        with imagestore.attempt(self.bound.path / "evict.lock", shared=True) as stable:
+            backing = self._measure_backing(fs, claims, self.stop) if stable else 0
+            with self.bound.ledger_lock(stop=self.stop, sleep=self.sleep):
+                imagestore.check_stop(self.stop)
+                line, discount, claims = diskledger.image_step_line(self.bound.path, fs, self.gid, self.floor_bytes,
+                                                                  self.lives)
+                yield free(), line + extra + min(discount, max(0, claims - backing))
 
     def reserve_folder(self, root, op, path, minimum, preferred):
         """Reserve a window on the image store's filesystem, using the existing ledger's write records."""
         from .broker.context import process_start_ticks
 
         fs = self.device(path)
+        free = lambda: available(self.statvfs, path)  # noqa: E731
         for attempt in range(2):
-            with self.bound.ledger_lock(stop=self.stop, sleep=self.sleep):
-                have = available(self.statvfs, path)
-                line = self._required(fs, have, minimum, self.stop) - minimum
+            with self._checked_space(fs, free, minimum) as (have, required):
+                line = required - minimum
                 if have >= line + minimum:
                     imagestore.check_stop(self.stop)
                     size = min(preferred, have - line)

@@ -65,6 +65,7 @@ EXIT_CODES = {
     "report_unrecorded": EXIT_INFRASTRUCTURE,
     "remove_failed": EXIT_INFRASTRUCTURE,
     "source_store_unavailable": EXIT_INFRASTRUCTURE,
+    "upload_timeout": EXIT_INFRASTRUCTURE,
     "internal_error": EXIT_INFRASTRUCTURE,
 }
 
