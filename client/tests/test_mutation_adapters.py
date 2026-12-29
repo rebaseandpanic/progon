@@ -1911,6 +1911,18 @@ class GomutantsBaselineRerunTest(unittest.TestCase):
                                      ["baseline test run", "TestSaveOnce"])
 
     @unittest.skipUnless(shutil.which("git") or shutil.which("patch"), "comparison needs git or patch")
+    @needs_diagnostic_tools
+    def test_comparison_after_diagnostics_has_no_runner_errors(self):
+        def verify_runner(text, env, directory):
+            result = subprocess.run(["sh", "-c", text], env=env, capture_output=True, timeout=60)
+            stages = (directory / "results/progon/stages.tsv").read_text().splitlines()
+            self.assertIn(["baseline-diagnostic", "ok", "0"], [line.split("\t")[:3] for line in stages])
+            self.assertIn(["baseline", "done", "1"], [line.split("\t")[:3] for line in stages])
+            self.assertEqual(result.stderr, b"")
+
+        self.run_fragment(compare_patch=True, runner=verify_runner)
+
+    @unittest.skipUnless(shutil.which("git") or shutil.which("patch"), "comparison needs git or patch")
     def test_comparison_starts_when_the_tool_already_reported_its_baseline_failure(self):
         argv, _, status, _, directory = self.run_fragment(version="gomutants v0.8.0", compare_patch=True)
 
