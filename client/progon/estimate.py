@@ -214,7 +214,7 @@ def speed(runs_dir, project, kind, basis):
 
 
 def line_history(runs_dir, profile, tool):
-    """Usable location plans, newest first. The caller stops once it has enough coverage and timings."""
+    """One location sample per run of the same kind and options, newest first, or None if unusable."""
     root = Path(runs_dir)
     if not root.is_dir():
         return
@@ -225,45 +225,52 @@ def line_history(runs_dir, profile, tool):
                 continue
             if plan.get("options") is not None and plan["options"] != profile.options:
                 continue
-            report = model.read_report(path / "report.json")
-            mutation = report.get("mutation") or {}
-            mutants = [m for m in model.outcomes(mutation.get("mutants") or []) if m["status"] != "Ignored"]
-            if (not mutants or (model.completeness(mutation) != model.COMPLETE
-                                and mutation.get("plan_size") != len(mutants))
-                    or mutation.get("unreadable") or mutation.get("unlisted")
-                    or mutation.get("work_comparable") is False):
-                continue
-            selection = plan.get("selection") or {}
-            targets = selection.get("targets") or []
-            checksums = selection.get("split_sources")
-            if not targets or not checksums:
-                continue
-            counts = Counter((m["file"], m["location"]["start"]["line"], m["location"]["end"]["line"]) for m in mutants)
-            if any(path == "?" or not first or last < first for path, first, last in counts):
-                continue
-            weighted = _weight_measured(report, plan, {"weight": len(mutants)})
-            setup = mutation.get("mutation_setup_seconds")
-            execution = mutation.get("mutation_execution_seconds")
-            overhead = None
-            if (type(setup) in (int, float) and math.isfinite(setup) and setup >= 0
-                    and type(execution) in (int, float) and math.isfinite(execution) and execution > 0):
-                seconds, overhead = execution, setup
-            else:
-                seconds = report["meta"].get("mutation_test_seconds") or report["meta"].get("seconds")
-            rate = seconds / weighted if weighted and seconds else mutation.get("seconds_per_mutant_estimate")
-            timing = None
-            if rate is not None and math.isfinite(rate) and rate > 0:
-                fraction = weighted / len(mutants) if weighted else 1
-                timing = (rate, fraction)
-            remaining = mutation.get("budget_remaining_seconds")
-            timeout = plan.get("timeout_seconds")
-            if (timing is not None and type(remaining) in (float, int) and type(timeout) is int
-                    and 0 <= remaining < timeout and any(stage.get("cause") == "mutation_budget_exceeded"
-                                                         for stage in report["stages"])):
-                overhead = timeout - remaining
-            yield targets, counts, checksums, timing, overhead
-        except (OSError, ValueError, KeyError, TypeError, ArithmeticError, RecursionError):
+        except (OSError, ValueError, AttributeError, RecursionError):
             continue
+        yield _line_sample(path, plan)
+
+
+def _line_sample(path, plan):
+    try:
+        report = model.read_report(path / "report.json")
+        mutation = report.get("mutation") or {}
+        mutants = [m for m in model.outcomes(mutation.get("mutants") or []) if m["status"] != "Ignored"]
+        if (not mutants or (model.completeness(mutation) != model.COMPLETE
+                            and mutation.get("plan_size") != len(mutants))
+                or mutation.get("unreadable") or mutation.get("unlisted")
+                or mutation.get("work_comparable") is False):
+            return None
+        selection = plan.get("selection") or {}
+        targets = selection.get("targets") or []
+        checksums = selection.get("split_sources")
+        if not targets or not checksums:
+            return None
+        counts = Counter((m["file"], m["location"]["start"]["line"], m["location"]["end"]["line"]) for m in mutants)
+        if any(path == "?" or not first or last < first for path, first, last in counts):
+            return None
+        weighted = _weight_measured(report, plan, {"weight": len(mutants)})
+        setup = mutation.get("mutation_setup_seconds")
+        execution = mutation.get("mutation_execution_seconds")
+        overhead = None
+        if (type(setup) in (int, float) and math.isfinite(setup) and setup >= 0
+                and type(execution) in (int, float) and math.isfinite(execution) and execution > 0):
+            seconds, overhead = execution, setup
+        else:
+            seconds = report["meta"].get("mutation_test_seconds") or report["meta"].get("seconds")
+        rate = seconds / weighted if weighted and seconds else mutation.get("seconds_per_mutant_estimate")
+        timing = None
+        if rate is not None and math.isfinite(rate) and rate > 0:
+            fraction = weighted / len(mutants) if weighted else 1
+            timing = (rate, fraction)
+        remaining = mutation.get("budget_remaining_seconds")
+        timeout = plan.get("timeout_seconds")
+        if (timing is not None and type(remaining) in (float, int) and type(timeout) is int
+                and 0 <= remaining < timeout and any(stage.get("cause") == "mutation_budget_exceeded"
+                                                     for stage in report["stages"])):
+            overhead = timeout - remaining
+        return targets, counts, checksums, timing, overhead
+    except (OSError, ValueError, KeyError, TypeError, ArithmeticError, RecursionError):
+        return None
 
 
 def duration(seconds):

@@ -2862,6 +2862,44 @@ class StrykerJsEventsCase(unittest.TestCase):
 class StrykerJsEventsTest(StrykerJsEventsCase):
     """A run without its JSON report: the event-recorder's events (D1, D3)."""
 
+    def test_interrupted_plan_keeps_timing_when_the_runner_observed_the_stop(self):
+        started = {"started": 1800.5}
+        for timing, marker, changed, expected in (
+            (started, "2000\trunning\n", [], (800, 199.5)),
+            (started, "2000\trunning\n", ["results/progon/stop.txt"], (None, None)),
+            (started, "2000\texited\n", [], (None, None)),
+            (started, "1800\trunning\n", [], (None, None)),
+            (started, None, [], (None, None)),
+            ({"started": 0}, "2000\trunning\n", [], (None, None)),
+            ({"started": True}, "2000\trunning\n", [], (None, None)),
+            ({"started": float("inf")}, "2000\trunning\n", [], (None, None)),
+            ({}, "2000\trunning\n", [], (None, None)),
+            ({"execution": 199.5}, None, [], (800, 199.5)),
+        ):
+            with self.subTest(timing=timing, marker=marker, changed=changed):
+                out, export = self.run_dir("cancel", marker={"changed": changed})
+                (out / "mutation-timing.json").write_text(json.dumps({"setup": 800, **timing}))
+                if marker is not None:
+                    stop = out.parent / "progon" / "stop.txt"
+                    stop.parent.mkdir()
+                    stop.write_text(marker)
+                mutation = self.collect(out, export, dict(SJS_SELECTION, budget_plugins=[]))
+                self.assertEqual(mutation["plan_size"], 27)
+                self.assertEqual((mutation.get("mutation_setup_seconds"), mutation.get("mutation_execution_seconds")),
+                                 expected)
+
+    def test_completed_report_does_not_time_execution_through_a_later_stop(self):
+        out, export = self.run_dir(report=True)
+        (out / "mutation-timing.json").write_text('{"setup": 800, "started": 1800.5}')
+        stop = out.parent / "progon" / "stop.txt"
+        stop.parent.mkdir()
+        stop.write_text("2000\trunning\n")
+
+        mutation = self.collect(out, export, dict(SJS_SELECTION, budget_plugins=[]))
+
+        self.assertNotIn("mutation_setup_seconds", mutation)
+        self.assertNotIn("mutation_execution_seconds", mutation)
+
     def test_interruption_reports_a_late_outcome_without_carrying_it_into_the_retry(self):
         out, export = self.run_dir("cancel", drop=["00025-onMutantTested.json", "00026-onMutantTested.json"])
         results, run_dir = out.parent, out.parent.parent

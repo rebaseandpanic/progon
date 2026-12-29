@@ -297,12 +297,12 @@ class PlanTest(unittest.TestCase):
 
     def stryker_history(self, name, source, statuses, elapsed, budget=None, *,
                         options=None, plan_size=None, work_comparable=True, first_line=1, target=None,
-                        test_seconds=None, phase_timing=None):
+                        test_seconds=None, phase_timing=None, timed_out=False, kind="m"):
         source_name = "large.ts"
         path = self.runs / name
         path.mkdir()
         store.write_json(path / "plan.json", {
-            "project": "p", "kind": "m", "adapter": "stryker-js", "options": options or {},
+            "project": "p", "kind": kind, "adapter": "stryker-js", "options": options or {},
             "timeout_seconds": 1800,
             "selection": {"targets": [target or source_name],
                           "split_sources": {source_name: "%d %d" % posix_cksum(source.read_bytes())}},
@@ -328,7 +328,8 @@ class PlanTest(unittest.TestCase):
             report["mutation"].update(seconds_per_mutant_estimate=rate, budget_remaining_seconds=remaining)
             report["stages"].append(dict(model.new_stage("test", "fail"), cause="mutation_budget_exceeded"))
         elif partial:
-            report["stages"].append(dict(model.new_stage("test", "fail"), cancelled=True))
+            stopped = "timeout" if timed_out else "cancelled"
+            report["stages"].append(dict(model.new_stage("test", "fail"), **{stopped: True}))
         model.write_report(path / "report.json", report)
 
     def stryker_plan(self, source, timeout, split="auto", *, targets=None, **options):
@@ -398,6 +399,68 @@ class PlanTest(unittest.TestCase):
         plan = self.stryker_plan(source, 1800)
         self.assertEqual(len(plan.selections), 3)
 
+    def test_stryker_retry_uses_the_execution_rate_of_a_timed_out_part(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("a-refusal", source, ["Pending"] * 10, 800, budget=(105, 1000))
+
+        self.assertEqual(len(self.stryker_plan(source, 1800).selections), 2)
+
+        # Five results took 1000 s with 800 s setup. The partial rate of 200 s per mutant
+        # applies to half the work, and the previous 105 s per mutant estimates the rest.
+        self.stryker_history("b-timed-out", source, ["Killed"] * 5 + ["Pending"] * 5, 1800,
+                             phase_timing=(800, 1000), timed_out=True)
+        self.assertEqual(len(self.stryker_plan(source, 1800).selections), 3)
+
+    def test_stryker_retry_prefers_separate_timing_behind_five_legacy_runs(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        for index in range(5):
+            self.stryker_history(f"z-legacy-{index}", source, ["Killed"] * 10, 3000)
+        self.assertEqual(len(self.stryker_plan(source, 1800).selections), 3)
+
+        self.stryker_history("a-refusal", source, ["Pending"] * 10, 800, budget=(105, 1000))
+
+        plan = self.stryker_plan(source, 1800)
+        self.assertEqual([work["weight"] for work in plan.works], [5, 5])
+
+    def test_stryker_retry_looks_past_unrelated_runs_to_find_separate_timings(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("p-m-20261229-000002-acde", source, ["Killed"] * 10, 3000)
+        self.stryker_history("p-m-20261229-000001-acde", source, ["Pending"] * 10, 800, budget=(105, 1000))
+        for index in range(50):
+            self.stryker_history(f"p-unit-{index}", source, ["Killed"] * 10, 200, kind="unit")
+
+        plan = self.stryker_plan(source, 1800)
+        self.assertEqual([work["weight"] for work in plan.works], [5, 5])
+
+    def test_stryker_retry_bounds_the_search_for_separate_timings_with_a_known_census(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        for index in range(5):
+            self.stryker_history(f"z-legacy-{index}", source, ["Killed"] * 10, 3000)
+        self.stryker_history("y-sixth-legacy", source, ["Killed"] * 10, 60_000)
+        for index in range(43):
+            self.stryker_history(f"b-incomplete-{index}", source, ["Pending"], 10, plan_size=2)
+        self.stryker_history("a-phase-timing", source, ["Pending"] * 10, 800, budget=(105, 1000))
+
+        plan = self.stryker_plan(source, 1800)
+        self.assertEqual([work["weight"] for work in plan.works], [5, 5])
+
+        self.stryker_history("b-incomplete-extra", source, ["Pending"], 10, plan_size=2)
+        self.assertEqual(len(self.stryker_plan(source, 1800).selections), 3)
+
+    def test_stryker_retry_can_fill_its_legacy_fallback_past_the_search_window(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("z-recent-legacy", source, ["Killed"] * 10, 300)
+        for index in range(49):
+            self.stryker_history(f"b-incomplete-{index}", source, ["Pending"], 10, plan_size=2)
+        self.stryker_history("a-older-legacy", source, ["Killed"] * 10, 3000)
+
+        self.assertEqual(len(self.stryker_plan(source, 1800).selections), 3)
+
     def test_stryker_reuses_setup_when_the_previous_run_had_no_remaining_budget(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)
@@ -432,6 +495,34 @@ class PlanTest(unittest.TestCase):
 
         manual = self.stryker_plan(source, 600, split=2)
         self.assertEqual([work["weight"] for work in manual.works], [5, 5])
+
+    def test_stryker_auto_distinguishes_unmeasured_setup_from_a_fractional_observation(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        mutants = ["Killed"] * 10
+        self.stryker_history("a-legacy", source, mutants, 1050)
+
+        # A legacy rate of 105 s per mutant still uses the normal split fallback at a 100 s timeout.
+        legacy = self.stryker_plan(source, 100)
+        self.assertEqual([work["weight"] for work in legacy.works], [1] * 10)
+
+        # With measured setup, 99.75 s per mutant cannot fit into the 99.5 s remaining.
+        self.stryker_history("b-timed", source, mutants, 998, phase_timing=(0.5, 997.5))
+        timed = self.stryker_plan(source, 100)
+        self.assertFalse(timed.grouped)
+        self.assertEqual(timed.works, [{"weight": 10, "basis": "mutants"}])
+
+    def test_stryker_implicit_split_keeps_a_one_part_estimate_as_a_plain_run(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 2)
+        # Both mutants together exceed the actual 0.25 s remaining, but the one-second
+        # planning floor still gives a one-part estimate. Do not start a one-part group.
+        self.stryker_history("timed", source, ["Killed"] * 2, 101, phase_timing=(99.75, 0.375))
+
+        plan = self.stryker_plan(source, 100, split=None)
+
+        self.assertFalse(plan.grouped)
+        self.assertEqual([part["targets"] for part in plan.selections], [["large.ts"]])
 
     def test_stryker_auto_caps_parts_when_their_shared_setup_would_dominate(self):
         source = self.root / "large.ts"
@@ -480,6 +571,38 @@ class PlanTest(unittest.TestCase):
             with self.subTest(case=case):
                 self.stryker_history("z-%d" % index, source, ["Pending"], 800,
                                      budget=(400, 1000), **history_options)
+                plan = self.stryker_plan(source, 1800)
+                self.assertEqual([work["weight"] for work in plan.works], [5, 5])
+
+    def test_stryker_auto_uses_valid_fractional_execution_or_the_legacy_stage_time(self):
+        source = self.root / "large.ts"
+        for index, (setup, execution, parts) in enumerate((
+            (-0.5, 0.5, 3),
+            (0, 0.5, 1),
+            (80, 0, 3),
+            (80, -1, 3),
+            (80, "0.5", 3),
+        )):
+            with self.subTest(setup=setup, execution=execution):
+                # Each example is a distinct source revision with ten mutants. A 140 s legacy
+                # test stage needs three runs at a 60 s target per part. A 0.5 s execution fits in one.
+                source.write_text(f"x += {index};\n" * 10)
+                self.stryker_history(f"sample-{index}", source, ["Killed"] * 10, 3000, test_seconds=140,
+                                     phase_timing=(setup, execution))
+
+                plan = self.stryker_plan(source, 100)
+                self.assertEqual(len(plan.selections), parts)
+                self.assertEqual(sum(work["weight"] for work in plan.works), 10)
+
+    def test_stryker_auto_ignores_invalid_rates_from_saved_budget_refusals(self):
+        source = self.root / "large.ts"
+        for index, rate in enumerate((-1, 0, float("inf"))):
+            with self.subTest(rate=rate):
+                source.write_text(f"x += {index};\n" * 10)
+                pending = ["Pending"] * 10
+                self.stryker_history(f"a-refusal-{index}", source, pending, 800, budget=(105, 1000))
+                self.stryker_history(f"z-bad-rate-{index}", source, pending, 1800, budget=(rate, 0))
+
                 plan = self.stryker_plan(source, 1800)
                 self.assertEqual([work["weight"] for work in plan.works], [5, 5])
 

@@ -1639,6 +1639,50 @@
       "run": "client-mutation-20261228-203307-7497-p1"
     },
     {
+      "date": "2026-12-29T03:01:22Z",
+      "digest": "sha256:edfd6f63228e4e118de20d80b69cfc0e9240ff2d87d882c987df5dc4b8b41674",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:87c88e987f697b495989efd4bf32901c436f91ac5ff068d331642e3ebded68e7",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            if not (type(started) in (float, int) and math.isfinite(started) and started > 0):",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 10,
+            "whole_lines": true
+          },
+          "replacement": "            if not (type(started) in (float, int) and math.isfinite(started) and started > 1):",
+          "scope": "progon.adapters.stryker_js.x_read_timing",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "redfd6f63228e4e118de20d80b69cfc0e9240ff2d87d882c987df5dc4b8b41674",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 776,
+        "mutator": "mutmut",
+        "replacement": "            if not (type(started) in (float, int) and math.isfinite(started) and started > 1):",
+        "source": "            if not (type(started) in (float, int) and math.isfinite(started) and started > 0):"
+      },
+      "reason": "The reporter writes an absolute Unix timestamp from Date.now(). Valid start timestamps of supported runs are later than the first second of the Unix epoch, so either bound admits the same observations.",
+      "run": "client-mutation-20261229-022055-7e87-p3"
+    },
+    {
       "date": "2026-12-25T15:47:18Z",
       "digest": "sha256:3e8cfe5d886f58913e5de2f1d2be61189c83cbdfbedc5d8646d95fea0620101b",
       "fingerprint": {
@@ -4481,6 +4525,138 @@
       },
       "reason": "POSIX kill treats symbolic signal names case-insensitively. Both spellings send SIGKILL to the same group or PID.",
       "run": "client-mutation-20261228-203507-32b2-p5"
+    },
+    {
+      "date": "2026-12-29T02:54:21Z",
+      "digest": "sha256:7c6f943fd7ecca71a52104c61e99a64ac84b64ef637e168ec8fe6c66bbebdba2",
+      "fingerprint": {
+        "file": "progon/script.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:903e3eea55f32d8ea22f5d2c7f560dd088ba4f0a72d17d9a8d62a90c73cc2a81",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            content.rstrip(\"\\n\"),",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 19,
+            "whole_lines": true
+          },
+          "replacement": "            content.lstrip(\"\\n\"),",
+          "scope": "progon.script.x__progress_function",
+          "tree": "progon/script.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/script.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r7c6f943fd7ecca71a52104c61e99a64ac84b64ef637e168ec8fe6c66bbebdba2",
+      "readable": {
+        "file": "progon/script.py",
+        "line": 1032,
+        "mutator": "mutmut",
+        "replacement": "            content.lstrip(\"\\n\"),",
+        "source": "            content.rstrip(\"\\n\"),"
+      },
+      "reason": "The fixed JavaScript clock resource has no leading newline. This variant adds only one blank line at the end of the generated module, leaving shell and Node behavior unchanged.",
+      "run": "client-mutation-20261229-020932-401d"
+    },
+    {
+      "date": "2026-12-29T02:54:16Z",
+      "digest": "sha256:86250cb85175ae73aa38007dec97c6f13241d0801f0899e5561304a0e0072b6e",
+      "fingerprint": {
+        "file": "progon/script.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:903e3eea55f32d8ea22f5d2c7f560dd088ba4f0a72d17d9a8d62a90c73cc2a81",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            content.rstrip(\"\\n\"),",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 19,
+            "whole_lines": true
+          },
+          "replacement": "            content.rstrip(None),",
+          "scope": "progon.script.x__progress_function",
+          "tree": "progon/script.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/script.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r86250cb85175ae73aa38007dec97c6f13241d0801f0899e5561304a0e0072b6e",
+      "readable": {
+        "file": "progon/script.py",
+        "line": 1032,
+        "mutator": "mutmut",
+        "replacement": "            content.rstrip(None),",
+        "source": "            content.rstrip(\"\\n\"),"
+      },
+      "reason": "The fixed JavaScript clock resource ends in a closing brace and one newline. Both variants remove just that newline, preserving the embedded program.",
+      "run": "client-mutation-20261229-020932-401d"
+    },
+    {
+      "date": "2026-12-29T02:54:16Z",
+      "digest": "sha256:beba6713c851be69326e6b7e55858a420d8e574bf59ced9e583773f105edbc5a",
+      "fingerprint": {
+        "file": "progon/script.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:903e3eea55f32d8ea22f5d2c7f560dd088ba4f0a72d17d9a8d62a90c73cc2a81",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            content.rstrip(\"\\n\"),",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 19,
+            "whole_lines": true
+          },
+          "replacement": "            content.rstrip(\"XX\\nXX\"),",
+          "scope": "progon.script.x__progress_function",
+          "tree": "progon/script.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/script.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rbeba6713c851be69326e6b7e55858a420d8e574bf59ced9e583773f105edbc5a",
+      "readable": {
+        "file": "progon/script.py",
+        "line": 1032,
+        "mutator": "mutmut",
+        "replacement": "            content.rstrip(\"XX\\nXX\"),",
+        "source": "            content.rstrip(\"\\n\"),"
+      },
+      "reason": "The fixed JavaScript clock resource ends in a closing brace and one newline. Both variants remove just that newline, preserving the embedded program.",
+      "run": "client-mutation-20261229-020932-401d"
     },
     {
       "date": "2026-12-08T17:13:14Z",
