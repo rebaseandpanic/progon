@@ -60,6 +60,8 @@ only to give the build cache on it back (below):
   (protocol.md §2 "Build cache"); nor can it once the server process of that build has died.
   `gc` records each root in `roots.json` after validating the shared image store against its Docker daemon. Legacy cleanup
   checks those roots' cache and job records before removing a dangling image based on the grant label.
+  In the `gc` report, `build_cache.skipped = builds_running` means a build holds the lock.
+  `build_lock_unavailable` means the store or lock could not be verified or opened.
 
 The steps of a project image's stage (`image_build`) measure each filesystem they write,
 the image store's and the one Docker keeps its images on, separate or not. That is `DockerRootDir`, or
@@ -507,15 +509,22 @@ host, enable lingering for the SSH user as in §2 and re-run the installer if th
 identify its timer from the service's command and run `systemctl --user disable --now <unit>.timer`. Set
 `PROGON_INSTALL_GC_TIMER=0` on future installs to skip setting it up again.
 
-A pull keeps its original image ID and digest. Progon records ownership only when it observes a new ID from
-its pull, with the exact repository references and Docker's tag timestamp when available. Build outputs carry
+A pull keeps its original image ID and digest. Progon first records ownership when it observes a new ID from
+its pull, with the exact repository references and Docker's tag timestamp when available. When refreshing the same
+image, Progon can extend this record with the digest reported by its pull if the previous references and timestamp
+match its ownership proof and the inventory contains the image ID. If the inventory is unavailable but the daemon
+identity is verified, a successful refresh can advance the timestamp when the ID and every proven reference stay
+the same. Build outputs carry
 a root label. Classic grant-private builds also carry a grant label. The periodic collector checks age and
 available space on the Docker image filesystem, starting with the
 oldest eligible image. It defers a turn while a registered root has a live or closing grant. Images used by
 stopped containers, images with extra references and images of unproven origin are retained. The legacy recovery
 pass also removes proven dangling grant build steps using retained history and the original creation command.
-When Docker omits the tag timestamp, a recorded pull retains its named image because the same ID could have been
-pulled again by another client.
+The classic Docker image store can omit the tag timestamp. A named pull with an absent or changed timestamp stays
+because another client could have pulled the same ID and name again. `owned_images.retained_unproven_pull` in `gc`
+and `gc --dry-run` counts images this check alone kept in that pass, when the count is nonzero.
+Reusing a derived BuildKit image can restore a missing usage mark when its labels match the deriving root and
+the expected base image.
 
 Progon inspects the image immediately before unforced removal by ID with `--no-prune`; an external Docker
 client can still lose a single tag it adds between those operations. Operators who need the periodic collector

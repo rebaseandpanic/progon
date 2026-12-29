@@ -3,8 +3,10 @@
 import json
 import os
 import shutil
+import socket
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -119,6 +121,14 @@ class CopyTest(unittest.TestCase):
 
 
 class ImageRemovalTest(unittest.TestCase):
+    def test_a_host_pull_returns_the_registry_reply_for_the_requested_platform(self):
+        reply = b"Digest: sha256:" + b"a" * 64 + b"\n"
+        with mock.patch("subprocess.run", return_value=completed(0, stdout=reply)) as run:
+            self.assertEqual(Docker().pull("example.test/project:latest", "linux/arm64", 19), reply)
+        self.assertEqual(run.call_args.args[0],
+                         ["docker", "pull", "--platform", "linux/arm64", "example.test/project:latest"])
+        self.assertEqual(run.call_args.kwargs["timeout"], 19)
+
     def test_disk_usage_names_the_tags_and_unique_bytes_of_each_image(self):
         used_id = "sha256:" + "d" * 64
         unused_id = "sha256:" + "e" * 64
@@ -144,6 +154,30 @@ class ImageRemovalTest(unittest.TestCase):
         self.assertEqual(run.call_args.args[0], ["docker", "image", "ls", "-q", "--no-trunc", "--filter", "dangling=true",
                                                  "--filter", "label=progon.grant=g", "--filter", "label=progon.owner=alice"])
 
+    def test_the_image_inventory_lists_every_image_without_truncating_ids(self):
+        tagged, untagged = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+        reply = ("%s\n%s\n%s\n" % (tagged, untagged, tagged)).encode()
+        with mock.patch("subprocess.run", return_value=completed(0, stdout=reply)) as run:
+            self.assertEqual(Docker().image_ids(), {tagged, untagged})
+        self.assertEqual(run.call_args.args[0], ["docker", "image", "ls", "--all", "--quiet", "--no-trunc"])
+
+    def test_the_container_inventory_counts_images_used_by_stopped_containers(self):
+        running, stopped = "sha256:" + "a" * 64, "sha256:" + "b" * 64
+        rows = [{"ImageID": running, "State": "running"}, {"ImageID": stopped, "State": "exited"}]
+        with mock.patch("progon_server.docker.DockerClient") as client:
+            request = client.return_value.json
+            request.return_value = rows
+            self.assertEqual(Docker().container_image_ids(), {running, stopped})
+        request.assert_called_once_with("GET", "/containers/json?all=1")
+
+    def test_the_container_inventory_refuses_rows_without_an_image_id(self):
+        for invalid in ({}, {"ImageID": 3}, None):
+            with self.subTest(invalid=invalid), mock.patch("progon_server.docker.DockerClient") as client:
+                client.return_value.json.return_value = [{"ImageID": "sha256:" + "a" * 64}, invalid]
+                with self.assertRaises(ProgonError) as failed:
+                    Docker().container_image_ids()
+                self.assertEqual(failed.exception.code, "docker_error")
+
     def test_recovery_inventory_asks_for_dangling_images_with_the_grant_label(self):
         images = [{"Id": "sha256:" + "d" * 64, "Labels": {"progon.grant": "g"}, "Created": 42}]
         with mock.patch("progon_server.docker.DockerClient") as client:
@@ -155,6 +189,47 @@ class ImageRemovalTest(unittest.TestCase):
         self.assertEqual((method, path.path), ("GET", "/images/json"))
         self.assertEqual(json.loads(parse_qs(path.query)["filters"][0]),
                          {"dangling": ["true"], "label": ["progon.grant"]})
+
+    def test_the_owned_image_inventory_queries_docker_for_the_root_label(self):
+        label = "progon.image.root=1234567890abcdef"
+        images = [{"Id": "sha256:" + "e" * 64, "Created": 42}]
+        with mock.patch("progon_server.docker.DockerClient") as client:
+            request = client.return_value.json
+            request.return_value = images
+            self.assertEqual(Docker().labelled_image_summaries(label, lambda: None), images)
+            method, url = request.call_args.args
+        path = urlsplit(url)
+        self.assertEqual((method, path.path), ("GET", "/images/json"))
+        query = parse_qs(path.query)
+        self.assertEqual(query["all"], ["1"])
+        self.assertEqual(json.loads(query["filters"][0]), {"label": [label]})
+
+    def test_the_owned_image_inventory_stops_before_querying_docker(self):
+        with mock.patch("progon_server.docker.DockerClient") as client, self.assertRaises(Stopped) as stopped:
+            Docker().labelled_image_summaries("progon.image.root", lambda: "budget")
+        self.assertEqual(stopped.exception.reason, "budget")
+        client.assert_not_called()
+
+    def test_the_owned_image_inventory_interrupts_a_socket_waiting_for_a_reply(self):
+        deadline = threading.Event()
+        shutdown = threading.Event()
+        connection = mock.Mock()
+        connection.sock.shutdown.side_effect = lambda _: shutdown.set()
+
+        def wait_for_reply(method, url, *, opened=None):
+            if opened is not None:
+                opened(connection)
+            deadline.set()
+            self.assertTrue(shutdown.wait(10))
+            raise OSError("the response stream was interrupted")
+
+        with mock.patch("progon_server.docker.DockerClient") as client:
+            client.return_value.json.side_effect = wait_for_reply
+            with self.assertRaises(Stopped) as stopped:
+                Docker().labelled_image_summaries("progon.image.root",
+                                                  lambda: "budget" if deadline.is_set() else None)
+        self.assertEqual(stopped.exception.reason, "budget")
+        connection.sock.shutdown.assert_called_once_with(socket.SHUT_RDWR)
 
     def test_recovery_reads_the_newest_image_history_command_or_skips_absent_images(self):
         image_id = "sha256:" + "e" * 64

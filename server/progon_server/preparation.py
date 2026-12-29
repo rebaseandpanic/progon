@@ -687,8 +687,8 @@ def _make_record_room(root, native):
             buildcache.reclaim(root, docker, enough=lambda: time.monotonic() >= until)
 
 
-def _builds_lock_path(root, docker, *, protecting_build=False):
-    """`builds.lock` of the image store the daemon's roots share, or None when the root has none to use."""
+def _builds_lock_path(root, docker):
+    """The classic builder's best-effort shared lock, including when Docker cannot verify the binding."""
     from progon_server import config, diskledger
     from progon_server.errors import ProgonError
     try:
@@ -699,8 +699,6 @@ def _builds_lock_path(root, docker, *, protecting_build=False):
         try:
             path, _ = diskledger.verified_store(conf, docker)
         except ProgonError:
-            if not protecting_build:
-                raise
             path = diskledger.store_path(conf)  # take the shared lock without consulting or changing the ledger
     except (OSError, ValueError):
         return None
@@ -714,7 +712,7 @@ def _reusing_steps(root, grant, docker):
     removal runs, checking that the grant is still open. A lock file that cannot be made does not stop a build."""
     from progon_server import imagestore
     with contextlib.ExitStack() as stack:
-        path = _builds_lock_path(root, docker, protecting_build=True)
+        path = _builds_lock_path(root, docker)
         if path is not None:
             with contextlib.suppress(OSError):
                 stack.enter_context(imagestore.hold(path, shared=True, stop=lambda: _require_active(root, grant)))
@@ -723,21 +721,34 @@ def _reusing_steps(root, grant, docker):
 
 @contextlib.contextmanager
 def no_build_reuses_steps(root, docker=None):
-    """Yields whether no classic build of any root on the daemon runs (tried once, never waited for); none starts
-    until the end of the block. True as well when the roots share no lock (_builds_lock_path)."""
-    from progon_server import imagestore
+    """Yield whether classic build steps can be reclaimed under the shared store's build lock."""
+    with build_lock_blocker(root, docker) as blocker:
+        yield blocker is None
+
+
+@contextlib.contextmanager
+def build_lock_blocker(root, docker=None):
+    """Yield the reason cleanup must defer, or None while holding the exclusive build lock.
+
+    Try once without waiting. A root without a store and a daemon without a binding have no lock to take.
+    """
+    from progon_server import config, imagestore
     from progon_server.errors import ProgonError
     with contextlib.ExitStack() as stack:
         try:
-            path = _builds_lock_path(root, docker)
-        except ProgonError:
-            yield False  # an unanswered binding check cannot authorize cache removal
-            return
-        free = True
-        if path is not None:
-            with contextlib.suppress(OSError):
-                free = stack.enter_context(imagestore.attempt(path, shared=False))
-        yield free
+            conf = config.load(root)
+            try:
+                path = (imagestore.check_files(conf) if docker is None else imagestore.check_binding(conf, docker)[0])
+            except imagestore.Unusable as exc:
+                no_store = (exc.details.get("cause") == "no_home"
+                            and docker is not None and docker.inspect_volume(imagestore.VOLUME) is None)
+                blocker = None if no_store else "build_lock_unavailable"
+            else:
+                held = stack.enter_context(imagestore.attempt(path / "builds.lock", shared=False))
+                blocker = None if held else "builds_running"
+        except (ProgonError, OSError, ValueError):
+            blocker = "build_lock_unavailable"
+        yield blocker
 
 
 def cleanup_fence(root, gid, *, ticks_of=process_start_ticks):
@@ -1314,11 +1325,15 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
                     raise PreparationError("image_pull_failed", "Image is absent after a successful pull",
                                            EXIT_INFRASTRUCTURE, details={"reason": "absent_after_pull"})
                 image_id = _checked_identity(image_object)
+                manifest_ref = None
                 if pinned:
                     digest = _digest_of(image_object, reference, True, {})
                     refreshed = False
                 else:
-                    digest = repo_digest(image_object, reference, _pull_manifest(stdout))
+                    manifest = _pull_manifest(stdout)
+                    digest = repo_digest(image_object, reference, manifest)
+                    if manifest and digest and digest.rsplit("@", 1)[1] == manifest:
+                        manifest_ref = digest
                     # newer: another image, or another manifest of the same one
                     before = _digest_of(before_object, reference, False, record) if before_object else None
                     refreshed = previous is not None and (previous != image_id or bool(
@@ -1328,7 +1343,8 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
                     _write_check(root, record)
                 if b"Status: Downloaded newer image for " in stdout:
                     imageownership.note_pull(cache, root, image_object, reference, digest, previous_ids, clock())
-                imageownership.note_use(cache, image_object, clock(), previous=before_object)
+                imageownership.note_use(cache, image_object, clock(), previous=before_object,
+                                        before=previous_ids, manifest_ref=manifest_ref)
                 job.update(state="succeeded", image_id=image_id, refreshed=refreshed)
                 return _reply(image_id, previous is None or refreshed, refreshed, digest,
                               None if pinned else record["checked_at"])

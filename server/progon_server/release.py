@@ -1372,8 +1372,8 @@ def _gc_image_store(ctx, now):
 def _gc_build_cache(ctx, now, left=()):
     """The root's build cache (buildcache), with what the releases of the grants `left` could not remove: its images unused for `build_cache_keep_seconds` removed, children first,
     at most GC_AT_ONCE in a pass and none started later than GC_SECONDS, under the preparation flock taken without
-    waiting: {removed, kept}, or {skipped: preparation_busy} while a preparation holds it, {skipped: builds_running}
-    while a build of another root on the daemon runs, or {error} when the daemon does not answer."""
+    waiting: {removed, kept}, {skipped} when a cleanup lock is busy or unavailable,
+    or {error} when the daemon does not answer."""
     until = ctx.monotonic() + buildcache.GC_SECONDS
     enough = lambda: ctx.monotonic() >= until
     try:
@@ -1426,9 +1426,9 @@ def _reclaim_old_cache(ctx, now, enough):
         return {"removed": 0, "kept": 0}
     if ctx.config.image_gc_mode == "dry-run":
         return {"skipped": "dry_run", "kept": len(entries)}
-    with preparation.no_build_reuses_steps(ctx.root, ctx.docker) as free_of_builds:
-        if not free_of_builds:
-            return {"skipped": "builds_running"}
+    with preparation.build_lock_blocker(ctx.root, ctx.docker) as blocker:
+        if blocker is not None:
+            return {"skipped": blocker}
         return buildcache.reclaim(ctx.root, ctx.docker, limit=buildcache.GC_AT_ONCE,
                                   unused_before=now - ctx.config.build_cache_keep_seconds, enough=enough)
 

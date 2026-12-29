@@ -17,7 +17,7 @@ from progon_server import buildcache, preparation, store
 from progon_server.broker.errors import BrokerError
 from progon_server.errors import ProgonError
 from tests.broker_fakes import GID, FakeNative, image_id, make_root, remove_root, tar_bytes, write_grant
-from tests.support import START, FakeClock, FakeDocker, Site, host_sample
+from tests.support import SERVER_TOML, START, FakeClock, FakeDocker, Site, failing_open, host_sample
 
 GIB = 1024 ** 3
 
@@ -622,19 +622,86 @@ class OtherRootTest(unittest.TestCase):
                                         lambda: 0, 1)
         return sorted(buildcache.read(self.reclaiming))
 
-    def test_no_step_goes_while_a_build_of_another_root_runs(self):
+    def while_peer_builds(self, action):
         from progon_server import config, imagestore
+
         imagestore.bind(config.load(self.building), self.docker)
         native = FakeNative()
         native.eviction_docker = self.docker
-        during = []
-        native.during_native = lambda: during.append(self.reclaim())
+        native.during_native = action
         grant = write_grant(self.building, cpu=4, memory_mib=4096, disk_mib=1024)
         preparation.build(self.building, grant, tar_bytes([("Dockerfile", "file", b"FROM python:3\n")]),
                           preparation.parse_build_query({}), native=native, caps=lambda: (1.0, 512 * 1024 * 1024),
                           network="pg-net", on_output=lambda chunk: None)
-        self.assertEqual(during, [[image_id("6")]])
+
+    def test_no_step_goes_while_a_build_of_another_root_runs(self):
+        self.while_peer_builds(lambda: self.assertEqual(self.reclaim(), [image_id("6")]))
         self.assertEqual(self.reclaim(), [])  # the build ended
+
+    def test_a_peer_build_is_protected_when_the_builds_lock_cannot_be_opened(self):
+        def while_building():
+            target = self.building / "image-store" / "builds.lock"
+            open_file = os.open
+
+            def unavailable_lock(path, *args, **kwargs):
+                if path == target:
+                    raise PermissionError(errno.EACCES, "lock unavailable")
+                return open_file(path, *args, **kwargs)
+
+            with mock.patch.object(os, "open", unavailable_lock):
+                kept = self.reclaim()
+            self.assertEqual(kept, [image_id("6")])
+
+        self.while_peer_builds(while_building)
+        self.assertEqual(self.reclaim(), [])
+
+    def test_a_peer_build_is_protected_when_the_configuration_cannot_be_read(self):
+        from progon_server import config
+
+        def while_building():
+            with mock.patch.object(
+                    config, "open", side_effect=PermissionError(errno.EACCES, "configuration unavailable"), create=True):
+                kept = self.reclaim()
+            self.assertEqual(kept, [image_id("6")])
+
+        self.while_peer_builds(while_building)
+        self.assertEqual(self.reclaim(), [])
+
+    def test_a_peer_build_is_protected_when_the_reclaiming_root_cannot_use_its_store(self):
+        configuration = self.reclaiming / "server.toml"
+        shared = configuration.read_text()
+        different_store = shared.replace(str(self.building / "image-store"), str(self.reclaiming / "image-store"))
+
+        def while_building():
+            configuration.write_text(different_store)
+            self.assertEqual(self.reclaim(), [image_id("6")])
+            self.assertIn(image_id("6"), self.docker.images)
+
+            configuration.write_text(SERVER_TOML)
+            with mock.patch("progon_server.imagestore.os.path.expanduser", return_value="~"):
+                self.assertEqual(self.reclaim(), [image_id("6")])
+            self.assertIn(image_id("6"), self.docker.images)
+            configuration.write_text(shared)
+
+        self.while_peer_builds(while_building)
+        self.assertEqual(self.reclaim(), [])
+        self.assertNotIn(image_id("6"), self.docker.images)
+
+    def test_a_root_without_a_shared_store_can_reclaim_its_cache(self):
+        (self.reclaiming / "server.toml").write_text(SERVER_TOML)
+        with mock.patch("progon_server.imagestore.os.path.expanduser", return_value="~"):
+            self.assertEqual(self.reclaim(), [])
+
+    def test_a_classic_build_runs_when_there_is_no_shared_store(self):
+        (self.building / "server.toml").write_text(SERVER_TOML)
+        native = FakeNative()
+        native.eviction_docker = self.docker
+        grant = write_grant(self.building, cpu=4, memory_mib=4096, disk_mib=1024)
+        with mock.patch("progon_server.imagestore.os.path.expanduser", return_value="~"):
+            result = preparation.build(self.building, grant, tar_bytes([("Dockerfile", "file", b"FROM python:3\n")]),
+                                       preparation.parse_build_query({}), native=native,
+                                       caps=lambda: (1.0, 512 * 1024 * 1024), network="pg-net", on_output=lambda _: None)
+        self.assertEqual(result["image_id"], image_id("d"))
 
     def test_a_grant_released_while_its_build_waits_for_a_removal_builds_nothing(self):
         native = FakeNative()
@@ -894,6 +961,17 @@ class GcTest(unittest.TestCase):
         code, document, _ = self.site.call("gc")
         self.assertEqual((code, document["build_cache"]), (0, {"skipped": "builds_running"}))
         self.assertEqual(len(buildcache.read(self.site.root)), 2)
+
+    def test_gc_reports_an_unavailable_build_lock_and_keeps_old_steps(self):
+        lock = str(self.site.image_store / "builds.lock")
+        with failing_open(lambda path: path == lock, error=errno.EIO):
+            code, document, _ = self.site.call("gc")
+        self.assertEqual((code, document["build_cache"]), (0, {"skipped": "build_lock_unavailable"}))
+        self.assertIn(image_id("6"), self.site.docker.images)
+        self.assertIn(image_id("6"), buildcache.read(self.site.root))
+
+        self.site.ok(self.site.call("gc"))
+        self.assertNotIn(image_id("6"), self.site.docker.images)
 
     def test_gc_leaves_the_cache_while_a_preparation_holds_the_flock(self):
         fd = os.open(preparation.lock_path(self.site.root), os.O_CREAT | os.O_RDWR, 0o600)

@@ -136,7 +136,8 @@ def _collect(ctx, root, bound, info, now, report, stop, dry_run, previous, posit
                     _forget_key(bound, key, now)
                 continue
             actual = imageownership.references(image)
-            if image.get("Id") != image_id or actual is None or not actual <= names or not _single_name(actual):
+            if (image.get("Id") != image_id or actual is None or not actual <= names
+                    or not _single_name(actual, multiple_digests=ownership is not None)):
                 continue
             if pull_record is None:
                 labels = (image.get("Config") or {}).get("Labels") or {}
@@ -145,6 +146,7 @@ def _collect(ctx, root, bound, info, now, report, stop, dry_run, previous, posit
             if ownership is not None and actual:
                 tag_time = ownership.get("last_tag_time")
                 if tag_time is None or tag_time != imageownership.last_tag_time(image):
+                    report["retained_unproven_pull"] = report.get("retained_unproven_pull", 0) + 1
                     continue  # a reused registry identity does not prove that the local name still belongs to this pull
             report["eligible"] += 1
             if dry_run or not ctx.docker.remove_image(image_id, stop=stop):
@@ -166,13 +168,15 @@ def _forget_key(bound, key, now):
     imagedisk.touch(bound.keymeta_path(key), now)
 
 
-def _single_name(names):
-    """One name can include the registry digest reported with its tag."""
+def _single_name(names, *, multiple_digests=False):
+    """One tag plus its repository digest, or for recorded pulls, all proven digests of the same repository."""
     if len(names) <= 1:
         return True
     tagged = [name for name in names if "@" not in name]
-    return (len(names) == 2 and len(tagged) == 1
-            and all(name == tagged[0] or name.split("@")[0] == tagged[0].rsplit(":", 1)[0] for name in names))
+    if len(tagged) > 1 or (not multiple_digests and (len(names) != 2 or not tagged)):
+        return False
+    repositories = {name.split("@", 1)[0] if "@" in name else name.rsplit(":", 1)[0] for name in names}
+    return len(repositories) == 1
 
 
 def _candidates(ctx, bound, identity, stop, report):

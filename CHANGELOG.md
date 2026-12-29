@@ -606,6 +606,15 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Fixed: grant image cleanup and classic build cache eviction defer when the shared build lock is unavailable. (progon-601)
+- Added: image GC reports otherwise eligible named pulls it retained because their tag timestamps could not prove ownership. (progon-631)
+- Fixed: a registry refresh that keeps the image ID can add a proven manifest digest to its image GC ownership record. (progon-632)
+- Fixed: reusing an owned BuildKit image restores its usage mark after interrupted preparation or a failed stamp write. (progon-633)
+- Fixed: garbage collection distinguishes an unavailable classic build lock from a lock held by another build. (progon-655)
+- Fixed: a registry refresh can preserve an owned image's tag timestamp proof when the daemon's image inventory is unavailable and its ID and proven names stay the same. (progon-656)
+
 ### 0.24.0 - 2026-12-28
 
 - Fixed: image folder uploads reserve disk in windows shared across files, reducing Docker inventory calls on busy servers. (progon-590)

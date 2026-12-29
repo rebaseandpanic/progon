@@ -77,7 +77,7 @@ def cache_path(root):
 
 
 def before_pull(docker, cache, stop=None):
-    """An incomplete observation gives no ownership proof. The pull itself can still proceed."""
+    """Observe the daemon and, when available, the image IDs before a pull."""
     if cache is None or getattr(docker, "image_ids", None) is None:
         return None
     deadline = time.monotonic() + 3
@@ -85,16 +85,18 @@ def before_pull(docker, cache, stop=None):
     def bounded():
         return (stop() if stop is not None else None) or ("ownership_timeout" if time.monotonic() >= deadline else None)
 
+    daemon, ids = None, None
     try:
         daemon_id = docker.daemon_info(stop=bounded).get("ID")
         if isinstance(daemon_id, str) and daemon_id:
-            return daemon_id, docker.image_ids(stop=bounded)
+            daemon = daemon_id
+            ids = docker.image_ids(stop=bounded)
     except imagestore.Stopped as exc:
         if exc.reason != "ownership_timeout":
             raise
     except (OSError, ValueError, ProgonError):
         pass
-    return None
+    return (daemon, ids) if daemon is not None else None
 
 
 def note_pull(cache, root, image, reference, digest, before, now):
@@ -102,6 +104,8 @@ def note_pull(cache, root, image, reference, digest, before, now):
     if cache is None or before is None:
         return
     daemon, previous_ids = before
+    if previous_ids is None:
+        return
     image_id = image.get("Id")
     if not isinstance(image_id, str) or not IMAGE_ID.fullmatch(image_id) or image_id in previous_ids:
         return
@@ -127,7 +131,7 @@ def note_pull(cache, root, image, reference, digest, before, now):
                                           "references": sorted(names), "pulled_at": now, "last_used": now})
 
 
-def note_use(cache, image, now, previous=None):
+def note_use(cache, image, now, *, previous=None, before=None, manifest_ref=None):
     image_id = image.get("Id")
     if cache is None or not isinstance(image_id, str) or not IMAGE_ID.fullmatch(image_id):
         return
@@ -140,22 +144,53 @@ def note_use(cache, image, now, previous=None):
             if item is None:
                 return
             changed = now > item["last_used"]
-            names = references(image) if previous is not None else None
-            if (previous is not None and previous.get("Id") == image_id and names is not None
-                    and names <= set(item["references"]) and last_tag_time(previous) == item.get("last_tag_time")):
-                changed = changed or last_tag_time(image) != item.get("last_tag_time")
-                item["last_tag_time"] = last_tag_time(image)
+            if previous is not None and before is not None:
+                changed = _refresh_references(item, image, previous, before, manifest_ref) or changed
             if changed:
                 item["last_used"] = max(item["last_used"], now)
                 store.write_json(record, item)
 
 
-def note_derived_use(cache, image, now, *, created=False):
+def _refresh_references(item, image, previous, before, manifest_ref):
+    """Carry proven names through a pull of the same image, including the manifest that pull reported."""
+    daemon, ids = before
+    image_id = image["Id"]
+    tag_time = item.get("last_tag_time")
+    if (item.get("daemon") != daemon or previous.get("Id") != image_id or (ids is not None and image_id not in ids)
+            or tag_time is None or last_tag_time(previous) != tag_time):
+        return False
+    old_names, names = references(previous), references(image)
+    current_time = last_tag_time(image)
+    proven_names = set(item["references"])
+    if not old_names or not names or not current_time or not old_names <= proven_names:
+        return False
+    if ids is None and (names != old_names or names != proven_names):
+        return False
+    if names - old_names:
+        try:
+            if manifest_ref is None or names - old_names != {dockerfile.normalize_reference(manifest_ref)}:
+                return False
+        except ValueError:
+            return False
+    updated = current_time != tag_time or names != proven_names
+    if updated:
+        item.update(references=sorted(names), last_tag_time=current_time)
+    return updated
+
+
+def note_derived_use(cache, image, now, *, owner_labels):
+    """Refresh a derived image's usage stamp, creating it only for the expected root and base."""
     image_id = image.get("Id")
     if cache is not None and isinstance(image_id, str) and IMAGE_ID.fullmatch(image_id):
         stamp = cache.parent / DERIVED_USES / image_id.removeprefix("sha256:")
         with contextlib.suppress(OSError):
-            if created:
+            try:
+                os.utime(stamp, (now, now))
+            except FileNotFoundError:
+                labels = (image.get("Config") or {}).get("Labels")
+                if not isinstance(labels, dict) or any(labels.get(key) != value for key, value in owner_labels.items()):
+                    return
                 store.make_private_dirs(stamp.parent)
-                stamp.touch()
-            os.utime(stamp, (now, now))
+                with contextlib.suppress(FileExistsError):
+                    stamp.touch(exist_ok=False)
+                os.utime(stamp, (now, now))

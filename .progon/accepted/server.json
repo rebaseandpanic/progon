@@ -1189,6 +1189,358 @@
       "run": "server-mutation-20261226-164507-ebc0-p2"
     },
     {
+      "date": "2026-12-28T17:44:57Z",
+      "digest": "sha256:44403a0b4976327515f24510f7e49a7c7058183c208f15f315abc44080abd342",
+      "fingerprint": {
+        "file": "progon_server/imagegc.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:46c6dd265cfad2d53a63da6da6086e09ee79c3622f2d99cfe082fd61696a3b65",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    repositories = {name.split(\"@\", 1)[0] if \"@\" in name else name.rsplit(\":\", 1)[0] for name in names}",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 7,
+            "whole_lines": true
+          },
+          "replacement": "    repositories = {name.split(\"@\", )[0] if \"@\" in name else name.rsplit(\":\", 1)[0] for name in names}",
+          "scope": "progon_server.imagegc.x__single_name",
+          "tree": "progon_server/imagegc.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagegc.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r44403a0b4976327515f24510f7e49a7c7058183c208f15f315abc44080abd342",
+      "readable": {
+        "file": "progon_server/imagegc.py",
+        "line": 178,
+        "mutator": "mutmut",
+        "replacement": "    repositories = {name.split(\"@\", )[0] if \"@\" in name else name.rsplit(\":\", 1)[0] for name in names}",
+        "source": "    repositories = {name.split(\"@\", 1)[0] if \"@\" in name else name.rsplit(\":\", 1)[0] for name in names}"
+      },
+      "reason": "The repository check receives normalized Docker references. The parser rejects a digest with an extra @, so every digest reference has exactly one @ and each of these splits selects the same repository.",
+      "run": "server-mutation-20261228-163738-c747-p3"
+    },
+    {
+      "date": "2026-12-28T17:44:57Z",
+      "digest": "sha256:65f0630eefea24523256e06e9b1b8c2ed3df65a60c8945b29575438c03b5933a",
+      "fingerprint": {
+        "file": "progon_server/imagegc.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:46c6dd265cfad2d53a63da6da6086e09ee79c3622f2d99cfe082fd61696a3b65",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    repositories = {name.split(\"@\", 1)[0] if \"@\" in name else name.rsplit(\":\", 1)[0] for name in names}",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 7,
+            "whole_lines": true
+          },
+          "replacement": "    repositories = {name.rsplit(\"@\", 1)[0] if \"@\" in name else name.rsplit(\":\", 1)[0] for name in names}",
+          "scope": "progon_server.imagegc.x__single_name",
+          "tree": "progon_server/imagegc.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagegc.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r65f0630eefea24523256e06e9b1b8c2ed3df65a60c8945b29575438c03b5933a",
+      "readable": {
+        "file": "progon_server/imagegc.py",
+        "line": 178,
+        "mutator": "mutmut",
+        "replacement": "    repositories = {name.rsplit(\"@\", 1)[0] if \"@\" in name else name.rsplit(\":\", 1)[0] for name in names}",
+        "source": "    repositories = {name.split(\"@\", 1)[0] if \"@\" in name else name.rsplit(\":\", 1)[0] for name in names}"
+      },
+      "reason": "The repository check receives normalized Docker references. The parser rejects a digest with an extra @, so every digest reference has exactly one @ and each of these splits selects the same repository.",
+      "run": "server-mutation-20261228-163738-c747-p3"
+    },
+    {
+      "date": "2026-12-28T17:44:57Z",
+      "digest": "sha256:e5e9342175d57eccc11f2041199b074979ce7f3753ec71ceb85e374b2bfcb5f4",
+      "fingerprint": {
+        "file": "progon_server/imagegc.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:46c6dd265cfad2d53a63da6da6086e09ee79c3622f2d99cfe082fd61696a3b65",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    repositories = {name.split(\"@\", 1)[0] if \"@\" in name else name.rsplit(\":\", 1)[0] for name in names}",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 7,
+            "whole_lines": true
+          },
+          "replacement": "    repositories = {name.split(\"@\", 2)[0] if \"@\" in name else name.rsplit(\":\", 1)[0] for name in names}",
+          "scope": "progon_server.imagegc.x__single_name",
+          "tree": "progon_server/imagegc.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imagegc.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "re5e9342175d57eccc11f2041199b074979ce7f3753ec71ceb85e374b2bfcb5f4",
+      "readable": {
+        "file": "progon_server/imagegc.py",
+        "line": 178,
+        "mutator": "mutmut",
+        "replacement": "    repositories = {name.split(\"@\", 2)[0] if \"@\" in name else name.rsplit(\":\", 1)[0] for name in names}",
+        "source": "    repositories = {name.split(\"@\", 1)[0] if \"@\" in name else name.rsplit(\":\", 1)[0] for name in names}"
+      },
+      "reason": "The repository check receives normalized Docker references. The parser rejects a digest with an extra @, so every digest reference has exactly one @ and each of these splits selects the same repository.",
+      "run": "server-mutation-20261228-163738-c747-p3"
+    },
+    {
+      "date": "2026-12-28T17:44:58Z",
+      "digest": "sha256:cbde6d4f4a80abe4f826952211a9a4ffce6f63c2ee532a64787e8d7eb5aa9df0",
+      "fingerprint": {
+        "file": "progon_server/imageownership.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:10804a2d5931242d8122e59fc0c083b4d9bac40ed0e3c47f1cfdba596f7e6db4",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        with imagestore.hold(cache / \"records.lock\", shared=False):",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 8,
+            "whole_lines": true
+          },
+          "replacement": "        with imagestore.hold(cache / \"records.lock\", shared=None):",
+          "scope": "progon_server.imageownership.x_note_use",
+          "tree": "progon_server/imageownership.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/imageownership.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rcbde6d4f4a80abe4f826952211a9a4ffce6f63c2ee532a64787e8d7eb5aa9df0",
+      "readable": {
+        "file": "progon_server/imageownership.py",
+        "line": 138,
+        "mutator": "mutmut",
+        "replacement": "        with imagestore.hold(cache / \"records.lock\", shared=None):",
+        "source": "        with imagestore.hold(cache / \"records.lock\", shared=False):"
+      },
+      "reason": "The flock selection tests the truth value of shared. Both False and None select LOCK_EX on every attempt.",
+      "run": "server-mutation-20261228-163738-c747-p4"
+    },
+    {
+      "date": "2026-12-28T17:44:59Z",
+      "digest": "sha256:b42fadb087a221fba0d9aae8d72c8ccd063afe061c3f6d30cf5213878c79a5f7",
+      "fingerprint": {
+        "file": "progon_server/preparation.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:2922a20a007d2e88ca7035c10af69ae345402c7b713296f43e9c2b931f73966a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                manifest_ref = None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 73,
+            "whole_lines": true
+          },
+          "replacement": "                manifest_ref = \"\"",
+          "scope": "progon_server.preparation.x_pull",
+          "tree": "progon_server/preparation.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/preparation.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb42fadb087a221fba0d9aae8d72c8ccd063afe061c3f6d30cf5213878c79a5f7",
+      "readable": {
+        "file": "progon_server/preparation.py",
+        "line": 1317,
+        "mutator": "mutmut",
+        "replacement": "                manifest_ref = \"\"",
+        "source": "                manifest_ref = None"
+      },
+      "reason": "An empty manifest reference gives no proof, just like None. For additional references normalization rejects the empty string and the refresh returns without adopting a name. If no name was added, the manifest value is not read.",
+      "run": "server-mutation-20261228-163738-c747-p2"
+    },
+    {
+      "date": "2026-12-28T17:45:02Z",
+      "digest": "sha256:7035311d0df66ef34c66da77641a293cb919175c48f06c3213d08130944af169",
+      "fingerprint": {
+        "file": "progon_server/preparation.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:2922a20a007d2e88ca7035c10af69ae345402c7b713296f43e9c2b931f73966a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    if manifest and digest and digest.rsplit(\"@\", 1)[1] == manifest:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 80,
+            "whole_lines": true
+          },
+          "replacement": "                    if manifest and digest and digest.rsplit(\"@\", 2)[1] == manifest:",
+          "scope": "progon_server.preparation.x_pull",
+          "tree": "progon_server/preparation.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/preparation.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r7035311d0df66ef34c66da77641a293cb919175c48f06c3213d08130944af169",
+      "readable": {
+        "file": "progon_server/preparation.py",
+        "line": 1324,
+        "mutator": "mutmut",
+        "replacement": "                    if manifest and digest and digest.rsplit(\"@\", 2)[1] == manifest:",
+        "source": "                    if manifest and digest and digest.rsplit(\"@\", 1)[1] == manifest:"
+      },
+      "reason": "Valid Docker digest references contain exactly one @, so each split extracts the same digest. With malformed references any difference is confined to the proposed ownership reference, which normalization rejects before it can be recorded.",
+      "run": "server-mutation-20261228-163738-c747-p2"
+    },
+    {
+      "date": "2026-12-28T17:45:02Z",
+      "digest": "sha256:7eb1b13684d30692675a561801554e7737dac5f848ddf3faf32585f40a2df3c0",
+      "fingerprint": {
+        "file": "progon_server/preparation.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:2922a20a007d2e88ca7035c10af69ae345402c7b713296f43e9c2b931f73966a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    if manifest and digest and digest.rsplit(\"@\", 1)[1] == manifest:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 80,
+            "whole_lines": true
+          },
+          "replacement": "                    if manifest and digest and digest.rsplit(\"@\", )[1] == manifest:",
+          "scope": "progon_server.preparation.x_pull",
+          "tree": "progon_server/preparation.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/preparation.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r7eb1b13684d30692675a561801554e7737dac5f848ddf3faf32585f40a2df3c0",
+      "readable": {
+        "file": "progon_server/preparation.py",
+        "line": 1324,
+        "mutator": "mutmut",
+        "replacement": "                    if manifest and digest and digest.rsplit(\"@\", )[1] == manifest:",
+        "source": "                    if manifest and digest and digest.rsplit(\"@\", 1)[1] == manifest:"
+      },
+      "reason": "Valid Docker digest references contain exactly one @, so each split extracts the same digest. With malformed references any difference is confined to the proposed ownership reference, which normalization rejects before it can be recorded.",
+      "run": "server-mutation-20261228-163738-c747-p2"
+    },
+    {
+      "date": "2026-12-28T17:45:02Z",
+      "digest": "sha256:f10e2bfc37f118554cb860e161682ac0ab13932132f0095d56bc375f4ecaad62",
+      "fingerprint": {
+        "file": "progon_server/preparation.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:2922a20a007d2e88ca7035c10af69ae345402c7b713296f43e9c2b931f73966a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                    if manifest and digest and digest.rsplit(\"@\", 1)[1] == manifest:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 80,
+            "whole_lines": true
+          },
+          "replacement": "                    if manifest and digest and digest.split(\"@\", 1)[1] == manifest:",
+          "scope": "progon_server.preparation.x_pull",
+          "tree": "progon_server/preparation.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/preparation.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rf10e2bfc37f118554cb860e161682ac0ab13932132f0095d56bc375f4ecaad62",
+      "readable": {
+        "file": "progon_server/preparation.py",
+        "line": 1324,
+        "mutator": "mutmut",
+        "replacement": "                    if manifest and digest and digest.split(\"@\", 1)[1] == manifest:",
+        "source": "                    if manifest and digest and digest.rsplit(\"@\", 1)[1] == manifest:"
+      },
+      "reason": "Valid Docker digest references contain exactly one @, so each split extracts the same digest. With malformed references any difference is confined to the proposed ownership reference, which normalization rejects before it can be recorded.",
+      "run": "server-mutation-20261228-163738-c747-p2"
+    },
+    {
       "date": "2026-12-25T14:01:00Z",
       "digest": "sha256:943188f26d43377b4e4820825a236c044d8baa57aa56ae4f1926473b6e50b4c2",
       "fingerprint": {
