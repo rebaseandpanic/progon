@@ -289,15 +289,15 @@ class PrepareTest(unittest.TestCase):
         report = model.new_report({"resume": {"key": ["previous", image], "scope": ["blocked", image],
                                              "measured": 1}})
         model.write_report(blocked / "report.json", report)
-        is_dir = Path.is_dir
+        stat_path = Path.stat
 
-        def search(path):
+        def search(path, *args, **kwargs):
             if path == blocked / "results" / resume.DIRECTORY:
                 raise PermissionError(errno.EACCES, "permission denied", str(path))
-            return is_dir(path)
+            return stat_path(path, *args, **kwargs)
 
         blocked_plan = dict(plan, resume=dict(plan["resume"], scope="blocked", source="new-part"))
-        with mock.patch.object(Path, "is_dir", search), self.assertRaises(resume.UnreadableCheckpoint):
+        with mock.patch.object(Path, "stat", search), self.assertRaises(resume.UnreadableCheckpoint):
             resume.restore(run, blocked_plan, image, run / "blocked", adapter=adapter)
         self.assertFalse((run / "blocked").exists())
 
@@ -371,14 +371,18 @@ class PrepareTest(unittest.TestCase):
         self.assertIsInstance(unreadable.exception, resume.UnreadableCheckpoint)
         self.assertFalse(target.exists())
 
-        is_dir = Path.is_dir
+        stat_path, is_dir = Path.stat, Path.is_dir
 
-        def search(path):
+        def search(path, *args, **kwargs):
             if path == checkpoint:
                 raise PermissionError(errno.EACCES, "permission denied", str(path))
-            return is_dir(path)
+            return stat_path(path, *args, **kwargs)
 
-        with mock.patch.object(Path, "is_dir", search):
+        # Python 3.14's type predicate hides the same permission error that stat reports.
+        def is_dir_314(path, *args, **kwargs):
+            return path != checkpoint and is_dir(path, *args, **kwargs)
+
+        with mock.patch.object(Path, "stat", search), mock.patch.object(Path, "is_dir", is_dir_314):
             self.assertEqual(resume.restore(run, plan, changed_image, target), [])
             with self.assertRaises(resume.UnreadableCheckpoint):
                 resume.restore(run, plan, image, target)
@@ -618,16 +622,16 @@ class PrepareTest(unittest.TestCase):
         model.write_report(sibling / "report.json", failed)
         unrelated = store.create_run_dir(self.config.runs_dir, "zzz-unsearchable") / "results" / resume.DIRECTORY
         completed = self.config.runs_dir / "saved-p1" / "results" / resume.DIRECTORY
-        is_dir = Path.is_dir
+        stat_path = Path.stat
 
-        def search(path):
+        def search(path, *args, **kwargs):
             if path in (unrelated, completed):
                 raise PermissionError(errno.EACCES, "permission denied", str(path))
-            return is_dir(path)
+            return stat_path(path, *args, **kwargs)
 
         retry = store.create_run_dir(self.config.runs_dir, "retry-unsearchable")
         target = retry / "kept"
-        with mock.patch.object(Path, "is_dir", search):
+        with mock.patch.object(Path, "stat", search):
             self.assertEqual(resume.previous_partition(self.config, profile, scope, snapshot_files(profile.sources),
                                                        []), 2)
             self.assertEqual(resume.restore(retry, saved_plan, image, target), ["gomutants-cache.json"])

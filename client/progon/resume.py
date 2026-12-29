@@ -98,8 +98,10 @@ def _checkpoint(path):
     error = None
     for candidate in (path / "results" / DIRECTORY, path / COMPLETED_PART):
         try:
-            if candidate.is_dir():
+            if stat.S_ISDIR(candidate.stat().st_mode):
                 return candidate
+        except (FileNotFoundError, NotADirectoryError):
+            continue
         except OSError as exc:
             error = exc
     if error is not None:

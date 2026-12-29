@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: on Python 3.14, mutation retries explain a matching checkpoint that cannot be searched. (progon-710)
 - Fixed: mutation retries can use a retained completed-part checkpoint when the old results directory is inaccessible. (progon-709)
 - Fixed: malformed stage or mutant records in a finished group part report a collection failure and preserve sibling results. (progon-708)
 - Fixed: mutation retries explain when matching checkpoints could not be read and no fallback was usable. (progon-683)
