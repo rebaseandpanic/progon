@@ -540,8 +540,9 @@ def data_lines(report):
     if export and export.get("server_unsupported"):
         lines.append("declared export not sent: the server does not take declared exports (%d pattern(s))"
                      % len(export.get("declared") or []))
-    if mutation and mutation.get("unreadable"):
-        lines.append("unreadable records of the tool: %d" % mutation["unreadable"])
+    unreadable = int((mutation or {}).get("unreadable") or 0)
+    if unreadable:
+        lines.append("unreadable records of the tool: %d" % unreadable)
     return lines
 
 

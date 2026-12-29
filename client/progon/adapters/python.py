@@ -478,7 +478,7 @@ def _parent_name(desc):
 
 
 def _module_of(desc):
-    """`test_x (pkg.mod.Class.test_x)` → `pkg.mod`, or None."""
+    """Modern and legacy test descriptions give the module before the class, if present."""
     loader_id = _loader_test_id(desc)
     if loader_id is not None:
         return _id_module(loader_id)
@@ -489,12 +489,14 @@ def _module_of(desc):
     match = re.match(r"^(\S+) \(([\w.]+)\)", desc)
     if not match:
         return None
-    parts = match.group(2).split(".")
-    if match.group(1) in ("setUpClass", "tearDownClass"):
+    name, target = match.groups()
+    parts = target.split(".")
+    if name in ("setUpClass", "tearDownClass"):
         return ".".join(parts[:-1]) or None  # pkg.mod.Class
-    if match.group(1) in ("setUpModule", "tearDownModule"):
-        return match.group(2)
-    return ".".join(parts[:-2]) if len(parts) > 2 else None
+    if name in ("setUpModule", "tearDownModule"):
+        return target
+    class_tail = 2 if len(parts) >= 2 and parts[-1] == name else 1
+    return ".".join(parts[:-class_tail]) or None
 
 
 UNITTEST_RUNNER = "python_unittest_runner.py"
@@ -784,26 +786,19 @@ def parse_stream(text, by_module=False, facts=None):
         sub_parents = set()
         top_level = 0
         candidates = []  # possible results that may instead be output, in stream order
+        interrupted = exit_code == 124 or (exit_code != 0 and not reported)
         for index, line in enumerate(lines):
             inline_join = False
             if failed_subtest_parents:
                 line, header = _after_hidden_subtests(line, header, failed_subtest_parents)
-            if exit_code == 124:
+            if interrupted:
                 joined = _legacy_join(line, header)
                 if joined:
-                    # The timeout can cut off the failure headings that explain this line.
+                    # The interruption can cut off the failure headings that explain this line.
                     header = None
                     while joined:
                         _, line = joined
                         joined = _legacy_join(line, None)
-                    if _qualified_header(line):
-                        # A docstring line can corroborate a standalone header, but a bare word cannot.
-                        open_desc = sub_header = sub_open = subtest_parent = None
-                        candidates.clear()
-                        following = OPEN_RE.match(lines[index + 1]) if index + 1 < len(lines) else None
-                        if following and not _starts_test(following.group("desc"), None, details):
-                            header = line
-                        continue
                     inline_join = True
             stripped = line.strip()
             indented = line.startswith((" ", "\t"))
@@ -830,7 +825,7 @@ def parse_stream(text, by_module=False, facts=None):
             pending_test = _starts_test(header, active, details)
             has_separator = bool(match or opened)
             docstring = not qualified and has_separator and pending_test
-            next_header = not indented and (doctest or docstring or
+            next_header = not indented and (inline_join or doctest or docstring or
                                             (qualified and (has_separator or
                                                             not _starts_test(active, None, details))))
             if next_header or summary:
@@ -852,6 +847,13 @@ def parse_stream(text, by_module=False, facts=None):
                 open_desc = active = None
                 if not (doctest or docstring):
                     header = None
+            if inline_join and not has_separator:
+                # The join ends the previous opening, but its final header still needs a docstring.
+                open_desc = None
+                following = OPEN_RE.match(lines[index + 1]) if index + 1 < len(lines) else None
+                if following and not _starts_test(following.group("desc"), None, details):
+                    header = line
+                continue
             bare = None if match else (BARE_RESULT_RE.match(stripped) if open_desc is not None
                                        and not indented else None)
             if match or bare:

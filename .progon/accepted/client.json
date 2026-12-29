@@ -3909,6 +3909,182 @@
       "run": "client-mutation-20261229-075508-8766-p1"
     },
     {
+      "date": "2026-12-29T19:12:44Z",
+      "digest": "sha256:219bc799bdb4de980617e88293bcf415b0bf6e2d11ce62bf1880562989c43e79",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:ceaa539c5ddf1fbf5d89b334d332f629a00c3f524574b3e81dea7235e36a8464",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                if opening_candidate and _test_id(desc, parent_only=True) not in failed_subtest_parents:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 157,
+            "whole_lines": true
+          },
+          "replacement": "                if opening_candidate and _test_id(desc, parent_only=None) not in failed_subtest_parents:",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r219bc799bdb4de980617e88293bcf415b0bf6e2d11ce62bf1880562989c43e79",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 910,
+        "mutator": "mutmut",
+        "replacement": "                if opening_candidate and _test_id(desc, parent_only=None) not in failed_subtest_parents:",
+        "source": "                if opening_candidate and _test_id(desc, parent_only=True) not in failed_subtest_parents:"
+      },
+      "reason": "An opening candidate requires a standalone qualified header before its first separator. If the preceding header supplies the description instead, it is also standalone. Neither form can carry a subtest suffix, so parent-only projection returns the same ID.",
+      "run": "client-mutation-20261229-184147-8d12"
+    },
+    {
+      "date": "2026-12-29T19:12:44Z",
+      "digest": "sha256:26c325337f0949b5e01548eae7e1a88d945ee07aa8b8e6d48dee98714fad759c",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:ceaa539c5ddf1fbf5d89b334d332f629a00c3f524574b3e81dea7235e36a8464",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                if opening_candidate and _test_id(desc, parent_only=True) not in failed_subtest_parents:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 157,
+            "whole_lines": true
+          },
+          "replacement": "                if opening_candidate and _test_id(desc, ) not in failed_subtest_parents:",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r26c325337f0949b5e01548eae7e1a88d945ee07aa8b8e6d48dee98714fad759c",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 910,
+        "mutator": "mutmut",
+        "replacement": "                if opening_candidate and _test_id(desc, ) not in failed_subtest_parents:",
+        "source": "                if opening_candidate and _test_id(desc, parent_only=True) not in failed_subtest_parents:"
+      },
+      "reason": "An opening candidate requires a standalone qualified header before its first separator. If the preceding header supplies the description instead, it is also standalone. Neither form can carry a subtest suffix, so parent-only projection returns the same ID.",
+      "run": "client-mutation-20261229-184147-8d12"
+    },
+    {
+      "date": "2026-12-29T19:12:44Z",
+      "digest": "sha256:6dbadc3581b4c36f6cadde7727998eb8dc987d7da6a17dd67332c375ca09983e",
+      "fingerprint": {
+        "file": "progon/adapters/python.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:ceaa539c5ddf1fbf5d89b334d332f629a00c3f524574b3e81dea7235e36a8464",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                if opening_candidate and _test_id(desc, parent_only=True) not in failed_subtest_parents:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 157,
+            "whole_lines": true
+          },
+          "replacement": "                if opening_candidate and _test_id(desc, parent_only=False) not in failed_subtest_parents:",
+          "scope": "progon.adapters.python.x_parse_stream",
+          "tree": "progon/adapters/python.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/python.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r6dbadc3581b4c36f6cadde7727998eb8dc987d7da6a17dd67332c375ca09983e",
+      "readable": {
+        "file": "progon/adapters/python.py",
+        "line": 910,
+        "mutator": "mutmut",
+        "replacement": "                if opening_candidate and _test_id(desc, parent_only=False) not in failed_subtest_parents:",
+        "source": "                if opening_candidate and _test_id(desc, parent_only=True) not in failed_subtest_parents:"
+      },
+      "reason": "An opening candidate requires a standalone qualified header before its first separator. If the preceding header supplies the description instead, it is also standalone. Neither form can carry a subtest suffix, so parent-only projection returns the same ID.",
+      "run": "client-mutation-20261229-184147-8d12"
+    },
+    {
+      "date": "2026-12-29T19:12:37Z",
+      "digest": "sha256:8fd079221de6e7c53cb0b7d0b5f00a964d3bd82d074060dcb4a52698d5e9524e",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:268be3f28929fe17b7244bae5820a7fc8b3f8e054d27938bdcaed3b0ada41395",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    full_phase = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 9,
+            "whole_lines": true
+          },
+          "replacement": "    full_phase = None",
+          "scope": "progon.adapters.stryker_js.x__observed_lines",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8fd079221de6e7c53cb0b7d0b5f00a964d3bd82d074060dcb4a52698d5e9524e",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 180,
+        "mutator": "mutmut",
+        "replacement": "    full_phase = None",
+        "source": "    full_phase = False"
+      },
+      "reason": "The full-phase flag is only tested for truth before a Boolean assignment. Starting it at None has the same effect as starting it at False.",
+      "run": "client-mutation-20261229-184147-8d12"
+    },
+    {
       "date": "2026-12-29T04:11:33Z",
       "digest": "sha256:990cd786697e4c4c51d3ff5a07a9d3c63e63d092877f268c7caa0969ca4cb3e3",
       "fingerprint": {

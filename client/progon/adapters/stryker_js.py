@@ -175,7 +175,9 @@ def _observed_lines(history, local, checksums, requested, coverage_key):
     legacy_counts = Counter()
     overhead, census_size = 0, 0
     current_coverage = None
-    missing = {(path, first, last) for path, spans in requested.items() for first, last in spans}
+    requested_spans = {(path, first, last) for path, spans in requested.items() for first, last in spans}
+    missing = requested_spans.copy()
+    full_phase = False
     for checked, sample in enumerate(history, 1):
         if sample is not None:
             patterns, counts, uncovered, previous, timing, setup, saved_coverage = sample
@@ -206,6 +208,9 @@ def _observed_lines(history, local, checksums, requested, coverage_key):
                     if not timings:
                         overhead = setup
                     timings.append(timing)
+                    if not full_phase and timing.complete_rate is not None:
+                        full_phase = all(any(a <= first <= last <= b for a, b in matching.get(path, ()))
+                                         for path, first, last in requested_spans)
             covered = {(path, first, last) for path, first, last in missing
                        if any(a <= first <= last <= b for a, b in matching.get(path, ()))}
             for path, first, last in covered:
@@ -225,12 +230,12 @@ def _observed_lines(history, local, checksums, requested, coverage_key):
         if not missing:
             if checked >= TIMING_LOOKBACK and len(timings) + len(inclusive_timings) >= HISTORY:
                 break
-            if len(timings) == HISTORY:
-                reference = max(timings, key=_timing_rank)
-                if legacy_counts[False] == HISTORY or (reference.fraction == 1 and reference.census >= census_size):
-                    break
+            if len(timings) == HISTORY and (legacy_counts[False] == HISTORY or full_phase):
+                break
     if missing:
         return {}, {}, {}, [], [], 0, 0, None
+    if full_phase:
+        inclusive_timings = []
     return weights, testable, crossing, timings, inclusive_timings, overhead, census_size, current_coverage
 
 

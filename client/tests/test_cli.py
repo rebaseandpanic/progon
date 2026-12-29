@@ -2408,6 +2408,19 @@ class ShowSurvivedGroupTest(ShowSurvivedCase):
 
     HIDDEN = "accepted survivors are hidden once the run is finished"
 
+    def test_an_independent_group_exposes_mutation_details_only_by_part(self):
+        group_id = "demo-group"
+        directory = self.group(group_id, [("finished", [self.mutant(1), self.mutant(2, "Timeout")]),
+                                          ("finished", [self.mutant(3, "RuntimeError")])])
+        path = directory / "group.json"
+        store.write_json(path, dict(store.read_json(path), independent=True))
+
+        for view, part, mutant in (("--survived", 1, "1"), ("--timeouts", 1, "2"), ("--errors", 2, "3")):
+            with self.subTest(view=view):
+                code, out, err = self.show(group_id, view, "--json")
+                self.assertEqual((code, out), (EXIT_USAGE, ""), err)
+                self.assertEqual([row["id"] for row in self.document(f"{group_id}-p{part}", view)["mutants"]], [mutant])
+
     def setUp(self):
         super().setUp()
         self.write(self.entry_of(1))
@@ -3565,6 +3578,22 @@ class ShowFormsKeepTheirFieldsTest(SummaryTailCase):
         self.assertFalse([d for d in [whole, infra] + views if has_key(d, "acceptance")])
         survived = self.document("demo-f", "--survived")
         self.assertFalse([d for d in [whole, infra, survived] + views if has_key(d, "owner")])
+
+    def test_group_infra_reads_a_cached_numeric_string_and_visits_the_healthy_part(self):
+        self.group("demo-f", [("finished", [self.mutant(1)]), ("finished", [self.mutant(2)])])
+        first = self.runs.config.runs_dir / "demo-f-p1" / "report.json"
+        second = self.runs.config.runs_dir / "demo-f-p2" / "report.json"
+        first_report = model.read_report(first)
+        first_report["mutation"]["unreadable"] = "2"
+        model.write_report(first, first_report)
+        second_report = model.read_report(second)
+        second_report["mutation"]["unreadable"] = 3
+        model.write_report(second, second_report)
+
+        lines = self.lines("demo-f", "--infra")
+
+        counters = [line.rsplit(" ", 1)[-1] for line in lines if "unreadable records of the tool:" in line]
+        self.assertEqual(counters, ["2", "3"])
 
     def test_the_forms_of_a_group_and_the_live_forms(self):
         self.group("demo-g", [("finished", [self.mutant(1), self.mutant(2, "Timeout")]), ("running", [])])

@@ -347,6 +347,9 @@ either side cannot tell (see [model.md](model.md)).
 When a named text result carries a subtest suffix, its baseline key is the parent test ID even if the line is unindented.
 In discovery mode, tests in function-local classes use the same suite from
 their normalized ID in both recorded and text-only results.
+The text collector uses the module before the class for both
+`test_a (pkg.mod.C.test_a)` and the older `test_a (pkg.mod.C)` form.
+If the class has no module in the description, it uses the discover block's label.
 
 When a named test is open and has not printed a subtest result, ordinary
 ellipsis output such as `Connecting ... done` keeps it open, even after
@@ -366,13 +369,13 @@ legacy-shaped description needs a matching class or a failure heading to
 displace it. The timeout omits `lastActiveTest` if the active description
 cannot be normalized.
 Older unittest versions can leave a subtest's parent header on the same line
-as the next test. In a timed-out text report and in live progress, a qualified
-header with its own separator supplies the next result or active test. A
-joined standalone header still needs a corroborating docstring.
+as the next test. In an interrupted text report or in live progress, a
+qualified inline header with its own separator identifies the next test.
+A joined standalone header still needs a corroborating docstring.
 While a test is open, `Connecting ... ok` could be output or an appended
 result. The same applies when it follows the opening separator on the
-test's own line. A later bare result takes precedence. The next qualified test or a
-`Ran N` count with a missing result can supply enough context to use a
+test's own line. A later bare result takes precedence. The next qualified test, an inline
+join that ends the previous opening, or a `Ran N` count with a missing result can supply enough context to use a
 single candidate outcome for the open test. That outcome has unsure
 identity. A timeout without that context leaves the result unknown.
 A subtest outcome or a named failure heading with a subtest suffix rules
@@ -385,9 +388,10 @@ counted by unittest's `Ran N` summary.
 In older unittest output, a failure heading for a subtest can explain a
 following test's header on the same line. The following test keeps its own
 result while the run count still accounts for the missing result line.
-If a timeout interrupts a joined legacy header before those failure
-headings, a following docstring line can support the second description
-with unsure identity. A bare result alone cannot distinguish the two.
+If the stream ends before those failure headings because of a timeout, a
+failed exit without a run count, or a missing exit marker and run count,
+a following docstring line can support the second description with unsure
+identity. A bare result alone cannot distinguish the two.
 An indented subtest repeats the open parent's description with a message or
 parameters. This also applies to tests in function-local classes. A
 qualified next header ends any pending subtest description. Ellipsis
