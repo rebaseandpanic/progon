@@ -791,6 +791,22 @@ class PlanTest(unittest.TestCase):
                 self.assertFalse(tight.grouped)
                 self.assertTrue(any("setup" in line and "raise --timeout" in line for line in tight.lines))
 
+    def test_stryker_does_not_reuse_coverage_when_current_inputs_cannot_be_read(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        run = self.stryker_history("phase", source, ["Killed"] * 10 + ["NoCoverage"] * 90,
+                                   480, phase_timing=(130, 350))
+        self.save_stryker_coverage_inputs(run, source)
+        saved = store.read_json(run / "plan.json")
+        saved["selection"]["split_coverage"] = "XXXX"  # malformed key in a cached report
+        store.write_json(run / "plan.json", saved)
+
+        plan = self.stryker_plan(source, 1200, split=2, files={"missing.test.ts": self.root / "missing.test.ts"})
+
+        self.assertEqual([work["weight"] for work in plan.works], [50, 50])
+        self.assertCountEqual([target for part in plan.selections for target in part["targets"]],
+                              ["large.ts:1-50", "large.ts:51-100"])
+
     def test_stryker_keeps_explicit_parts_when_only_one_line_can_run_tests(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 100)
