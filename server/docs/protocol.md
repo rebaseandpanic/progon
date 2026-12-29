@@ -429,7 +429,8 @@ a workdir, and no command reads a content by its hash.
   last_use                   an empty file whose mtime is the last use of the store by any root
   ops/<r>-<gid>-<op>.json    {grant_id, root, op, kind: ask|fill, state: active|tombstone, marker_path, grant_path,
                              pid, start_ticks}: an operation `<op>` of grant `<gid>` of root `<r>` (the first 16 hex
-                             of the sha256 of the root's resolved path); `pid` and `start_ticks` its writer, if any
+                             of the sha256 of the root's resolved path); `pid` and `start_ticks` its writer, if any;
+                             optional `asker_pid` and `asker_start_ticks` identify the request that began an ask
   incoming/<r>-<gid>-<op>/   what that operation receives, before it is checked
   quarantine/<r>-<gid>-<op>-<sha256>  a content whose bytes did not match its hash when that operation read it
   pins/<r>-<gid>-<op>/<sha256>  a pin: a hard link to the content
@@ -465,7 +466,9 @@ the contents it is going to read by hard links in its own `pins/` directory, so 
 hold it until both have let it go. An operation is dead when its record is a tombstone, its `marker_path` (its grant's
 open marker) is gone, its writer (`pid` with `start_ticks`) no longer lives, or, for an `ask` operation, its grant
 (`grant_path`) is `released` or `expired`, or waits past its `activation_deadline`; a grant record that cannot be read, a marker
-that cannot be looked at, and a writer recorded without its `start_ticks` while a process has its `pid` keep the operation alive. A dead operation holds nothing: the first holder of `lock` that sees it (the estimate,
+that cannot be looked at, and a writer recorded without its `start_ticks` while a process has its `pid` keep the
+operation alive. An ask whose request process exited and whose operation was never recorded on the grant is also
+dead. A dead operation holds nothing: the first holder of `lock` that sees it (the estimate,
 eviction, a new operation or pin, gc) removes its pins; a `source-put` that goes on with an operation whose writer ended keeps them in what it evicts itself. Each change of the store for an operation (a content received,
 linked, pinned) goes through only while its record is active and names that operation (else `source_stale`); a content
 being received is checked so before each block of at most 1 MiB is written.
@@ -741,6 +744,8 @@ Source transfers use the same release check. The server budgets 60 s for `source
 or `source-ask --publish`. These commands and `upload` check for release or expiry while waiting for input from a
 connected peer. Once the source transfer budget expires, room-making stops and the call returns
 `source_store_unavailable` (exit 12, `details.reason: timeout`).
+When a source ask falls back to the archive, cleanup of its unannounced operation has at most 2 s within the
+call deadline. If the store is still busy, its pins and record can be reclaimed after the request process exits.
 When a transfer phase already holds the grant lock, the call deadline still applies. Release closes the marker
 after it obtains that lock.
 

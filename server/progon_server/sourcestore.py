@@ -497,7 +497,7 @@ def op_name(root, gid, op):
     return "%s-%s-%s" % (root_hash(root), gid, op)
 
 
-def op_begin(ctx, root, gid, op, kind, marker_path, grant_path, pid=None, start_ticks=None):
+def op_begin(ctx, root, gid, op, kind, marker_path, grant_path, pid=None, start_ticks=None, *, provisional=False):
     """Write the record of a new operation, active, and note a use of the store; returns its name. An operation of
     that name already there is `source_stale`."""
     if kind not in KINDS:
@@ -509,10 +509,13 @@ def op_begin(ctx, root, gid, op, kind, marker_path, grant_path, pid=None, start_
         target = _op_path(path, name)
         if os.path.lexists(target):
             raise _stale(name)
-        store.write_json(target, {
+        record = {
             "grant_id": gid, "root": str(Path(root).resolve()), "op": op, "kind": kind, "state": ACTIVE,
             "marker_path": str(marker_path), "grant_path": str(grant_path), "pid": pid,
-            "start_ticks": None if start_ticks is None else str(start_ticks)})
+            "start_ticks": None if start_ticks is None else str(start_ticks)}
+        if provisional:
+            record.update(asker_pid=os.getpid(), asker_start_ticks=_ticks(ctx, os.getpid()))
+        store.write_json(target, record)
         _touch_last_use(ctx, path)
     return name
 
@@ -650,9 +653,29 @@ def op_tombstone(ctx, name):
     """Mark operation `name` a tombstone: no change of the store goes through for it any more."""
     path = usable(ctx)
     with _guard(path), _locked(ctx, path):
-        found = _read_op(path, name)
-        if isinstance(found, dict) and found.get("state") != TOMBSTONE:
-            store.write_json(_op_path(path, name), dict(found, state=TOMBSTONE))
+        _tombstone(path, name)
+
+
+def _tombstone(path, name):
+    found = _read_op(path, name)
+    if isinstance(found, dict) and found.get("state") != TOMBSTONE:
+        store.write_json(_op_path(path, name), dict(found, state=TOMBSTONE))
+
+
+def abandon_ask(ctx, name, stop):
+    """Undo an unpublished ask under one lock, leaving its record if cleanup has to stop."""
+    path = usable(ctx)
+
+    def checkpoint():
+        imagestore.check_stop(stop)
+
+    with _guard(path), _locked(ctx, path, recover=False, stop=stop):
+        checkpoint()
+        _tombstone(path, name)
+        _recover_busy(ctx, path, checkpoint)
+        _unpin(ctx, path, name, checkpoint)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(_op_path(path, name))
 
 
 def op_remove(ctx, name):
@@ -759,8 +782,14 @@ def _dead(ctx, record):
     if record.get("kind") == "ask":
         grant_path = record.get("grant_path")
         grant = imagestore.read_json(grant_path) if isinstance(grant_path, str) else None
-        if isinstance(grant, dict) and _grant_over(ctx, grant):
-            return True
+        if isinstance(grant, dict):
+            if _grant_over(ctx, grant):
+                return True
+            asker = record.get("asker_pid")
+            current = grant.get("source_op")
+            published = isinstance(current, dict) and current.get("id") == record["op"]
+            if asker is not None and not published and not writer_may_live(ctx, asker, record.get("asker_start_ticks")):
+                return True
     return False
 
 

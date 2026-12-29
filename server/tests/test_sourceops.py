@@ -664,6 +664,40 @@ class AskAndPutTest(SourceOpsCase):
         self.nothing_begun()
         self.assertEqual(self.pins(), [])
 
+    def test_archive_fallback_does_not_wait_for_deferred_pin_cleanup(self):
+        entries = [("kept.txt", "file", b"kept\n")]
+        self.warm(entries)
+        self.site.control_time()
+        limit = self.site.clock.now + 10
+        real_pin = sourceroom.pin_promised
+        with contextlib.ExitStack() as held:
+            blocker = None
+
+            def interrupted(*args, **kwargs):
+                nonlocal blocker
+                real_pin(*args, **kwargs)
+                blocker = held.enter_context((self.site.source_store / "lock").open("rb"))
+                fcntl.flock(blocker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                raise sourceroom.Refused("ledger")
+
+            def release_on_overrun(now):
+                if now >= limit:
+                    blocker.close()
+
+            self.site.on_sleep = release_on_overrun
+            with mock.patch.object(sourceroom, "pin_promised", side_effect=interrupted):
+                answer = self.asked(entries)
+
+            self.assertEqual((answer["action"], answer["reason"]), ("archive", "ledger"))
+            self.assertFalse(blocker.closed)
+            self.assertNotIn("op", answer)
+            self.assertEqual(self.links(self.site.source_store, sha(b"kept\n")), 2)
+
+        self.site.ticks[os.getpid()] = None  # the refused request process exited
+        self.site.ok(self.site.call("gc"))
+        self.nothing_begun()
+        self.assertEqual(self.links(self.site.source_store, sha(b"kept\n")), 1)
+
     def test_a_content_of_need_that_was_not_sent_is_missing_with_its_hash(self):
         first, second = b"sent\n", b"not sent\n"
         answer = self.asked([("one.txt", "file", first), ("two.txt", "file", second)])

@@ -53,6 +53,7 @@ CREATE_FILES = 4  # the mark, `last_use`, the estimate and its temporary file
 TERM_SECONDS = 5.0  # how long the writer of an ended operation has after SIGTERM
 STOP_SECONDS = 10.0  # how long its end is waited for in all
 POLL_SECONDS = 0.1
+ASK_CLEANUP_SECONDS = 2.0
 ASKED, PUBLISHING, PUBLISHED, CANCELLED = "asked", "publishing", "published", "cancelled"
 VIA_STORE, VIA_ARCHIVE = "source_store", "archive"
 DISABLED = "source_store_disabled"
@@ -390,18 +391,18 @@ def _ask(ctx, grant, manifest, sizes, files, size, stop):
         with sourceroom.reserve_write(ctx, gid, op, RECORD_BYTES + sourceroom.BLOCK + pins_bytes, 2, stop=stop):
             begun = True
             sourcestore.op_begin(ctx, ctx.root, gid, op, "ask", store.open_path(ctx.root, gid),
-                                 store.grant_path(ctx.root, gid))
+                                 store.grant_path(ctx.root, gid), provisional=True)
             try:
                 lost = sourceroom.pin_promised(ctx, gid, name, op, present, stop=stop)
             except sourcestore.Promised:
-                _abandon(ctx, gid, name, op)
+                _abandon(ctx, gid, name, op, stop)
                 begun = False
                 return _answer(ctx, grant, action="archive", reason="promised")
         if lost:  # evicted since it was looked at: sent like the others, within the threshold or not at all
             missing += lost
             need_bytes += sum(sizes[sha] for sha in lost)
             if need_bytes > ctx.config.source_fallback_bytes:
-                _abandon(ctx, gid, name, op)
+                _abandon(ctx, gid, name, op, stop)
                 begun = False
                 return _answer(ctx, grant, action="archive", reason="miss")
         sourcestore.touch(ctx, [sha for sha in present if sha not in lost])
@@ -412,11 +413,11 @@ def _ask(ctx, grant, manifest, sizes, files, size, stop):
         imagestore.check_stop(stop)
     except sourceroom.Refused as exc:
         if begun:
-            _abandon(ctx, gid, name, op)
+            _abandon(ctx, gid, name, op, stop)
         return _answer(ctx, grant, action="archive", reason=exc.reason)
     except BaseException:
         if begun:
-            _abandon(ctx, gid, name, op)
+            _abandon(ctx, gid, name, op, stop)
         raise
     grant["source_op"] = {"id": op, "manifest_sha": manifest.sha, "state": ASKED, "staging_ino": None,
                           "files": files, "bytes": size, "sent_files": 0, "sent_bytes": 0}
@@ -1028,15 +1029,17 @@ def _remove_staging(ctx, gid, op):
         tree.remove(staging)
 
 
-def _abandon(ctx, gid, name, op):
+def _abandon(ctx, gid, name, op, stop):
     """Undo an operation `source-ask` began and does not answer with: its pins, record and tree."""
-    try:
-        sourcestore.op_tombstone(ctx, name)
+    deadline = ctx.monotonic() + ASK_CLEANUP_SECONDS
+
+    def cancelled():
+        return stop() or ("source_cleanup_timeout" if ctx.monotonic() >= deadline else None)
+
+    with contextlib.suppress(OSError, ProgonError):
         _remove_staging(ctx, gid, op)
-        sourcestore.unpin(ctx, name)
-        sourcestore.op_remove(ctx, name)
-    except (OSError, ProgonError):
-        pass  # its tombstone stays: the next end, estimate or gc pass finishes it
+    with contextlib.suppress(OSError, ProgonError, imagestore.Stopped):
+        sourcestore.abandon_ask(ctx, name, cancelled)
 
 
 def _end_quietly(ctx, gid, name, op):
