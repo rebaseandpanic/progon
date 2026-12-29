@@ -799,14 +799,6 @@ def parse_stream(text, by_module=False, facts=None):
                     while joined:
                         _, line = joined
                         joined = _legacy_join(line, None)
-                    if _qualified_header(line):
-                        # A docstring line can corroborate a standalone header, but a bare word cannot.
-                        open_desc = sub_header = sub_open = subtest_parent = None
-                        candidates.clear()
-                        following = OPEN_RE.match(lines[index + 1]) if index + 1 < len(lines) else None
-                        if following and not _starts_test(following.group("desc"), None, details):
-                            header = line
-                        continue
                     inline_join = True
             stripped = line.strip()
             indented = line.startswith((" ", "\t"))
@@ -833,7 +825,7 @@ def parse_stream(text, by_module=False, facts=None):
             pending_test = _starts_test(header, active, details)
             has_separator = bool(match or opened)
             docstring = not qualified and has_separator and pending_test
-            next_header = not indented and (doctest or docstring or
+            next_header = not indented and (inline_join or doctest or docstring or
                                             (qualified and (has_separator or
                                                             not _starts_test(active, None, details))))
             if next_header or summary:
@@ -855,6 +847,13 @@ def parse_stream(text, by_module=False, facts=None):
                 open_desc = active = None
                 if not (doctest or docstring):
                     header = None
+            if inline_join and not has_separator:
+                # The join ends the previous opening, but its final header still needs a docstring.
+                open_desc = None
+                following = OPEN_RE.match(lines[index + 1]) if index + 1 < len(lines) else None
+                if following and not _starts_test(following.group("desc"), None, details):
+                    header = line
+                continue
             bare = None if match else (BARE_RESULT_RE.match(stripped) if open_desc is not None
                                        and not indented else None)
             if match or bare:

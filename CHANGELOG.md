@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: text-only unittest reports retain an earlier test's pending result when a timeout leaves a joined standalone header at the end of the stream. (progon-864)
 - Fixed: text-only unittest discovery puts legacy test descriptions in their module suites. (progon-863)
 - Fixed: text-only unittest reports attribute inline legacy results to the following test when an interrupted run has no timeout marker. (progon-862)
 - Fixed: `progon show <group> --infra` reads numeric unreadable-record counters stored as text and continues to show the other parts. (progon-861)

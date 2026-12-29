@@ -203,6 +203,18 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                                  ("m.B", model.PASSED, "m.B.test_b"))
                 self.assertEqual(timeout["rawStatus"], "timeout")
 
+    def test_joined_standalone_header_settles_only_corroborated_results_on_timeout(self):
+        prefix = ("PROGON-FILE tests\ntest_z (m.Z) ... \nConnecting ... ok\n"
+                  "test_a (m.A) ... test_b (m.B)\n")
+        for tail, names in (("", ["m.Z"]), ("ok\n", ["m.Z"]), ("Checks a row. ... ok\n", ["m.Z", "m.B"])):
+            with self.subTest(tail=tail):
+                *results, timeout = parse_stream(prefix + tail + "PROGON-EXIT 124\n", by_module=True)
+
+                self.assertEqual([(t["name"], t["status"], t["extra"].get("unsure")) for t in results],
+                                 [(name, model.PASSED, True) for name in names])
+                self.assertEqual(timeout["rawStatus"], "timeout")
+                self.assertNotIn("lastActiveTest", timeout["extra"])
+
     def test_modern_subtest_keeps_its_parent_when_output_starts_like_the_next_header(self):
         text = ("PROGON-FILE tests\ntest_a (m.A.test_a) ... test_b (m.B.test_b)\n"
                 "  test_a (m.A.test_a) (i=1) ... FAIL\n"

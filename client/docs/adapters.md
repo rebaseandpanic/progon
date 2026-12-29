@@ -374,8 +374,8 @@ qualified inline header with its own separator identifies the next test.
 A joined standalone header still needs a corroborating docstring.
 While a test is open, `Connecting ... ok` could be output or an appended
 result. The same applies when it follows the opening separator on the
-test's own line. A later bare result takes precedence. The next qualified test or a
-`Ran N` count with a missing result can supply enough context to use a
+test's own line. A later bare result takes precedence. The next qualified test, an inline
+join that ends the previous opening, or a `Ran N` count with a missing result can supply enough context to use a
 single candidate outcome for the open test. That outcome has unsure
 identity. A timeout without that context leaves the result unknown.
 A subtest outcome or a named failure heading with a subtest suffix rules
