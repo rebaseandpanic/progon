@@ -403,6 +403,27 @@ class ReleaseTest(unittest.TestCase):
                                side_effect=ProgonError("docker_timeout", "docker did not answer")):
             self.assertEqual(self.site.call("gc")[1]["build_cache"], {"removed": 1, "kept": 0})
 
+    def test_configured_image_gc_preview_leaves_old_classic_build_cache_intact(self):
+        configuration = self.site.root / "server.toml"
+        original = 'build_cache_keep_seconds = 60\n' + configuration.read_text()
+        configuration.write_text('image_gc_mode = "dry-run"\n' + original)
+        self.site.ok(self.site.call("release", *self.cred))
+        old = "sha256:" + "7" * 64
+        self.site.docker.images[old] = {"Id": old, "Config": {}}
+        now = self.site.clock.now
+        buildcache.write(self.site.root, {old: {"parent": None, "created_at": now, "used_at": now}})
+        self.site.clock.advance(61)
+
+        preview = self.site.ok(self.site.call("gc"))
+        self.assertEqual(preview["build_cache"], {"skipped": "dry_run", "kept": 1})
+        self.assertIn(old, buildcache.read(self.site.root))
+        self.assertIsNotNone(self.site.docker.image_inspect(old))
+
+        configuration.write_text(original)
+        enforced = self.site.ok(self.site.call("gc"))
+        self.assertEqual(enforced["build_cache"]["removed"], 1)
+        self.assertIsNone(self.site.docker.image_inspect(old))
+
     def test_a_slow_refused_untag_leaves_later_passes_for_another_grant_and_the_cache(self):
         grants = sorted((self.grant, self.site.grant(key="other")), key=lambda grant: grant["grant_id"])
         tags = []
