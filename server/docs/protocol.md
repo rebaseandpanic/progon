@@ -1257,7 +1257,10 @@ eligible data. The backing measurement only scans candidate data on the filesyst
 must stay in free space, up to the reserve bytes discounted by the claims. An inventory
 interrupted by its local deadline or a transient Docker failure is retried once with a fresh deadline. A completed
 measurement still counts if its last operation finishes after the local deadline, subject to cancellation of the
-step itself. If the backing still cannot be established, those bytes are required in free space. The line also
+step itself. If Docker info fails or reaches that deadline after the image-store scan finishes, a measurement
+of the image-store filesystem counts only the verified bytes from that scan. When Docker is known to share that
+filesystem, the Docker disk-usage scan must also finish. If the backing still cannot be established, those bytes
+are required in free space. The line also
 includes every other grant's live claim on the source store there
 (`source-claims/`, its `bytes`) and every other grant's live write into it there (`source-writes/`, its `bytes`, its
 writer living: §4 "Source store room"). Folder uploads use the same write records on the image store's filesystem.

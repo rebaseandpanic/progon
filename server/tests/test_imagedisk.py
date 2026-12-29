@@ -994,6 +994,55 @@ class StepsTest(DiskCase):
         with mock.patch.object(self.docker, "image_disk_usage", side_effect=cancelled_usage):
             self.assertEqual(watch(), "cancelled")
 
+    def test_watch_keeps_completed_store_backing_when_daemon_info_cannot_finish(self):
+        self.key(1, 3000, 100)
+        self.external("backing", 100)
+        peer, gid = self.roots[1], "b" * 32
+        self.reserve(peer, gid, STORE_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 3000)
+        room = self.room(self.free(STORE_FS)() - 1500)
+        unique_sizes = imageoci.unique_sizes
+
+        for failure, expected in (("inventory_timeout", None), ("docker_unavailable", None),
+                                  ("docker_error", None), ("cancelled", "cancelled")):
+            with self.subTest(failure=failure):
+                reason = None
+
+                def scan(*args, **kwargs):
+                    sizes = unique_sizes(*args, **kwargs)
+                    if failure == "inventory_timeout":
+                        self.clock[0] += imagedisk.WATCH_SECONDS
+                    return sizes
+
+                def failed_info(stop):
+                    nonlocal reason
+                    if failure == "cancelled":
+                        reason = "cancelled"
+                    imagestore.check_stop(stop)
+                    raise ProgonError(failure, "daemon info unavailable")
+
+                with mock.patch.object(imageoci, "unique_sizes", side_effect=scan), \
+                        mock.patch.object(self.docker, "daemon_info", side_effect=failed_info):
+                    watch = room.watch(lambda: reason, [("store", self.bound.path)])
+                    self.assertEqual(watch(), expected)
+
+    def test_watch_requires_full_reserve_when_docker_usage_fails_on_a_now_shared_filesystem(self):
+        self.key(1, 3000, 100)
+        self.external("backing", 100)
+        peer, gid = self.roots[1], "b" * 32
+        self.reserve(peer, gid, STORE_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 3000)
+        room = self.room(self.free(STORE_FS)() - 1500)
+        watch = room.watch(imagestore.never, [("store", self.bound.path)])
+        self.assertIsNone(watch())
+
+        self.clock[0] += imagedisk.WATCH_SECONDS
+        shared = dict(self.docker.info, DockerRootDir=str(self.bound.path))
+        with mock.patch.object(self.docker, "daemon_info", return_value=shared), \
+                mock.patch.object(self.docker, "image_disk_usage",
+                                  side_effect=ProgonError("docker_unavailable", "disk usage unavailable")):
+            self.assertEqual(watch(), imagedisk.DISK_FULL)
+
     def test_watch_preserves_cancellation_before_the_backing_inventory_starts(self):
         self.key(1, 3000, 100)
         peer = self.roots[1]

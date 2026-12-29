@@ -617,6 +617,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: image steps keep verified image-store backing when Docker info fails or reaches the inventory deadline. (progon-704)
 - Fixed: image eviction inventories only candidate data on the filesystem that needs space. (progon-703)
 - Fixed: image steps keep completed backing measurements when the Docker images and stored folders are on different filesystems. (progon-680)
 - Fixed: image steps keep a complete Docker disk-usage response at the backing inventory deadline when no folder scan remains. (progon-645)
