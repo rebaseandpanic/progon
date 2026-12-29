@@ -785,23 +785,26 @@ def parse_stream(text, by_module=False, facts=None):
         top_level = 0
         candidates = []  # possible results that may instead be output, in stream order
         for index, line in enumerate(lines):
+            inline_join = False
             if failed_subtest_parents:
                 line, header = _after_hidden_subtests(line, header, failed_subtest_parents)
             if exit_code == 124:
                 joined = _legacy_join(line, header)
                 if joined:
                     # The timeout can cut off the failure headings that explain this line.
-                    open_desc = header = sub_header = sub_open = subtest_parent = None
-                    candidates.clear()
+                    header = None
                     while joined:
                         _, line = joined
                         joined = _legacy_join(line, None)
                     if _qualified_header(line):
                         # A docstring line can corroborate a standalone header, but a bare word cannot.
+                        open_desc = sub_header = sub_open = subtest_parent = None
+                        candidates.clear()
                         following = OPEN_RE.match(lines[index + 1]) if index + 1 < len(lines) else None
                         if following and not _starts_test(following.group("desc"), None, details):
                             header = line
                         continue
+                    inline_join = True
             stripped = line.strip()
             indented = line.startswith((" ", "\t"))
             match = RESULT_RE.match(stripped)
@@ -823,7 +826,7 @@ def parse_stream(text, by_module=False, facts=None):
             # The standard doctest docstring repeats the ID, even for a single-module target.
             doctest_id = _test_id(header) if header is not None and desc.startswith("Doctest: ") else None
             doctest = doctest_id is not None and desc == "Doctest: " + doctest_id
-            qualified = _starts_test(desc, active, details)
+            qualified = inline_join or _starts_test(desc, active, details)
             pending_test = _starts_test(header, active, details)
             has_separator = bool(match or opened)
             docstring = not qualified and has_separator and pending_test
