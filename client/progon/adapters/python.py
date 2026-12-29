@@ -755,7 +755,11 @@ def parse_stream(text, by_module=False, facts=None):
             # The standard doctest docstring repeats the ID, even for a single-module target.
             doctest_id = _test_id(header) if header is not None and desc.startswith("Doctest: ") else None
             doctest = doctest_id is not None and desc == "Doctest: " + doctest_id
-            next_header = not indented and (doctest or _starts_test(desc, active, details))
+            qualified = _starts_test(desc, active, details)
+            docstring = not qualified and bool(match or opened) and _starts_test(header, active, details)
+            next_header = not indented and (doctest or docstring or
+                                            (qualified and (match or opened or
+                                                            not _starts_test(active, None, details))))
             if next_header or summary:
                 sub_header = sub_open = None
             if candidates and (summary or next_header):
@@ -765,7 +769,7 @@ def parse_stream(text, by_module=False, facts=None):
                     top_level += 1
                 candidates.clear()
                 open_desc = active = None
-                if not doctest:
+                if not (doctest or docstring):
                     header = None
             bare = None if match else (BARE_RESULT_RE.match(stripped) if open_desc is not None
                                        and not indented else None)
@@ -808,7 +812,7 @@ def parse_stream(text, by_module=False, facts=None):
                 sub_open, sub_header = sub_header, None  # the subtest's output follows its docstring line
                 continue
             if opened:
-                if doctest:
+                if doctest or docstring:
                     desc = header
                 elif not next_header:
                     if _starts_test(header, active, details):
@@ -822,7 +826,7 @@ def parse_stream(text, by_module=False, facts=None):
                 open_desc = desc
                 header = None
                 continue
-            if not summary and (next_header or HEADER_RE.match(line)):
+            if not summary and not indented and (qualified or HEADER_RE.match(line)):
                 header = line
                 if next_header:
                     open_desc = None

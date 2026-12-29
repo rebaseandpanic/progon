@@ -348,8 +348,10 @@ When a named text result carries a subtest suffix, its baseline key is the paren
 
 When a named test is open and has not printed a subtest result, ordinary
 ellipsis output such as `Connecting ... done` keeps it open, even after
-output like `worker (ready)`. A qualified unittest header can open the next
-test with or without a docstring. After subtest results the previous test
+output like `worker (ready)`. A qualified unittest header followed by
+` ... ` can open the next test. While a test is open, a standalone header
+needs a following docstring line with that separator to replace it. A bare
+result still belongs to the open test. After subtest results the previous test
 may already be finished, so the text fallback also permits custom test
 descriptions. A matching failure heading or a standard doctest docstring
 can identify a new test even when the previous result is missing. Without

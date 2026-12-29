@@ -98,6 +98,18 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                 self.assertNotEqual(result.get("rawStatus"), "count-mismatch")
                 self.assertTrue(result["extra"]["unsure"])
 
+    def test_standalone_headers_do_not_take_over_a_bare_result(self):
+        for opening, output, name in (
+                ("test_a (m.C)", "Loading (config.yaml)", "m.C"),
+                ("test_a (m.C.test_a)", "test_b (m.C.test_b)", "C.test_a")):
+            with self.subTest(opening=opening, output=output):
+                text = (f"PROGON-FILE tests\n{opening} ... starting\n{output}\nok\n"
+                        "Ran 1 test in 0.0s\nOK\nPROGON-EXIT 0\n")
+
+                result, = parse_stream(text, by_module=True)
+
+                self.assertEqual((result["name"], result["status"]), (name, model.PASSED))
+
     def test_bare_result_takes_precedence_over_result_shaped_output(self):
         text = ("PROGON-FILE tests\ntest_a (m.C.test_a) ... \nLoading (config.yaml)\nConnecting ... FAIL\nok\n"
                 "Ran 1 test in 0.0s\nOK\nPROGON-EXIT 0\n")
@@ -143,7 +155,9 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
         for following, active, finished in (
                 ("", "m.C.test_a", []),
                 ("test_b (m.C.test_b) ... waiting\n", "m.C.test_b", [("C.test_a", model.PASSED)]),
-                ("test_b (m.C.test_b)\n", "m.C.test_b", [("C.test_a", model.PASSED)])):
+                ("test_b (m.C.test_b)\n", "m.C.test_a", []),
+                ("test_b (m.C.test_b)\nChecks a row. ... waiting\n", "m.C.test_b",
+                 [("C.test_a", model.PASSED)])):
             with self.subTest(following=following):
                 *results, timeout = parse_stream(text + following + "PROGON-EXIT 124\n", by_module=True)
 
