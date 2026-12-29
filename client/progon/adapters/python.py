@@ -784,14 +784,15 @@ def parse_stream(text, by_module=False, facts=None):
         sub_parents = set()
         top_level = 0
         candidates = []  # possible results that may instead be output, in stream order
+        interrupted = exit_code == 124 or (exit_code != 0 and not reported)
         for index, line in enumerate(lines):
             inline_join = False
             if failed_subtest_parents:
                 line, header = _after_hidden_subtests(line, header, failed_subtest_parents)
-            if exit_code == 124:
+            if interrupted:
                 joined = _legacy_join(line, header)
                 if joined:
-                    # The timeout can cut off the failure headings that explain this line.
+                    # The interruption can cut off the failure headings that explain this line.
                     header = None
                     while joined:
                         _, line = joined

@@ -176,6 +176,19 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                 self.assertEqual(timeout["rawStatus"], "timeout")
                 self.assertEqual(timeout["extra"].get("lastActiveTest"), active)
 
+    def test_interrupted_legacy_stream_attributes_only_a_completed_inline_tail(self):
+        prefix = "PROGON-FILE tests\ntest_a (m.A) ... test_b (m.B)"
+        for marker in ("PROGON-EXIT 137\n", ""):
+            for tail, expected in ((" ... ok\n", [("m.B", "m.B.test_b")]), ("\n", []), ("\nok\n", [])):
+                with self.subTest(marker=marker, tail=tail):
+                    results = parse_stream(prefix + tail + marker, by_module=True)
+
+                    named = [(t["name"], (t["extra"] or {}).get("key")) for t in results
+                             if t["name"] in ("m.A", "m.B")]
+                    self.assertEqual(named, expected)
+                    self.assertEqual([t["status"] for t in results if t["name"] == "m.B"],
+                                     [model.PASSED] if expected else [])
+
     def test_inline_legacy_join_settles_the_previous_open_tests_result(self):
         for header, name in (("test_z (m.Z)", "m.Z"), ("test_z (pkg.C.test_z)", "C.test_z")):
             with self.subTest(header=header):
