@@ -444,6 +444,41 @@ class PlanTest(unittest.TestCase):
                 self.assertEqual(len(plan.selections), parts)
                 self.assertEqual(sum(work["weight"] for work in plan.works), 100)
 
+    def test_stryker_sparse_phase_reference_deducts_setup_from_whole_run_time(self):
+        source = self.root / "large.ts"
+        cases = (
+            # 600 s prepare, 100 s initial tests and 1200 s for mutants. The
+            # test-stage duration excludes prepare and cannot fund all 700 s of setup.
+            (1900, 1300, 700, 12, [50, 50]),
+            # Time outside the runner can make whole-run time much longer than
+            # the test stage. The estimate is bounded by the 900 s stage interval.
+            (4000, 900, 100, 60, [100]),
+        )
+        for index, (elapsed, test_seconds, setup, execution, weights) in enumerate(cases):
+            with self.subTest(elapsed=elapsed, test_seconds=test_seconds):
+                source.write_text(f"x += {index};\n" * 100)
+                self.stryker_history(f"legacy-complete-{index}", source, ["Killed"] * 100,
+                                     elapsed, test_seconds=test_seconds)
+                self.stryker_history(f"phase-cancelled-{index}", source, ["Killed"] + ["Pending"] * 99,
+                                     setup + execution, phase_timing=(setup, execution))
+
+                plan = self.stryker_plan(source, 1800)
+
+                self.assertEqual([work["weight"] for work in plan.works], weights)
+
+    def test_stryker_looks_past_a_full_window_of_sparse_phase_timings(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-legacy-complete", source, ["Killed"] * 100, 1000)
+        for index in range(5):
+            self.stryker_history(f"b-phase-cancelled-{index}", source, ["Killed"] + ["Pending"] * 99,
+                                 160, phase_timing=(100, 60))
+
+        plan = self.stryker_plan(source, 1800)
+
+        self.assertFalse(plan.grouped)
+        self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
+
     def test_stryker_retry_looks_past_unrelated_runs_to_find_separate_timings(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)

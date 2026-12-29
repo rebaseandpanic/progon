@@ -185,9 +185,12 @@ def _observed_lines(history, local, checksums, requested):
                         crossing.setdefault(path, set()).update(range(start + 1, end + 1))
                 lines.update((line, measured[line]) for line in range(first, last + 1))
             missing -= covered
-        if not missing and (len(timings) == HISTORY or
-                            checked >= TIMING_LOOKBACK and len(timings) + len(inclusive_timings) >= HISTORY):
-            break
+        if not missing:
+            if checked >= TIMING_LOOKBACK and len(timings) + len(inclusive_timings) >= HISTORY:
+                break
+            if len(timings) == HISTORY and (len(inclusive_timings) == HISTORY
+                                           or any(fraction == 1 for _, fraction, _, _ in timings)):
+                break
     if missing:
         return {}, {}, [], [], 0
     return weights, crossing, timings, inclusive_timings, overhead
@@ -199,19 +202,21 @@ def _representative_rate(timings, inclusive_timings, overhead):
         timings, inclusive_timings = inclusive_timings, []
     if not timings:
         return None, 0
-    most_observed, reference = max((fraction, rate) for rate, fraction, _ in timings)
+    most_observed, reference = max((fraction, rate) for rate, fraction, _, _ in timings)
     legacy_references = []
-    for rate, fraction, measured in inclusive_timings:
-        if fraction > most_observed and measured:
-            # Use the known setup as an estimate for the older run once.
-            execution_rate = rate - overhead / measured
+    for rate, fraction, measured, elapsed in inclusive_timings:
+        if fraction > most_observed and measured and elapsed is not None:
+            # Setup includes preparation before the test stage. Deduct it from
+            # whole-run time, then cap the estimate at the original rate so time
+            # spent outside the runner cannot inflate the legacy reference.
+            execution_rate = min(rate, (elapsed - overhead) / measured)
             if execution_rate > 0:
                 legacy_references.append((fraction, execution_rate))
     if legacy_references:
         _, reference = max(legacy_references)
     # Apply a partial report's observed rate to the share it measured. Estimate the
     # rest from a more representative sample if there is one.
-    rate = max(reference + (rate - reference) * fraction for rate, fraction, _ in timings)
+    rate = max(reference + (rate - reference) * fraction for rate, fraction, _, _ in timings)
     return rate, len(timings) + len(legacy_references)
 
 
