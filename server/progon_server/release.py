@@ -400,11 +400,14 @@ def _legacy_steps(ctx, grant, label, own, protected):
 
 
 def _deferred_image(ctx, grant, image_id):
-    """The candidate's parent, and whether its names or labels keep it out of the grant's cleanup."""
+    """The candidate's parent, current keep decision and whether the grant labelled and named it."""
     state, info = _grant_image(ctx, grant, image_id)
     if state == "gone":
         return None
-    return [info.get("Parent") or None, state == "kept" and not _named_by_the_grant_alone(grant, info)]
+    names = (info.get("RepoTags") or []) + (info.get("RepoDigests") or [])
+    prefix = image_namespace(grant["grant_id"]) + "/"
+    return [info.get("Parent") or None, state == "kept" and not _named_by_the_grant_alone(grant, info),
+            _grant_image_labels(grant, info) and any(name.startswith(prefix) for name in names)]
 
 
 def _deferred_images(inventory, protected, cached):
@@ -423,6 +426,7 @@ def _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected, c
 
     tags_left, waiting_for = [], set()
     order, _, peer_ancestors = _untag_plan(ctx, grant, tags, own, inspect=inspect, protected=protected)
+    tagged = {image_id for _, image_id, _ in order}
     for tag, image_id, under in order:
         if image_id in peer_ancestors or (
                 image_id in protected and not _other_reference(inspect(tag), tag, image_id)):
@@ -443,7 +447,7 @@ def _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected, c
         else:
             own = listed
     done, kept, refused, parents = set(), set(), {}, {}
-    owned, permanent = set(), set()
+    owned, permanent, peer_wait = set(), set(), {}
     live, waiting = {}, set()  # `waiting`: the grant's own images that only a tag of its own, refused above, names
     while True:
         removed = False
@@ -457,6 +461,8 @@ def _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected, c
                 continue
             parents[image_id] = info.get("Parent") or None
             same_grant = state == "live" or _named_by_the_grant_alone(grant, info)
+            if image_id in protected and image_id in tagged and _grant_image_labels(grant, info):
+                peer_wait[image_id] = parents[image_id]
             if same_grant:
                 owned.add(image_id)
             elif image_id not in protected:
@@ -508,13 +514,15 @@ def _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected, c
     retryable = (owned & peer_ancestors) - _with_ancestors(permanent, parents)
     pending = retryable | ((live.keys() | below) - held)
     images_left = [i for i in own if i in pending and i not in done]
-    if tags_left or images_left or discovery_pending:
+    if tags_left or images_left or peer_wait or discovery_pending:
         grant["images_left"] = {"tags": tags_left, "images": {i: parents.get(i) for i in images_left},
                                 "incomplete": not known}
         if discovery_pending:
             grant["images_left"]["discovery"] = {"candidates": images_left, "listed": False}
         if peer_ancestors:
             grant["images_left"]["parents"] = parents
+        if peer_wait:
+            grant["images_left"]["peer_wait"] = peer_wait
         if tags_left:
             grant["images_left"]["tag_plan"] = [item for item in order if item[0] in tags_left]
     else:
@@ -575,11 +583,14 @@ def _untag_plan(ctx, grant, tags, own, *, inspect=None, prior=(), protected=()):
 
 def _named_by_the_grant_alone(grant, info):
     """Whether an image with the grant's labels has no reference but those in the grant's namespace."""
-    labels = (info.get("Config") or {}).get("Labels") or {}
     names = (info.get("RepoTags") or []) + (info.get("RepoDigests") or [])
     return bool(names) and all(name.startswith(image_namespace(grant["grant_id"]) + "/") for name in names) \
-        and labels.get(grants.LABEL_GRANT) == grant["grant_id"] \
-        and labels.get(grants.LABEL_OWNER) in (None, grant["owner"])
+        and _grant_image_labels(grant, info)
+
+
+def _grant_image_labels(grant, info):
+    labels = (info.get("Config") or {}).get("Labels") or {}
+    return labels.get(grants.LABEL_GRANT) == grant["grant_id"] and labels.get(grants.LABEL_OWNER) in (None, grant["owner"])
 
 
 def _has_names(info):
@@ -656,7 +667,8 @@ def _retry_images(ctx, grant, left, enough, protected):
         _discover_deferred_images(ctx, grant, left, enough, protected)
     retry = left["retry"] = dict(left.get("retry") or {})
     images = left.get("images") or {}
-    parents = left.get("parents", images)
+    peer_wait = left.get("peer_wait") or {}
+    parents = {**peer_wait, **left.get("parents", images)}
     tag_plan = left.get("tag_plan") or []
     tagged = {image_id for _, image_id, _ in tag_plan}
     peer_holds = sorted(protected & (parents.keys() | tagged))
@@ -722,17 +734,23 @@ def _retry_images(ctx, grant, left, enough, protected):
         retry["checked"] = checks
     named = [image_id for image_id in parents if image_id not in protected and _has_names(inspect(image_id))]
     kept = _with_ancestors(named, parents)
-    ready = {image_id: parent for image_id, parent in images.items()
+    ready = {image_id: parent for image_id, parent in (images | peer_wait).items()
              if image_id not in kept and image_id not in protected and image_id not in peer_ancestors}
     if not buildcache.adopt(ctx.root, ready, ctx.now()):
         return False
     left["images"] = {image_id: parent for image_id, parent in images.items()
                       if image_id in peer_ancestors and image_id not in kept}
+    still_held = {image_id: parent for image_id, parent in peer_wait.items()
+                  if (image_id in protected or image_id in peer_ancestors) and image_id not in kept}
+    if still_held:
+        left["peer_wait"] = still_held
+    else:
+        left.pop("peer_wait", None)
     if "discovery" in left:
         left["discovery"]["candidates"] = list(left["images"])
         left["discovery"].pop("checked", None)
     retry.clear()
-    return not left["images"] and "discovery" not in left
+    return not left["images"] and not still_held and "discovery" not in left
 
 
 def _discover_deferred_images(ctx, grant, left, enough, protected):
@@ -748,13 +766,19 @@ def _discover_deferred_images(ctx, grant, left, enough, protected):
             inventory.pop(image_id, None)
     discovery["peer_holds"] = sorted(holds)
     for image_id in discovery["candidates"]:
-        if image_id not in inventory:
+        if image_id not in inventory or (inventory[image_id] is not None and len(inventory[image_id]) == 2):
             if enough():
                 raise _ImageRetryBudget
             inventory[image_id] = _deferred_image(ctx, grant, image_id)
     parents, left["images"] = _deferred_images(inventory, protected, buildcache.read(ctx.root).keys())
     # Keep links from peer-held children already examined in a previous pass.
     left["parents"] = {**(left.get("parents") or {}), **parents}
+    peer_wait = {image_id: inventory[image_id][0] for image_id in holds
+                 if inventory[image_id] is not None and inventory[image_id][2]}
+    if peer_wait:
+        left["peer_wait"] = {**(left.get("peer_wait") or {}), **peer_wait}
+        for image_id in peer_wait:
+            left["images"].pop(image_id, None)
     if discovery.get("listed"):
         del left["discovery"]
 
@@ -770,9 +794,7 @@ def _grant_image(ctx, grant, image_id, *, inspect=None):
     info = (ctx.docker.image_inspect if inspect is None else inspect)(image_id)
     if info is None:
         return "gone", None
-    labels = (info.get("Config") or {}).get("Labels") or {}
-    if info.get("RepoTags") or info.get("RepoDigests") or labels.get(grants.LABEL_GRANT) != grant["grant_id"] \
-            or labels.get(grants.LABEL_OWNER) not in (None, grant["owner"]):
+    if _has_names(info) or not _grant_image_labels(grant, info):
         return "kept", info
     return "live", info
 
@@ -903,7 +925,10 @@ def _pending_peer_images(ctx, grant, checkpoint):
     candidates = discovery.get("candidates", [])
     if not isinstance(candidates, list) or not all(isinstance(image_id, str) for image_id in candidates):
         raise ValueError("invalid pending grant image candidates")
-    pending = set(images).union(candidates)
+    peer_wait = left.get("peer_wait", {})
+    if not isinstance(peer_wait, dict):
+        raise ValueError("invalid waiting peer images")
+    pending = set(images).union(candidates).difference(peer_wait)
     for tag in tags:
         if not isinstance(tag, str):
             raise ValueError("invalid pending grant image tag")

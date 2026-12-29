@@ -1414,6 +1414,55 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(docker.image_inspect(step) is not None, external_name)
                 self.assertEqual(docker.image_inspect("team/retained:1") is not None, external_name)
 
+    def test_original_grant_reclaims_peer_descendant_that_survives_its_last_tag(self):
+        for deferred, external in ((False, False), (True, False), (True, True)):
+            with self.subTest(deferred=deferred, external=external):
+                self.setUp()
+                tags, step = self.stacked_builds()
+                docker = self.site.docker
+                child = docker.images[tags[1]]
+                child_id = child["Id"]
+                write_job(self.site.root, "b" * 24, self.gid, state="succeeded", kind="build", seq=2,
+                          image_id=child_id, grant_steps=[step], grant_steps_complete=False)
+                peer = Site(self, toml=self.site.toml)
+                peer.docker = docker
+                offer = peer.grant()
+                peer_id = offer["grant_id"]
+                peer_tag = "pg-%s/load:1" % peer_id[:12]
+                docker.images[peer_tag] = child
+                if external:
+                    docker.images["team/retained:1"] = child
+                write_job(peer.root, "c" * 24, peer_id, state="succeeded", kind="load", images=[{"id": child_id}])
+                fence = (imagestore.hold(self.site.image_store / "builds.lock", shared=True)
+                         if deferred else contextlib.nullcontext())
+                with fence:
+                    self.site.ok(self.site.call("release", *self.cred))
+                self.site.ok(self.site.call("gc"))
+                self.assertIsNone(docker.image_inspect(tags[1]))
+                self.assertIsNotNone(docker.image_inspect(tags[0]))
+
+                untag = docker.untag_image
+
+                def untag_with_conflict(tag):
+                    if tag == peer_tag and not external:
+                        docker.images[child_id] = child
+                        docker.images_in_use.add(child_id)
+                    return untag(tag)
+
+                with mock.patch.object(docker, "untag_image", side_effect=untag_with_conflict):
+                    peer.ok(peer.call("release", *peer.cred(offer)))
+                self.assertIsNone(docker.image_inspect(peer_tag))
+                self.assertIsNotNone(docker.image_inspect(child_id))
+                self.site.ok(self.site.call("gc"))
+                self.assertIsNotNone(docker.image_inspect(child_id))
+                docker.images_in_use.discard(child_id)
+
+                for _ in range(2):
+                    peer.ok(peer.call("gc"))
+                    self.site.ok(self.site.call("gc"))
+                for ref in (child_id, tags[0], step):
+                    self.assertEqual(docker.image_inspect(ref) is not None, external, ref)
+
     def test_a_build_whose_record_lost_its_result_is_walked_down_from_its_tag(self):
         # its process ended after the daemon tagged the result and before the record named it
         final, grant_step, run_step = self.grant_build()
