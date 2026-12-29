@@ -2170,7 +2170,8 @@ The complete plan supplies mutant locations for splitting, including for literal
 When matching saved locations distinguish potential tests from `NoCoverage`, and the saved test input fingerprint
 matches the current snapshot and runner settings, the planner can balance ranges by potential tests. Older reports
 without the fingerprint and changed inputs use the full census to balance parts. Every selected location remains in a part.
-A known mismatch also estimates the execution time without assuming those historical locations still lack coverage.
+A known mismatch uses the per-tested rate from interrupted timings and the per-scheduled rate from budget
+projections to estimate execution time for the full census. Completed timings keep their historical census average.
 A group balanced by coverage checks the fingerprint again when taking each part's snapshot. If the test inputs
 change during preparation of those snapshots, run the command again with the updated inputs.
 The early check applies to the command runner, runs without test bail, and plans with one test per mutant
