@@ -345,6 +345,50 @@ class PrepareTest(unittest.TestCase):
                 resume.restore(run, plan, image, target)
         self.assertFalse(target.exists())
 
+    def test_retry_ignores_damaged_metadata_and_uses_the_most_measured_eligible_checkpoint(self):
+        run = store.create_run_dir(self.config.runs_dir, "retry")
+        filename = "cache.json"
+        image = "sha256:" + "a" * 64
+        plan = {"resume": {"fresh": False, "source": "retry", "files": [filename]}}
+
+        def candidate(key, data):
+            previous = store.create_run_dir(self.config.runs_dir, key)
+            checkpoint = previous / "results" / resume.DIRECTORY
+            checkpoint.mkdir(parents=True)
+            (checkpoint / filename).write_text(key)
+            (previous / "report.json").write_text(data)
+            return previous
+
+        def metadata(source="retry", **fields):
+            return {"resume": dict(key=[source, image], **fields)}
+
+        bad_json = candidate("bad-json", "{")
+        bad_group = candidate("bad-group", json.dumps(model.new_report(metadata(measured=90, group=["invalid"]))))
+        # This part kept a checkpoint before its report lost its result sections. Its retry metadata still
+        # identifies the interruption, so the finished sibling's checkpoint is eligible.
+        partial = candidate("group-p1", json.dumps({"schema": model.SCHEMA, "meta": metadata(
+            source="other-part", measured=1, group="group", complete=False)}))
+        complete = candidate("group-p2", json.dumps(model.new_report(metadata(
+            measured=4, group="group", complete=True))))
+        fewer_results = candidate("other", json.dumps(model.new_report(metadata(measured=2))))
+        iterdir = Path.iterdir
+
+        def ordered(path):
+            if path == self.config.runs_dir:
+                return iter((run, bad_json, bad_group, partial, fewer_results, complete))
+            return iterdir(path)
+
+        target = run / "restored"
+        with mock.patch.object(Path, "iterdir", ordered):
+            self.assertEqual(resume.restore(run, plan, image, target), [filename])
+            # A shared scope alone does not require the merge path when the eligible checkpoints are exact.
+            scoped_plan = dict(plan, resume=dict(plan["resume"], scope="pool"))
+            scoped_target = run / "restored-with-scope"
+            self.assertEqual(resume.restore(run, scoped_plan, image, scoped_target, adapter=StrykerJsAdapter()),
+                             [filename])
+        self.assertEqual((target / filename).read_text(), complete.name)
+        self.assertEqual((scoped_target / filename).read_text(), complete.name)
+
     def test_completed_part_is_restored_only_if_its_group_was_interrupted(self):
         from progon.adapters.gomutants import read_cache
 
