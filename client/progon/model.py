@@ -298,7 +298,10 @@ def write_report(path, report):
 
 def read_report(path):
     with open(path, encoding="utf-8") as handle:
-        report = json.load(handle)
+        try:
+            report = json.load(handle)
+        except RecursionError as exc:
+            raise ValueError("%s: report JSON is nested too deeply" % path) from exc
     if not isinstance(report, dict):
         raise ValueError("%s: not a report (a JSON %s)" % (path, type(report).__name__))
     if report.get("schema") != SCHEMA:
@@ -321,6 +324,14 @@ def _optional_text(record, *keys):
     return all(record.get(key) is None or isinstance(record[key], str) for key in keys)
 
 
+def _optional_text_list(value):
+    return value is None or (isinstance(value, list) and all(isinstance(item, str) for item in value))
+
+
+def _optional_number(value):
+    return value is None or isinstance(value, (int, float)) and math.isfinite(value)
+
+
 def _valid_mutant_location(mutant):
     location = mutant.get("location")
     start = location.get("start") if isinstance(location, dict) else None
@@ -335,8 +346,9 @@ def validate_report_records(report, path):
     for stage in report["stages"]:
         if not _optional_text(stage, "reason"):
             raise ValueError("%s: report stage reasons must be text" % path)
-        tail = stage.get("tail")
-        if tail is not None and (not isinstance(tail, list) or any(not isinstance(line, str) for line in tail)):
+        if not _optional_text(stage, "log"):
+            raise ValueError("%s: report stage log paths must be text" % path)
+        if not _optional_text_list(stage.get("tail")):
             raise ValueError("%s: report stage log tails must be arrays of text lines" % path)
     if any(not isinstance(test, dict) or not isinstance(test.get("name"), str)
            or test.get("status") not in TEST_STATUSES
@@ -348,15 +360,29 @@ def validate_report_records(report, path):
     if any(not _optional_text(test, "message", "trace") or not _optional_text(test.get("extra") or {}, "output")
            for test in report["results"]["tests"]):
         raise ValueError("%s: report test messages, traces and output must be text" % path)
+    for test in report["results"]["tests"]:
+        if not _optional_number(test.get("duration")):
+            raise ValueError("%s: report test duration must be a finite number" % path)
+        if not _optional_text(test, "filePath") or not _optional_text_list((test.get("extra") or {}).get("attachments")):
+            raise ValueError("%s: report test files and attachments must name text paths" % path)
     meta = report.get("meta")
-    seconds = meta.get("seconds") if isinstance(meta, dict) else None
-    if seconds is not None and (not isinstance(seconds, (int, float)) or not math.isfinite(seconds)):
-        raise ValueError("%s: report elapsed time must be a finite number" % path)
+    if isinstance(meta, dict):
+        if not _optional_number(meta.get("seconds")):
+            raise ValueError("%s: report elapsed time must be a finite number" % path)
+        tool = meta.get("tool")
+        if tool is not None and (not isinstance(tool, dict)
+                                 or any(not isinstance(tool.get(key), str) for key in ("name", "version"))):
+            raise ValueError("%s: report tool metadata must contain a text name and version" % path)
     mutation = report.get("mutation")
-    validate_mutation_records(mutation, path)
-    if mutation is not None and any(not isinstance(mutant.get("mutatorName"), str) or not _valid_mutant_location(mutant)
-                                    for mutant in mutation["mutants"]):
-        raise ValueError("%s: report mutants must contain a mutator name and start line" % path)
+    validate_comparison_records(mutation, path)
+    if mutation is not None:
+        for mutant in mutation["mutants"]:
+            if not _valid_mutant_location(mutant):
+                raise ValueError("%s: report mutants must contain a start line" % path)
+            if not _optional_text(mutant, "diff", "statusReason"):
+                raise ValueError("%s: report mutant diffs and status reasons must be text" % path)
+        if not _optional_text_list(mutation.get("notes")):
+            raise ValueError("%s: report mutation notes must be an array of text lines" % path)
 
 
 def validate_mutation_records(mutation, path):
