@@ -659,10 +659,10 @@ def op_active(path, name, op):
         _check_op(path, name, op)
 
 
-def op_tombstone(ctx, name):
+def op_tombstone(ctx, name, *, stop=imagestore.never):
     """Mark operation `name` a tombstone: no change of the store goes through for it any more."""
     path = usable(ctx)
-    with _guard(path), _locked(ctx, path):
+    with _guard(path), _locked(ctx, path, stop=stop):
         _tombstone(path, name)
 
 
@@ -688,10 +688,10 @@ def abandon_ask(ctx, name, stop):
             os.unlink(_op_path(path, name))
 
 
-def op_remove(ctx, name):
+def op_remove(ctx, name, *, stop=imagestore.never):
     """Remove the record of operation `name`, once everything of it (incoming, pins) is gone."""
     path = usable(ctx)
-    with _guard(path), _locked(ctx, path):
+    with _guard(path), _locked(ctx, path, stop=stop):
         with contextlib.suppress(FileNotFoundError):
             os.unlink(_op_path(path, name))
 
@@ -705,18 +705,19 @@ def incoming_begin(ctx, name, op, *, stop=imagestore.never):
         store.make_private_dir(path / "incoming" / name, exist_ok=True)
 
 
-def incoming_remove(ctx, name):
+def incoming_remove(ctx, name, *, stop=imagestore.never):
     """Remove `incoming/<name>/`: a file left there that was linked into `objects/` leaves the content unpinned."""
     path = usable(ctx)
     _require_name(name)
     directory = path / "incoming" / name
-    with _guard(path), _locked(ctx, path):
+    with _guard(path), _locked(ctx, path, stop=stop):
         if not os.path.lexists(directory):
             return
         with _changing(path):
             freed_bytes = freed_inodes = 0
             recount = False
             for entry in _names(directory):
+                imagestore.check_stop(stop)
                 sha = entry.split(".", 1)[0]
                 left = _lstat(directory / entry)
                 try:
@@ -800,6 +801,8 @@ def _dead(ctx, record):
                 return True
             current = grant.get("source_op")
             published = isinstance(current, dict) and current.get("id") == record["op"]
+            if published and current.get("state") == "cancelled":
+                return True
             if asker_gone and not published:
                 return True
     return False
@@ -1001,11 +1004,11 @@ def pin(ctx, name, op, shas, keep=None, *, stop=imagestore.never):
     return missing
 
 
-def unpin(ctx, name):
+def unpin(ctx, name, *, stop=imagestore.never):
     """Remove the pins of operation `name`: what no other pin holds may be evicted again."""
     path = usable(ctx)
-    with _guard(path), _locked(ctx, path):
-        _unpin(ctx, path, name)
+    with _guard(path), _locked(ctx, path, stop=stop):
+        _unpin(ctx, path, name, lambda: imagestore.check_stop(stop))
 
 
 def _unpin(ctx, path, name, checkpoint=imagestore.never):

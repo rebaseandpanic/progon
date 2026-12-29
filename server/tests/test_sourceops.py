@@ -698,6 +698,36 @@ class AskAndPutTest(SourceOpsCase):
         self.nothing_begun()
         self.assertEqual(self.links(self.site.source_store, sha(b"kept\n")), 1)
 
+    def test_a_busy_store_falls_back_while_beginning_or_replacing_an_ask(self):
+        data = b"kept\n"
+        entries = [("kept.txt", "file", data)]
+        for replace in (False, True):
+            with self.subTest(replace=replace):
+                self.setUp()
+                self.warm(entries)
+                previous = self.asked(entries) if replace else None
+                self.site.control_time()
+                limit = self.site.clock.now + 10
+                with (self.site.source_store / "lock").open("rb") as held:
+                    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+                    def release_on_overrun(now):
+                        if now >= limit:
+                            held.close()
+
+                    self.site.on_sleep = release_on_overrun
+                    result = self.asked(entries)
+                    self.assertEqual((result["action"], result.get("reason")), ("archive", "ledger"))
+                    self.assertFalse(held.closed)
+                    self.assertNotIn("op", result)
+                    if previous is not None:
+                        _, denied, _ = self.put(previous["op"], [])
+                        self.assertEqual(denied["error"]["code"], "source_stale")
+
+                self.site.ok(self.site.call("gc"))
+                self.assertEqual(self.links(self.site.source_store, sha(data)), 1)
+                self.nothing_begun()
+
     def test_a_content_of_need_that_was_not_sent_is_missing_with_its_hash(self):
         first, second = b"sent\n", b"not sent\n"
         answer = self.asked([("one.txt", "file", first), ("two.txt", "file", second)])
@@ -942,11 +972,11 @@ class EndOfOperationTest(SourceOpsCase):
                 self.assertTrue(staging.is_dir() and incoming.is_dir() and pin.is_dir() and record.is_file())
                 seen, real_remove = [], sourcestore.op_remove
 
-                def remove(ctx, removed):
+                def remove(ctx, removed, **kwargs):
                     if removed == name:
                         seen.append((staging.exists(), incoming.exists(), pin.exists(), process.poll() is not None,
                                      json.loads(record.read_text())["state"]))
-                    return real_remove(ctx, removed)
+                    return real_remove(ctx, removed, **kwargs)
                 signals, killing = self.watch(process)
                 begun = self.site.clock()
                 with killing, mock.patch.object(sourcestore, "op_remove", remove):
@@ -1004,11 +1034,11 @@ class EndOfOperationTest(SourceOpsCase):
         answer, name, process = self.begin_writer(ignore_term=False)
         calls, real_unpin = [], sourcestore.unpin
 
-        def unpin(ctx, removed):
+        def unpin(ctx, removed, **kwargs):
             if not calls:
                 calls.append(removed)
                 raise OSError(errno.EIO, "injected")
-            return real_unpin(ctx, removed)
+            return real_unpin(ctx, removed, **kwargs)
         record = self.site.source_store / "ops" / (name + ".json")
         with reap_writer(process, terminating_signal=signal.SIGTERM), mock.patch.object(sourcestore, "unpin", unpin):
             self.trigger("source-ask")

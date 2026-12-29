@@ -694,6 +694,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: source asks fall back to archive uploads when a busy store delays operation setup or cleanup. (progon-877)
 - Fixed: admission can finish a large source-store recount before taking its locks, so a missing estimate need not repeatedly block grants. (progon-875)
 - Fixed: source-store cleanup preserves the pins of an ask that publishes its grant record as the asker exits. (progon-874)
 - Fixed: slow Docker inventory leaves more of the eviction budget available to free disk space while preserving peer claims. (progon-873)

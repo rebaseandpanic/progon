@@ -1427,6 +1427,8 @@ store lacks when the portion is reserved.
 Pinning cached contents against other grants' promises has a 2 s budget for the ledger and source-store locks
 and for checking and pinning the contents. If it cannot finish in that budget, `source-ask` releases the ledger
 and falls back to the archive with `reason: ledger`.
+Starting an ask and cleaning up its previous operation each have a separate 2 s budget for source-store work.
+If cleanup is deferred, the previous operation is cancelled on the grant record before the archive answer.
 A retried `source-put` can record its new writer early if the reservation fits without eviction. Otherwise it
 makes the grant's promised room free first, settling its claims, and then reserves the writer's record.
 
