@@ -694,6 +694,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: slow Docker inventory leaves more of the eviction budget available to free disk space while preserving peer claims. (progon-873)
 - Fixed: archive uploads recognize gzip when its header arrives in separate SSH reads. (progon-876)
 - Fixed: a slow image-store scan no longer consumes the time allowed to verify folder backing against Docker. (progon-809)
 - Fixed: OCI eviction preserves peer claim backing when the Docker image filesystem cannot be verified. (progon-808)
