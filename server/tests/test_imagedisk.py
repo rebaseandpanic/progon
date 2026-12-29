@@ -791,6 +791,32 @@ class ProtectionTest(DiskCase):
         self.assertEqual(self.keys_left(), [])
         self.assertEqual(writers, [True, True])
 
+    def test_a_claim_from_a_legacy_admission_during_inventory_keeps_its_backing(self):
+        first, _ = self.key(1, 4000, 100)
+        second, _ = self.key(2, 4000, 200)
+        gid = "b" * 32
+        root = self.roots[1]
+        store.open_path(root, gid).touch()
+        inventory = self.docker.image_disk_usage
+        published = False
+
+        def late_claim(stop=None):
+            nonlocal published
+            if not published:
+                # The previous server version takes only the ledger when it publishes a claim.
+                with imagestore.attempt(self.bound.path / "ledger.lock", shared=False) as entered:
+                    self.assertTrue(entered)
+                    diskledger.claim(self.bound.path, root, gid, DOCKER_FS, 8000)
+                published = True
+            return inventory(stop=stop)
+
+        with mock.patch.object(self.docker, "image_disk_usage", side_effect=late_claim):
+            report = self.evict(DOCKER_FS, self.free(DOCKER_FS)() + 1)
+
+        self.assertTrue(published)
+        self.assertFalse(report["enough"])
+        self.assertEqual(self.keys_left(), [first, second])
+
     def test_a_cancelled_oci_sweep_counts_the_detached_root_and_settles_the_space_already_freed(self):
         digest = self.external("removing", 0)
         original = self.blob_files()

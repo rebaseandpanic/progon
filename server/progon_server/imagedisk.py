@@ -330,22 +330,25 @@ def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestor
     with bound.evict_lock(shared=False, stop=cancelled, sleep=sleep):
         imagestore.check_stop(cancelled)
         required = target_bytes + (line(cancelled) if line is not None else 0)
-        report["required_bytes"] = required
-        with bound.ledger_lock(stop=cancelled, sleep=sleep):
-            keep = diskledger.other_image_claims(bound.path, fs, gid)
         try:
             while free() < required:
                 imagestore.check_stop(cancelled)
+                with bound.ledger_lock(stop=cancelled, sleep=sleep):
+                    keep = diskledger.other_image_claims(bound.path, fs, gid)
                 guard = protected(bound.path, cancelled)
                 options = _eviction_options(bound, docker, device, fs, info, cancelled, sleep, image_directory,
                                             tried, guard, keep)
                 if not options:
                     break
                 candidate = options[0]
-                tried.add((candidate["kind"], candidate["name"]))
                 before = free()
                 imagestore.check_stop(cancelled)
                 with _eligible(bound, candidate, guard) as eligible:
+                    # A server on the previous version can add a claim without holding evict.lock.
+                    with bound.ledger_lock(stop=cancelled, sleep=sleep):
+                        if diskledger.other_image_claims(bound.path, fs, gid) > keep:
+                            continue
+                    tried.add((candidate["kind"], candidate["name"]))
                     if not eligible or not _remove(bound, docker, candidate, guard, cancelled, sleep):
                         continue
                 report["count"] += 1
