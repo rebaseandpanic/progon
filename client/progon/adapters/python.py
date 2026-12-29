@@ -681,7 +681,7 @@ def parse_stream(text, by_module=False, facts=None):
             from_records = [t for outcomes, _ in runs for t in _from_outcomes(outcomes, file, by_module)]
             tests += from_records
             _block_end(tests, first_index, file, lines, exit_code, ran=sum(reported), running=None, lost=0,
-                       executed=sum(1 for t in from_records if t["status"] != model.SKIPPED))
+                       executed=sum(1 for t in from_records if t["status"] != model.SKIPPED), by_module=by_module)
             continue
         results = []  # (description, result, skip reason, indented, named by its own id)
         open_desc = None
@@ -751,6 +751,8 @@ def parse_stream(text, by_module=False, facts=None):
                 open_desc = None
                 header = None
         running = open_desc if ran is None else None
+        if by_module and exit_code == 124 and ran is None and header is not None:
+            running = header
         executed = 0
         for desc, result, reason, indented, sure in results:
             name = _short_name(desc)
@@ -782,11 +784,11 @@ def parse_stream(text, by_module=False, facts=None):
             tests.append(model.new_test(name, status, [suite], message=message, trace=trace, filePath=file_path,
                                         line=line_no, rawStatus=result.split(" ", 1)[0], extra=extra or None))
         _block_end(tests, first_index, file, lines, exit_code, ran=ran, running=running, executed=executed,
-                   lost=(ran - top_level - len(sub_parents)) if ran is not None else 0)
+                   lost=(ran - top_level - len(sub_parents)) if ran is not None else 0, by_module=by_module)
     return tests
 
 
-def _block_end(tests, first_index, file, lines, exit_code, ran, running, executed, lost):
+def _block_end(tests, first_index, file, lines, exit_code, ran, running, executed, lost, *, by_module):
     """What a file's tests do not say: lost results, a timeout, a test still running, a file that failed by itself
     or ran no test."""
     output_tail = "\n".join([l for l in lines if l.strip()][-OUTPUT_TAIL_LINES:])
@@ -798,11 +800,19 @@ def _block_end(tests, first_index, file, lines, exit_code, ran, running, execute
                                     extra={"output": output_tail}))
     failed_here = any(t["status"] == model.FAILED for t in tests[first_index:])
     if exit_code == 124:
-        name = _short_name(running) if running else "(file)"
-        tests.append(model.new_test(name, model.FAILED, [file],
-                                    message="the file exceeded the per-file timeout%s"
-                                    % (" while this test was running" if running else ""),
-                                    rawStatus="timeout", extra={"output": output_tail}))
+        extra = {"output": output_tail, "timeoutScope": "suite" if by_module else "file"}
+        if by_module:
+            name, message = "(suite)", "the unittest suite exceeded its timeout"
+            active = _test_id(running) if running else None
+            if active:
+                extra["lastActiveTest"] = active
+                message += " (last active test: %s)" % active
+        else:
+            name = _short_name(running) if running else "(file)"
+            message = "the file exceeded the per-file timeout"
+            if running:
+                message += " while this test was running"
+        tests.append(model.new_test(name, model.FAILED, [file], message=message, rawStatus="timeout", extra=extra))
     elif running is not None and exit_code is None:
         tests.append(model.new_test(_short_name(running), model.OTHER, [file], rawStatus="incomplete"))
     elif ran is None and exit_code not in (0, None):

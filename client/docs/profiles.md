@@ -869,8 +869,10 @@ scenario) on VSTest; xUnit v3, MSTest, NUnit and TUnit in MTP mode; MSTest and T
 | `timeout_plugin` | false | pytest only: pass `--timeout=<test_timeout_seconds>` (needs pytest-timeout) |
 
 `test_timeout_seconds` bounds each file in `unittest-files` mode and the whole
-discover run (with `timeout` from coreutils or busybox when the image has it);
-the test running at that moment is reported as `timeout`. A file that fails
+invocation in `unittest-discover` mode, including a narrowed run (with `timeout`
+from coreutils or busybox when the image has it). A file timeout names the
+running test if available. A discovery timeout is a suite failure and gives
+the last active test as context when available. A file that fails
 before running its tests (e.g. an import error) is a `(file)` failure with the
 cause; a file that executed no test that was not skipped adds a skipped
 `(file)` record, so it never counts as passed.
@@ -1425,6 +1427,9 @@ Notes per tool:
   evidence for the whole group, since the console omits the mutator. Distinct completions can account for any
   fresh checkpoints of an exact edit and still leave room for an uncheckpointed completion and a reuse.
   Fresh checkpoints of other edits remain reportable even if this edit has only unchanged entries.
+  In that fallback, a single exact completion at an edit with one unchanged entry is listed as `Pending`,
+  `result lost`, with unknown mutator, when its status differs from the kept outcome. A matching status leaves
+  the completion unlisted when reuse is ambiguous.
   A truncated preview can still name a different
   edit even when it matches only one unchanged entry. Unattributable old outcomes remain unlisted, including other
   reuse candidates when their reuse cannot be distinguished from those of a shared edit. The plan's other mutants

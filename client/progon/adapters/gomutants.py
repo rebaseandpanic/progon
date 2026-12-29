@@ -708,7 +708,7 @@ def read_cache(path, stream, restored=None, reused=None, *, exact_resume=False):
         rel, line, column = _console_place(match)
         change = console_change(match)
         infra = match.group(3) == INFRA_ERROR
-        if not infra and ((rel, line, column), change) in uncertain_edits:
+        if not infra and ((rel, line, column), change) in uncertain_edits and match not in surplus:
             ambiguous += 1
             continue
         if not infra and ((rel, line, column), change) in complete_groups and match not in surplus:
@@ -815,6 +815,10 @@ def _console_entries(entries, matches, unchanged, reused_indexes, reused, *, all
                 taken.update(old[:most_retested])
                 possible_reuses += most_retested
                 mixed[key] = set(old)
+                if len(indexes) == len(group) == 1 and entries[old[0]].get("status") != group[0].group(3):
+                    # The cache holds no matching outcome, whether this completion belongs to the old mutator
+                    # or to an identical edit. Report the completion without assigning it the old identity.
+                    surplus.add(group[0])
                 continue
         if reused and key in exact and len(indexes) > len(group):
             # Fresh checkpoints prove work on this exact edit. If they account for every completion, leave the

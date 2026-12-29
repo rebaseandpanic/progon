@@ -274,6 +274,8 @@ Test records follow [CTRF](https://ctrf.io) test objects. Every record has
 | `filePath`, `line` | first assertion location, or the first stack frame inside the snapshot, when known; a place inside the snapshot is a path from the repository root (of the source at `dest = "."`) where the adapter can tell its directory; otherwise the path as the tool printed it (a file outside the snapshot, a Go run without its package listing) |
 | `rawStatus` | the tool's status, or one progon sets: `timeout`, `build-failed`, `package-failed`, `file-failed`, `crashed`, `incomplete`, `count-mismatch`, `no-tests`, `no-report`, `skipped` (made a failure by `skipped = "fail"`), `initial-run` (failed in a mutation tool's initial test run), `flaky` (passed after a failed attempt), `todo` (a Node todo test, counted as passed), `stopped` (what a stop of the run ended: the shell adapter's script `<script> (stopped)`, a report it cut off while it was written `(report) <path>`) |
 | `extra.output` | the last output lines of the test (Go: up to 50, without a goroutine dump) |
+| `extra.timeoutScope` | `suite` for one unittest discovery invocation or `file` for one unittest file |
+| `extra.lastActiveTest` | the id of the test last seen running when a unittest suite timed out, when available |
 | `extra.parent`, `extra.hasChildren`, `extra.descendantFailed` | the subtest tree (Go) |
 | `extra.subtestOf` | the test a Python `subTest` belongs to |
 | `extra.parentTest`, `extra.parentTestId` | the full name of the outermost test (not a `describe`) a Node subtest (`t.test`) runs under, and that test's id in its file's process: two tests of one name are two tests |
@@ -300,7 +302,8 @@ show <run> --failed`, N counting tests.
 Synthetic records carry failures that belong to no test, named after what
 failed, for example Go's `(build)` (the compiler output) and `(package)`
 (`TestMain` exiting non-zero), .NET's `(build)` and `(hung test)`, Jest's
-`(file)` for a file that did not load.
+`(file)` for a file that did not load, and unittest's `(suite)` for a
+discovery invocation that exceeded its timeout.
 
 ## Mutants
 
