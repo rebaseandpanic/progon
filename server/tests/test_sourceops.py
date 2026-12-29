@@ -2670,6 +2670,40 @@ class StoreChangedMidPassTest(SourceOpsCase):
     def objects_held(self):
         return [name for _, _, names in os.walk(self.site.source_store / "objects") for name in names]
 
+    def test_a_put_stops_while_waiting_for_its_next_write_reservation(self):
+        first, second = b"one\n", b"two\n"
+        answer = self.asked([("one.txt", "file", first), ("two.txt", "file", second)])
+        real_receive = sourcestore.receive
+        bound = imagestore.Store(self.site.image_store, self.site.docker.info["ID"])
+        waits = []
+
+        with contextlib.ExitStack() as blocker:
+            def receive(ctx, name, op, digest, *args, **kwargs):
+                result = real_receive(ctx, name, op, digest, *args, **kwargs)
+                if digest == sha(first):
+                    blocker.enter_context(bound.ledger_lock())
+                return result
+
+            def wait(_):
+                waits.append(True)
+                if len(waits) == 1:
+                    self.site.clock.advance(sourceops.PUT_SECONDS)
+                else:
+                    blocker.close()
+
+            self.site.on_sleep = wait
+            with mock.patch.object(sourceops, "RECEIVE_PORTION_INODES", 1), \
+                    mock.patch.object(sourcestore, "receive", receive):
+                code, document, _ = self.put(answer["op"], [first, second])
+
+        error = document["error"]
+        self.assertEqual((code, error["code"], error["details"]["reason"]),
+                         (12, "source_store_unavailable", "timeout"))
+        self.assertTrue(waits)
+        self.assertTrue(self.obj(sha(first)).exists())
+        self.assertFalse(self.obj(sha(second)).exists())
+        self.assertFalse(self.repo().exists())
+
     def test_a_put_stops_at_the_next_content_once_the_store_changed(self):
         files = [b"one\n", b"two\n", b"three\n"]
         entries = [("f%d.txt" % n, "file", data) for n, data in enumerate(files)]

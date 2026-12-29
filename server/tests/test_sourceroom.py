@@ -473,6 +473,56 @@ class UploadEntryTest(SourceRoomCase):
     def images(self):
         return sorted(tag for tag in self.site.docker.images if tag.startswith("progon-image:"))
 
+    def test_release_stops_eviction_after_an_archive_write_runs_out_of_space(self):
+        for backing in ("source", "image"):
+            with self.subTest(backing=backing):
+                self.prepare()
+                site = self.site
+                contents = self.contents(site, 1) if backing == "source" else []
+                tags = [self.key(1, MIB)]
+                grant = site.grant(key="mine", disk="2")
+                write, scandir, listdir = os.write, os.scandir, os.listdir
+                refused = stopped = False
+
+                def write_full(fd, data):
+                    nonlocal refused
+                    if not refused and os.readlink("/proc/self/fd/%d" % fd).endswith("/main.py"):
+                        refused = True
+                        raise OSError(errno.ENOSPC, "injected")
+                    return write(fd, data)
+
+                def signal():
+                    nonlocal stopped
+                    stopped = True
+                    store.close_grant(site.root, grant["grant_id"])
+                    site.clock.advance(1)
+
+                def source_entries(read, directory):
+                    if refused and backing == "source" and not isinstance(directory, int) \
+                            and Path(directory).resolve() == self.path / "objects":
+                        signal()
+                    return read(directory)
+
+                def inventory(stop=None):
+                    if refused and backing == "image":
+                        signal()
+                    if stop is not None:
+                        imagestore.check_stop(stop)
+                    return image_usage()
+
+                image_usage = site.docker.image_disk_usage
+                with mock.patch("os.write", write_full), \
+                        mock.patch("os.scandir", lambda path: source_entries(scandir, path)), \
+                        mock.patch("os.listdir", lambda path: source_entries(listdir, path)), \
+                        mock.patch.object(site.docker, "image_disk_usage", inventory):
+                    code, response, _ = self.upload(site, grant)
+
+                self.assertTrue(refused)
+                self.assertTrue(stopped)
+                self.assertEqual((code, response["error"]["code"]), (4, "grant_released"))
+                self.assertEqual(self.present(self.path, contents), contents)
+                self.assertEqual(self.images(), tags)
+
     def test_upload_stops_during_docker_eviction_when_the_call_expires_or_the_grant_closes(self):
         cases = (("deadline", "daemon_info", False), ("deadline", "image_disk_usage", False),
                  ("release", "image_disk_usage", False), ("release", "image_disk_usage", True))

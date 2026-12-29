@@ -426,6 +426,63 @@ class RecoveryTest(LayoutCase):
                 self.assert_readable(kept)
                 imageoci.remove_roots(self.store, ["ext:" + kept.digest], sleep=quick)
 
+    def test_a_stopped_removal_sweep_stops_reading_the_remaining_manifests(self):
+        evicted, first, second = (self.image(label) for label in ("evicted", "first", "second"))
+        for image in (evicted, first, second):
+            self.add(image)
+        name = "ext:" + evicted.digest
+        manifests = {self.oci / "blobs" / "sha256" / image.digest.split(":")[1] for image in (first, second)}
+        real_open = open
+        read = []
+
+        def read_manifest(path, *args, **kwargs):
+            if path in manifests:
+                read.append(path)
+            return real_open(path, *args, **kwargs)
+
+        with mock.patch("builtins.open", read_manifest):
+            self.assertEqual(imageoci.remove_roots(self.store, [name], stop=lambda: "cancelled" if read else None),
+                             [name])
+
+        self.assertEqual(len(read), 1)
+        self.assertNotIn(name, imageoci.roots(self.store))
+        self.assert_readable(first)
+        self.assert_readable(second)
+
+    def test_a_stopped_removal_sweep_does_not_read_living_writers_claims(self):
+        evicted = self.image("evicted")
+        self.add(evicted)
+        name = "ext:" + evicted.digest
+        incoming = self.oci / "incoming"
+        writer = "a" * 16
+        claim = incoming / (writer + ".json")
+        claim.write_text(json.dumps({"digests": [evicted.digest]}))
+        real_open, real_listdir = open, os.listdir
+        stopped = False
+        read = []
+
+        def list_writers(path):
+            nonlocal stopped
+            names = real_listdir(path)
+            if path == incoming and name not in imageoci.roots(self.store):
+                stopped = True
+            return names
+
+        def read_claim(path, *args, **kwargs):
+            if path == claim:
+                read.append(path)
+            return real_open(path, *args, **kwargs)
+
+        with (incoming / (writer + ".lock")).open("wb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with mock.patch("os.listdir", list_writers), mock.patch("builtins.open", read_claim):
+                self.assertEqual(imageoci.remove_roots(self.store, [name],
+                                                       stop=lambda: "cancelled" if stopped else None), [name])
+            self.assertTrue(stopped)
+            self.assertEqual(read, [])
+            self.assertTrue(claim.exists())
+            self.assertIn(evicted.digest.split(":")[1], self.blob_names())
+
     def test_a_failed_write_publishes_no_root_and_leaves_no_claim(self):
         image = self.image("failing")
 
