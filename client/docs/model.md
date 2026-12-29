@@ -514,8 +514,9 @@ another part's report cannot be read); else one with a mutant of its file whose 
 `history unverifiable`: no full fingerprint, a plan that cannot be read (the run then counts when its report's meta
 names the project and kind), or a state that cannot be read (missing, not an object, or finished without a finite
 time: the run then counts by the mtime of its `state.json`, later than every entry when even that is not there); and
-so does one whose report cannot be read at all (a `report.json` that is there but cannot be read, or none of a run
-that finished), for every entry before it. A run that ended with a broken state and wrote no `report.json` measured
+so does one whose report cannot be read (including a legacy report whose mutation completeness cannot be inferred
+from its records, or a finished run with no `report.json`), for every entry before it. A run that ended with a
+broken state and wrote no `report.json` measured
 nothing and is no evidence. A group whose `group.json` cannot be read is not known to be of the project and is
 passed over. A run or group the run cache's cleanup removed still counts: before it removes one whole, it keeps what
 this reads of it in `<home>/evidence/<project>/<kind>.json` ([configuration.md](configuration.md#run-cache)); a
