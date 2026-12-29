@@ -397,6 +397,50 @@ class GroupCommandTest(unittest.TestCase):
         self.assertEqual([part["exit"] for part in status["parts"]], [2, 2])
         self.assertEqual(notified.read_text().splitlines(), [status["group_id"] + " 2"])
 
+    def test_prepared_part_becomes_a_collection_failure_if_its_supervisor_never_starts(self):
+        def finish_first_part(config, run_dir):
+            plan = store.read_json(run_dir / "plan.json")
+            if plan["project"] == "api":
+                report = model.new_report({})
+                report["results"]["tests"].append(model.new_test("ran", model.PASSED, []))
+                model.write_report(run_dir / "report.json", report)
+                store.update_state(run_dir, status="finished")
+
+        with mock.patch("progon.orchestrate.start_background", side_effect=finish_first_part):
+            code, out, err = self.run_cli("--group", "--background", "--part", "api", "unit",
+                                          "--part", "main", "integration")
+        self.assertEqual(code, 0, out + err)
+        code, out, err = self.run_cli("status", "last", "--json")
+        self.assertEqual(code, 0, err)
+        status = json.loads(out)
+        self.assertEqual(status["status"], "running")
+        self.assertEqual([(part["status"], part["exit"]) for part in status["parts"]],
+                         [("finished", 0), ("starting", None)])
+        group_id = status["group_id"]
+        second = self.config.runs_dir / status["parts"][1]["run_id"]
+        plan_path = second / "plan.json"
+        plan = store.read_json(plan_path)
+        plan.pop("launcher")  # model an earlier client's plan, whose abandonment is decided by its age
+        store.write_json(plan_path, plan)
+        aged = time.time() - store.START_GRACE_SECONDS - 1
+        os.utime(plan_path, (aged, aged))
+
+        for state_file in ("prepared", "missing"):
+            with self.subTest(state_file=state_file):
+                if state_file == "missing":
+                    (second / "state.json").rename(second / "old-state.json")
+                code, out, err = self.run_cli("status", group_id, "--json")
+                self.assertEqual(code, 0, err)
+                status = json.loads(out)
+                self.assertEqual((status["status"], status["exit"]), ("finished", EXIT_INFRASTRUCTURE))
+                self.assertEqual([(part["status"], part["exit"]) for part in status["parts"]],
+                                 [("finished", 0), ("lost", EXIT_INFRASTRUCTURE)])
+                code, out, err = self.run_cli("show", group_id, "--failed", "--json")
+                self.assertEqual(code, 0, err)
+                failure, = json.loads(out)["stages"]
+                self.assertEqual((failure["part"], failure["name"], failure["status"]), (2, "collection", "fail"))
+                self.assertEqual(failure["log"], str(second / "progress.log"))
+
     def test_a_finished_part_without_a_readable_report_preserves_the_siblings_result(self):
         malformed = model.new_report({})
         malformed["mutation"] = []
