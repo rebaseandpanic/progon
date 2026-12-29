@@ -2012,6 +2012,14 @@ class StepsTest(DiskCase):
         self.assertEqual(details["available_bytes"], self.frees[STORE_FS]())
         self.assertEqual(details["evictable_bytes"], 0)
 
+    def test_image_disk_full_without_a_measurement_names_the_folder(self):
+        error = self.room(0).disk_full("app")
+
+        self.assertEqual(error.code, "image_disk_full")
+        self.assertEqual(error.details["folder"], "app")
+        self.assertNotIn("available_bytes", error.details)
+        self.assertNotIn("required_bytes", error.details)
+
     def test_a_refusal_and_a_step_the_watch_stopped_are_told_to_the_refused_hook(self):
         told = []
         room = imagedisk.Room(self.bound, self.docker, "a" * 32, PROJECT, 1000, statvfs=self.statvfs,
