@@ -981,14 +981,16 @@ class ReleaseTest(unittest.TestCase):
             self.assertIn(recovered, self.site.docker.images)
             recovery_lock = self.site.root / "state" / "grant-image-recovery.lock"
             with imagestore.hold(recovery_lock, shared=True):
-                self.site.ok(self.site.call("gc"))
+                blocked = self.site.ok(self.site.call("gc"))["legacy_recovery"]
+            self.assertEqual(blocked, {"eligible": 0, "removed": 0, "skipped": "recovery_busy"})
             self.assertIn(recovered, self.site.docker.images)
             with preparation.preparation_lock(self.site.root, None, 0):
                 self.site.ok(self.site.call("gc"))
             self.assertIn(recovered, self.site.docker.images)
             with mock.patch.object(release, "_peer_images",
                                    side_effect=ProgonError("docker_unavailable", "image ownership unavailable")):
-                self.site.ok(self.site.call("gc"))
+                unavailable = self.site.ok(self.site.call("gc"))["legacy_recovery"]
+            self.assertEqual(unavailable, {"eligible": 0, "removed": 0, "error": "docker_unavailable"})
             self.assertIn(recovered, self.site.docker.images)
             with mock.patch.object(release, "_peer_images", side_effect=peer_images), \
                     mock.patch.object(self.site.docker, "remove_image", side_effect=slow_removal):
@@ -1011,7 +1013,8 @@ class ReleaseTest(unittest.TestCase):
         for image in images:
             self.add_orphaned_classic_step(image, start)
 
-        site.ok(site.call("gc"))
+        first = site.ok(site.call("gc"))["legacy_recovery"]
+        self.assertEqual(first, {"eligible": 64, "removed": 64})
         self.assertEqual(len(site.docker.removed_by_id), 64)
         self.assertEqual(len(images & site.docker.images.keys()), 1)
 
@@ -1045,7 +1048,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertIsNotNone(site.docker.image_inspect(shared))
         self.assertEqual(blocked["legacy_recovery"]["skipped"], "builds_busy")
         self.assertEqual(recovered_pass["owned_images"]["skipped"], "live_grants")
-        self.assertEqual(recovered_pass["legacy_recovery"]["removed"], 1)
+        self.assertEqual(recovered_pass["legacy_recovery"], {"eligible": 1, "removed": 1, "protected": 1})
 
         recent = site.ok(site.call("gc"))["legacy_recovery"]
         self.assertEqual(recent["skipped"], "recent")
