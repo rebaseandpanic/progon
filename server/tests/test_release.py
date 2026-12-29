@@ -2079,11 +2079,12 @@ class ReleaseTest(unittest.TestCase):
                     self.assertIsNone(docker.image_inspect(ref), ref)
 
     def test_interrupted_release_remembers_a_descendant_after_untagging_it(self):
-        for external, gc_before_peer, removed_with_tag, failure in (
-                (False, False, False, False), (True, False, False, False), (False, True, False, False),
-                (True, True, False, False), (False, False, True, False), (False, False, False, True)):
+        for external, gc_before_peer, removed_with_tag, interruption in (
+                (False, False, False, "budget"), (True, False, False, "budget"), (False, True, False, "budget"),
+                (True, True, False, "budget"), (False, False, True, "budget"), (False, False, False, "docker"),
+                (False, False, False, "exit"), (True, False, False, "exit"), (False, False, False, "write")):
             with self.subTest(external=external, gc_before_peer=gc_before_peer, removed_with_tag=removed_with_tag,
-                              failure=failure):
+                              interruption=interruption):
                 self.setUp()
                 tags, step = self.stacked_builds()
                 docker = self.site.docker
@@ -2111,18 +2112,41 @@ class ReleaseTest(unittest.TestCase):
                 def stop_after_untag(tag):
                     removed = untag(tag)
                     if tag == tags[1]:
-                        if failure:
+                        if interruption == "docker":
                             raise ProgonError("docker_unavailable", "daemon stopped answering after untag")
+                        if interruption == "exit":
+                            raise SystemExit(1)
                         self.site.clock.advance(buildcache.GC_SECONDS)
                     return removed
 
-                with mock.patch.object(docker, "untag_image", side_effect=stop_after_untag):
-                    result = self.site.call("release", *self.cred)
-                if failure:
-                    self.assertEqual(result[1]["error"]["code"], "cleanup_pending")
+                if interruption == "exit":
+                    with mock.patch.object(docker, "untag_image", side_effect=stop_after_untag), \
+                            self.assertRaises(SystemExit):
+                        self.site.call("release", *self.cred)
+                    pending = self.site.stored(self.grant).get("images_left", {}).get("peer_wait", {})
+                    self.assertEqual(pending, {child_id: step})
+                    self.site.ok(self.site.call("release", *self.cred))
+                elif interruption == "write":
+                    write_grant = store.write_grant
+
+                    def refuse_provenance(root, grant):
+                        if child_id in (grant.get("images_left") or {}).get("peer_wait", {}):
+                            raise OSError(errno.ENOSPC, "cannot save shared descendant")
+                        write_grant(root, grant)
+
+                    with mock.patch.object(store, "write_grant", side_effect=refuse_provenance):
+                        _, answer, _ = self.site.call("release", *self.cred)
+                    self.assertEqual(answer["error"]["code"], "cleanup_pending")
+                    self.assertIsNotNone(docker.image_inspect(tags[1]))
                     self.site.ok(self.site.call("release", *self.cred))
                 else:
-                    self.site.ok(result)
+                    with mock.patch.object(docker, "untag_image", side_effect=stop_after_untag):
+                        result = self.site.call("release", *self.cred)
+                    if interruption == "docker":
+                        self.assertEqual(result[1]["error"]["code"], "cleanup_pending")
+                        self.site.ok(self.site.call("release", *self.cred))
+                    else:
+                        self.site.ok(result)
                 self.assertIsNone(docker.image_inspect(tags[1]))
                 self.assertIsNotNone(docker.image_inspect(lower))
                 if gc_before_peer:

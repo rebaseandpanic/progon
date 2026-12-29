@@ -677,6 +677,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: release saves a shared image's ancestry before removing its local tag so an interrupted release can recover it. (progon-784)
 - Fixed: image cleanup resumes after a completed peer tag scan leaves too little time for cleanup in the same GC turn. (progon-783)
 - Fixed: a release retried after a file cleanup failure preserves shared descendants for later image cleanup. (progon-718)
 - Fixed: legacy grant image recovery finds newly orphaned steps even while an unreadable candidate is waiting for retry. (progon-730)
