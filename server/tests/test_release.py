@@ -3466,6 +3466,36 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(answer["state"], "released")
         self.assertEqual(self.site.broker.cleaned, [self.gid])
 
+    def test_forced_release_reports_an_unknown_grant_if_its_record_is_absent_or_disappears(self):
+        unknown = "f" * 32
+        args = ("--force", "--reason", "operator request")
+        for gid, disappears in ((unknown, False), (self.gid, True)):
+            with self.subTest(disappears=disappears):
+                record = store.grant_path(self.site.root, gid)
+                grant_lock = store.grant_lock
+
+                def vanish_before_lock(root, target):
+                    if record.exists():
+                        record.rename(record.with_suffix(".gone"))
+                    return grant_lock(root, target)
+
+                interleaving = mock.patch.object(store, "grant_lock", side_effect=vanish_before_lock) \
+                    if disappears else contextlib.nullcontext()
+                with interleaving:
+                    _, response, _ = self.site.call("release", "--grant", gid, *args)
+                self.assertEqual(response["error"]["code"], "unknown_grant")
+                self.assertEqual(response["error"]["details"]["grant_id"], gid)
+
+    def test_forced_release_preserves_the_cleanup_refusal_and_its_audit(self):
+        with store.cleanup_lock(self.site.root, self.gid):
+            _, response, _ = self.site.call("release", "--grant", self.gid, "--force", "--reason", "operator request")
+        self.assertEqual(response["error"]["code"], "cleanup_pending")
+        details = response["error"]["details"]
+        self.assertEqual((details["grant_id"], details["cause"], details["audit"]),
+                         (self.gid, "cleanup_running", "recorded"))
+        self.assertIn("operator_release", [event["kind"] for event in self.site.stored(self.grant)["events"]])
+        self.assertEqual(self.site.broker.cleaned, [])
+
     def test_gc_finishes_a_release_refused_by_a_pending_preparation_of_the_grant(self):
         own = os.getpid()
         write_job(self.site.root, "f" * 24, self.gid, state="running", pid=own, pid_start_ticks=process_start_ticks(own))
