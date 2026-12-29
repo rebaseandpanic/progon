@@ -2055,7 +2055,10 @@ daemon-wide, so the broker never passes one through as sent ([imageload.py](../p
   work can be completed in that turn. The next turn can resume at an independent family while the deferred
   family's ancestors remain pending. A nonzero `build_cache.inspect_budget_deferred` counts the grant turns
   whose final inspect spent the remaining budget.
-  Inspecting a finished peer's pending tags uses the same turn budget during grant cleanup.
+  Inspecting a finished peer's pending tags uses the same turn budget during grant cleanup. GC records
+  completed peer tag lookups in `peer_scan` when the scan needs another turn. Each turn still reads live
+  preparation records and build caches. A fresh name check that finds a pending peer tag on a different
+  image restarts the scan, and the next scan starts over after a cleanup attempt.
   Each pass resumes under the same time limit and atomically saves its progress. A tag whose removal was
   refused has its names and ancestry checked again on the next attempt. GC rotates through grants with pending
   images and through the build cache. A pass starts after the last turn attempted by the previous pass, even

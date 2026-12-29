@@ -1740,6 +1740,69 @@ class ReleaseTest(unittest.TestCase):
                     self.assertIsNone(docker.image_inspect(ref), ref)
                 self.assertIsNotNone(docker.image_inspect(unrelated))
 
+    def test_terminal_peers_resume_tag_checks_and_reclaim_unrelated_images(self):
+        site = self.site
+        docker = site.docker
+        peer = Site(self, toml=site.toml)
+        peer.docker = docker
+        other = peer.grant()
+        active = peer.grant(key="active")
+        roots = ((site, self.grant), (peer, other))
+        tags = {}
+        for index, (root, offer) in enumerate(roots):
+            gid = offer["grant_id"]
+            tags[root] = []
+            loaded = []
+            for number in range(5):
+                tag = "pg-%s/load:%s" % (gid[:12], number)
+                image_id = "sha256:%064x" % (index * 10 + number + 1)
+                docker.images[tag] = {"Id": image_id, "Config": {}}
+                tags[root].append(tag)
+                loaded.append({"id": image_id})
+            write_job(root.root, "a" * 24, gid, state="succeeded", kind="load", images=loaded)
+            write_job(root.root, "b" * 24, gid, state="failed", kind="build")
+        live_tag, cache_tag = tags[site][-2:]
+        live, cached = (docker.images[tag]["Id"] for tag in (live_tag, cache_tag))
+        write_job(peer.root, "c" * 24, active["grant_id"], state="succeeded", kind="load", images=[{"id": live}])
+        buildcache.write(peer.root, {cached: {"parent": None, "used_at": peer.clock.now}})
+
+        with imagestore.hold(site.image_store / "builds.lock", shared=True):
+            for root, offer in roots:
+                root.ok(root.call("release", *root.cred(offer)))
+
+        inspect = docker.image_inspect
+
+        def turn(root, peer_tags):
+            def slow_peer_tag(ref, stop=None):
+                info = inspect(ref, stop=stop)
+                if ref in peer_tags:
+                    root.clock.advance(0.75)
+                return info
+
+            def bounded_untag(tag):
+                self.assertLess(root.clock.now - started, buildcache.GC_SECONDS)
+                return untag(tag)
+
+            started = root.clock.now
+            with mock.patch.object(docker, "image_inspect", side_effect=slow_peer_tag), \
+                    mock.patch.object(docker, "untag_image", side_effect=bounded_untag):
+                return root.ok(root.call("gc"))
+
+        untag = docker.untag_image
+        self.assertEqual(turn(site, tags[peer])["build_cache"]["inspect_budget_deferred"], 1)
+        self.assertEqual(turn(peer, tags[site])["build_cache"]["inspect_budget_deferred"], 1)
+        missing, moved = tags[peer][:2]
+        docker.images.pop(missing)
+        docker.images[moved] = docker.images[live_tag]
+
+        for _ in range(7):
+            turn(site, tags[peer])
+            turn(peer, tags[site])
+        for tag in (*tags[site][:-2], *tags[peer]):
+            self.assertIsNone(inspect(tag), tag)
+        for tag, image_id in ((live_tag, live), (cache_tag, cached)):
+            self.assertEqual(inspect(tag)["Id"], image_id)
+
     def test_interrupted_discovery_rechecks_a_descendant_when_its_peer_hold_ends(self):
         for external_name in (False, True):
             with self.subTest(external_name=external_name):

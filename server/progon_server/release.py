@@ -643,6 +643,10 @@ class _ImageInspectBudget(_ImageRetryBudget):
     """An inspect used up the time left in this turn."""
 
 
+class _PeerTagChanged(Exception):
+    """A fresh inspection found a pending peer tag on a different image."""
+
+
 def _retry_inspect(ctx, ref, enough, *, accept_late=False):
     if enough():
         raise _ImageRetryBudget
@@ -675,20 +679,41 @@ def _take_left(ctx, gid, enough):
                 return
             # A build may have recorded the image since release or since the last GC turn. Old records
             # do not say how ownership was established, so check them as well.
+            updated, finished = dict(left), False
+            checked = dict(left.get("peer_scan") or {})
+            peer_tags = {}
+
             def checkpoint():
                 if enough():
                     raise _ImageRetryBudget
 
+            def inspect_peer_tag(tag):
+                if tag not in checked:
+                    info = _retry_inspect(ctx, tag, enough, accept_late=True)
+                    image_id = info.get("Id") if info is not None else None
+                    if info is not None and (not isinstance(image_id, str) or not IMAGE_ID.fullmatch(image_id)):
+                        raise ValueError("invalid pending grant image ID")
+                    checked[tag] = image_id
+                    if enough():
+                        raise _ImageInspectBudget
+                image_id = peer_tags[tag] = checked[tag]
+                return {"Id": image_id} if image_id is not None else None
+
             try:
-                protected = (_peer_images(ctx, checkpoint, inspect=lambda ref: _retry_inspect(ctx, ref, enough))
-                             if left.get("incomplete", True) else set())
-            except _ImageInspectBudget:
-                return True
-            except (OSError, ValueError, ProgonError, _ImageRetryBudget):
-                return  # ambiguous ownership: keep the record for the next turn
-            updated, finished = dict(left), False
-            try:
-                finished = _retry_images(ctx, grant, updated, enough, protected)
+                try:
+                    protected = (_peer_images(ctx, checkpoint, inspect=inspect_peer_tag)
+                                 if left.get("incomplete", True) else set())
+                    checkpoint()
+                except (OSError, ValueError, ProgonError, _ImageRetryBudget) as exc:
+                    if checked:
+                        updated["peer_scan"] = checked
+                    return isinstance(exc, _ImageInspectBudget)
+
+                # The next ownership scan starts fresh after this one yields a turn to cleanup.
+                updated.pop("peer_scan", None)
+                finished = _retry_images(ctx, grant, updated, enough, protected, peer_tags)
+            except _PeerTagChanged:
+                updated.pop("retry", None)
             except _ImageInspectBudget:
                 return True
             except _ImageRetryBudget:
@@ -702,7 +727,7 @@ def _take_left(ctx, gid, enough):
                     store.write_grant(ctx.root, grant)
 
 
-def _retry_images(ctx, grant, left, enough, protected):
+def _retry_images(ctx, grant, left, enough, protected, peer_tags):
     """Resume the recorded topology scan while checking names only within the current turn."""
     if "discovery" in left:
         _discover_deferred_images(ctx, grant, left, enough, protected)
@@ -721,7 +746,11 @@ def _retry_images(ctx, grant, left, enough, protected):
 
     def inspect_live(ref):
         if ref not in recent:
-            recent[ref] = _retry_inspect(ctx, ref, enough)
+            info = _retry_inspect(ctx, ref, enough)
+            if info is not None and any(tag in peer_tags and peer_tags[tag] != info.get("Id")
+                                        for tag in info.get("RepoTags") or ()):
+                raise _PeerTagChanged
+            recent[ref] = info
         return recent[ref]
 
     def inspect_topology(ref):
