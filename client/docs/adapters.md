@@ -350,10 +350,12 @@ ellipsis output such as `Connecting ... done` keeps it open, even after
 output like `worker (ready)`. A qualified unittest header can open the next
 test with or without a docstring. After subtest results the previous test
 may already be finished, so the text fallback also permits custom test
-descriptions. Output that imitates a unittest result, such as
-`Connecting ... ok`, is ambiguous because unittest can append the result
-word to unterminated test output. A bare result can finish an open test only
-if it starts at the left margin, and its identity after output remains unsure.
+descriptions. If an earlier result is missing, an unqualified custom
+description can be indistinguishable from output of that earlier test.
+Likewise, a dotted label can resemble an older unittest header, and
+`Connecting ... ok` can resemble a result appended to unterminated output.
+A bare result can finish an open test only if it starts at the left margin,
+and its identity after output remains unsure.
 
 For a skipped test read from the text, the message retains unittest's
 display of the reason, with just its enclosing quotes removed.
