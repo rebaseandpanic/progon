@@ -412,6 +412,7 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
         for header, name, key, suite in (
                 ("test_a (deep.pkg.mod.C)", "deep.pkg.mod.C", "deep.pkg.mod.C.test_a", "deep.pkg.mod"),
                 ("test_a (deep.pkg.mod.C.test_a)", "C.test_a", "deep.pkg.mod.C.test_a", "deep.pkg.mod"),
+                ("test_a (pkg.mod.Outer.Inner)", "pkg.mod.Outer.Inner", "pkg.mod.Outer.Inner.test_a", "pkg.mod.Outer"),
                 ("test_a (m.C)", "m.C", "m.C.test_a", "m"),
                 ("test_a (C.test_a)", "C.test_a", "C.test_a", "tests"),
                 ("test_a (C)", "C", "C.test_a", "tests")):

@@ -350,6 +350,10 @@ their normalized ID in both recorded and text-only results.
 The text collector uses the module before the class for both
 `test_a (pkg.mod.C.test_a)` and the older `test_a (pkg.mod.C)` form.
 If the class has no module in the description, it uses the discover block's label.
+Legacy headers do not mark where the module ends and a nested class begins.
+For `test_a (pkg.mod.Outer.Inner)` the text fallback takes the final segment
+as the class and uses `pkg.mod.Outer` as the suite. The reported name is
+`pkg.mod.Outer.Inner` and the baseline key is `pkg.mod.Outer.Inner.test_a`.
 
 When a named test is open and has not printed a subtest result, ordinary
 ellipsis output such as `Connecting ... done` keeps it open, even after
