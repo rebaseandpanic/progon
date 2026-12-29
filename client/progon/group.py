@@ -200,7 +200,6 @@ class Part:
                     return
             except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
                 pass  # includes damaged legacy mutant records encountered while inferring completeness
-            self.start_failure = "the finished run has no readable report"
             self.code, self.label = EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"
         elif status == "lost":
             self.code, self.label = EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"
@@ -215,9 +214,14 @@ class Part:
     def failed_stages(self):
         if self.report is not None:
             return [s for s in self.report["stages"] if s["status"] == "fail"]
-        if self.status in ("finished", "lost"):
-            return [model.new_stage("collection", "fail", self.start_failure or "the supervisor is gone without a result",
-                                    self.run_dir / "progress.log")]
+        if self.status == "finished":
+            stage = model.new_stage("collection", "fail", "the finished run has no readable report",
+                                    self.run_dir / "progress.log")
+            return [dict(stage, reason_code="unreadable_report")]
+        if self.status == "lost":
+            stage = model.new_stage("collection", "fail", self.start_failure or "the supervisor is gone without a result",
+                                    self.run_dir / "progress.log")
+            return [dict(stage, reason_code="supervisor_not_started" if self.start_failure else "supervisor_lost")]
         if self.status == "unknown":
             return [model.new_stage("collection", "fail", "the supervisor (pid %s) cannot be told apart from another "
                                     "process with that pid; progon does not follow it" % self.state.get("pid"),

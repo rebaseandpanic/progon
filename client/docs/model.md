@@ -258,6 +258,10 @@ Its `meta.nothing_to_mutate` gives the local reason, and the empty results carry
 request a grant.
 When a part reports mutation data, the group summary infers why no mutants ran only from complete records.
 A finished part with invalid stage, test or mutation details is reported as a collection failure.
+In `show <group> --failed --json`, a synthetic collection stage can include a `reason_code`.
+`unreadable_report` means a finished part has a missing or unreadable cached report.
+`supervisor_not_started` means the part failed to launch, and `supervisor_lost` means it has no result and its
+supervisor is no longer present. The stage also carries a human-readable `reason`.
 Its siblings' results are still available in the group summary and in filtered group views.
 
 ## Tests

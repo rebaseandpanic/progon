@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Group collection failures in `show --failed --json` distinguish unreadable cached reports, failed launches, and lost supervisors by `reason_code`. (progon-787)
 - Fixed: a finished group part whose cached report cannot be accessed no longer hides healthy siblings. (progon-791)
 - Fixed: malformed mutation records mark acceptance history as unverifiable even if their cached report declares completeness. (progon-772)
 - Fixed: malformed cached stage reasons leave the other parts of a split group visible. (progon-771)
