@@ -905,6 +905,7 @@ class StepsTest(DiskCase):
     def test_a_completed_backing_inventory_counts_after_its_local_deadline(self):
         from progon_server import tree
 
+        self.key(1, 3000, 100)
         self.context(1, 4000, 100)
         # Ignore non-context entries both before and after the real context in scan order.
         (self.bound.path / "contexts" / ".scratch").mkdir()
@@ -921,7 +922,9 @@ class StepsTest(DiskCase):
             self.clock[0] += imagedisk.WATCH_SECONDS
             return directory_bytes(path)
 
-        with mock.patch.object(tree, "directory_bytes", side_effect=slow_directory_bytes):
+        docker_error = ProgonError("docker_unavailable", "disk usage unavailable")
+        with mock.patch.object(tree, "directory_bytes", side_effect=slow_directory_bytes), \
+                mock.patch.object(self.docker, "image_disk_usage", side_effect=docker_error):
             watch = room.watch(imagestore.never, [("store", path)])
             self.assertIsNone(watch())
             room.require("store", path, publish=False)
@@ -990,6 +993,7 @@ class StepsTest(DiskCase):
 
     def test_watch_counts_a_complete_docker_response_after_the_inventory_deadline(self):
         key, image = self.key(1, 3000, 100)
+        self.context(1, 4000, 100)
         peer = self.roots[1]
         gid = "b" * 32
         self.reserve(peer, gid, DOCKER_FS, 4000)
