@@ -267,6 +267,23 @@ class PrepareTest(unittest.TestCase):
                          [INCREMENTAL])
         self.assertEqual((fallback / INCREMENTAL).read_bytes(), exact)
 
+        blocked = store.create_run_dir(self.config.runs_dir, "blocked")
+        (blocked / INCREMENTAL).write_bytes(left)
+        report = model.new_report({"resume": {"key": ["previous", image], "scope": ["blocked", image],
+                                             "measured": 1}})
+        model.write_report(blocked / "report.json", report)
+        is_dir = Path.is_dir
+
+        def search(path):
+            if path == blocked / "results" / resume.DIRECTORY:
+                raise PermissionError(errno.EACCES, "permission denied", str(path))
+            return is_dir(path)
+
+        blocked_plan = dict(plan, resume=dict(plan["resume"], scope="blocked", source="new-part"))
+        with mock.patch.object(Path, "is_dir", search), self.assertRaises(resume.UnreadableCheckpoint):
+            resume.restore(run, blocked_plan, image, run / "blocked", adapter=adapter)
+        self.assertFalse((run / "blocked").exists())
+
     def test_retry_skips_a_checkpoint_with_a_read_error_and_surfaces_a_destination_error(self):
         run, _ = self.prepare("mutation", baseline=False)
         plan = store.read_json(run / "plan.json")
