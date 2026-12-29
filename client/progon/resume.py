@@ -252,7 +252,7 @@ def group_interrupted(runs, group):
             report = model.read_report(path / "report.json")
             if verdict(report)[0] in (EXIT_INFRASTRUCTURE, EXIT_TIMEOUT):
                 return True
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
             continue
     return False
 

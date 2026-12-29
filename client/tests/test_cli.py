@@ -152,6 +152,22 @@ class ListAndWaitTest(unittest.TestCase):
         self.assertEqual(lines, ["demo-unit-3  unit  exit=0 GREEN  12s  vm1",
                                  "demo-unit-1  unit  exit=0 GREEN  10s  vm1"])
 
+    def test_list_keeps_the_recorded_state_and_other_runs_when_a_legacy_report_overflows(self):
+        run = mutation_run(self.config, "demo-mutation-damaged", None)
+        path = run / "report.json"
+        report = model.read_report(path)
+        for field in ("unlisted", "unreadable"):
+            with self.subTest(field=field):
+                damaged = dict(report, mutation={"mutants": [], field: 1e99})
+                path.write_text(json.dumps(damaged).replace("1e+99", "1e999"))
+
+                code, lines = self.output(cmd_list, [])
+
+                self.assertEqual(code, 0)
+                self.assertEqual(len(lines), 4)
+                self.assertEqual(lines[-1].split()[:4], [run.name, "mutation", "finished", "exit=0"])
+                self.assertEqual(lines[0].split()[:4], ["demo-unit-3", "unit", "exit=0", "GREEN"])
+
     def test_wait_for_several_prints_each_summary_and_returns_the_worst_exit(self):
         code, lines = self.output(cmd_wait, ["demo-unit-1", "demo-integ-2"])
         self.assertEqual(code, 1)
