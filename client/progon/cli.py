@@ -851,7 +851,7 @@ def _show_survivors(config, run_dir, report, selector, as_json):
         previous_id = found.name
         try:
             previous = model.read_report(found / "report.json")
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
             # the earlier report is only what the comparison needs: the current survivors are still shown, none of
             # them compared
             unavailable = " ".join(str(exc).split()) or type(exc).__name__

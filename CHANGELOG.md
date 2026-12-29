@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: `show --survived --new` keeps current survivors visible when a malformed legacy report cannot be compared. (progon-768)
 - Fixed: malformed stage log tails no longer prevent a split group's summary from showing its other parts. (progon-745)
 - Fixed: malformed legacy mutation reports mark accepted survivors' history as unverifiable, while healthy results remain viewable. (progon-744)
 - Fixed: malformed tests, mutation counts and survivor file details no longer hide healthy group parts. (progon-743)
