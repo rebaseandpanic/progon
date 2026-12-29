@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: mutation retries skip checkpoints that fail while reading and report failures writing the new snapshot. (progon-682)
 - Fixed: repartitioned mutation retries explain when the snapshot limit prevented checkpoint reuse and still try matching exact checkpoints. (progon-679)
 - Fixed: mutation split planning skips unsearchable past checkpoint directories and can still use accessible checkpoints. (progon-678)
 - Fixed: an independent group reports a finished part with missing or malformed result sections as a collection failure and still shows its siblings' results. (progon-676)

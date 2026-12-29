@@ -267,6 +267,52 @@ class PrepareTest(unittest.TestCase):
                          [INCREMENTAL])
         self.assertEqual((fallback / INCREMENTAL).read_bytes(), exact)
 
+    def test_retry_skips_a_checkpoint_with_a_read_error_and_surfaces_a_destination_error(self):
+        run, _ = self.prepare("mutation", baseline=False)
+        plan = store.read_json(run / "plan.json")
+        filename = "gomutants-cache.json"
+        image = "sha256:" + "a" * 64
+        read_failure = OSError(errno.EIO, "read failed")
+
+        def candidate(key, measured):
+            previous = store.create_run_dir(self.config.runs_dir, key)
+            checkpoint = previous / "results" / resume.DIRECTORY
+            checkpoint.mkdir(parents=True)
+            native = checkpoint / filename
+            native.write_bytes(CACHE)
+            report = model.new_report({"resume": {"key": [plan["resume"]["source"], image], "measured": measured}})
+            model.write_report(previous / "report.json", report)
+            return native.stat().st_ino
+
+        candidate("usable", 1)
+        unreadable = candidate("read-failure", 2)
+        fdopen = os.fdopen
+
+        def open_source(fd, mode, *args, **kwargs):
+            handle = fdopen(fd, mode, *args, **kwargs)
+            if mode == "rb" and os.fstat(fd).st_ino == unreadable:
+                handle.read = mock.Mock(side_effect=read_failure)
+            return handle
+
+        target = run / "retry"
+        with mock.patch.object(os, "fdopen", side_effect=open_source):
+            self.assertEqual(resume.restore(run, plan, image, target), [filename])
+        self.assertEqual((target / filename).read_bytes(), CACHE)
+
+        os_open = os.open
+        write_failure = PermissionError(errno.EACCES, "destination is not writable")
+
+        def open_destination(path, flags, *args, **kwargs):
+            if flags & os.O_WRONLY and Path(path).name == filename:
+                raise write_failure
+            return os_open(path, flags, *args, **kwargs)
+
+        target = run / "destination-failure"
+        with mock.patch.object(os, "open", side_effect=open_destination), self.assertRaises(PermissionError) as error:
+            resume.restore(run, plan, image, target)
+        self.assertIs(error.exception, write_failure)
+        self.assertFalse(target.exists())
+
     def test_completed_part_is_restored_only_if_its_group_was_interrupted(self):
         from progon.adapters.gomutants import read_cache
 

@@ -172,8 +172,6 @@ def restore(run_dir, plan, image, target, secret=None, max_bytes=None, adapter=N
     def stage(path, staged):
         try:
             return state.restore(path, retry["files"], staged, secret, max_bytes)
-        except (FileNotFoundError, PermissionError, UnicodeError):
-            return []
         except ProgonError as exc:
             if exc.stage != "snapshot":
                 raise  # a configuration error, including a configured secret found in the checkpoint
