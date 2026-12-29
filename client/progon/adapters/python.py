@@ -476,6 +476,10 @@ def _module_of(desc):
     loader_id = _loader_test_id(desc)
     if loader_id is not None:
         return _id_module(loader_id)
+    if "<locals>" in desc:
+        test_id = _test_id(desc, parent_only=True)
+        if test_id is not None:
+            return _id_module(test_id)
     match = re.match(r"^(\S+) \(([\w.]+)\)", desc)
     if not match:
         return None

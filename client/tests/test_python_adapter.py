@@ -1465,6 +1465,24 @@ class UnittestRunnerTest(unittest.TestCase):
                 self.assertEqual(report.get("undecided", False), undecided)
                 self.assertEqual(report["fail_to_pass"], matches)
 
+    def test_baseline_matches_a_function_local_class_in_text_and_recorded_results(self):
+        source = ("import unittest\n"
+                  "def make():\n"
+                  "    class Case(unittest.TestCase):\n"
+                  "        def test_a(self):\n"
+                  "            {body}\n"
+                  "    return Case('test_a')\n"
+                  "def load_tests(loader, tests, pattern):\n"
+                  "    return unittest.TestSuite([make()])\n")
+        with_patch = self.recorded({"case_test.py": source.format(body="pass")},
+                                   ["discover", "-p", "*_test.py", "-v"])
+        without = self.plain({"case_test.py": source.format(body="self.fail('missing patch')")}, "discover")
+
+        report = self.compare(with_patch, without)
+
+        self.assertTrue(report["holds"], report["line"])
+        self.assertEqual(report["fail_to_pass"], ["case_test.make.<locals> Case.test_a"])
+
     def test_two_tests_of_one_short_name_are_two_in_files_mode(self):
         # load_tests picks left.T.test_same with the patch, right.T.test_same without: one short name, two tests
         source = ("import os, unittest\n"

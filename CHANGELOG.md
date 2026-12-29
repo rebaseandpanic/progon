@@ -8,6 +8,8 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: unittest discovery baselines match function-local classes across text-only and recorded results. (progon-818)
+
 - Fixed: class and module fixture outcomes no longer count against the number of unittest test results expected from the text. (progon-817)
 
 - Fixed: text-only unittest reports attribute dotted module import failures to the loader test before its failure details arrive. (progon-816)
