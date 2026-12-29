@@ -2115,8 +2115,10 @@ the remaining run time at the observed duration and concurrency, it stops before
 the projected time and number of parts, or asks for more time if a single mutant already exceeds the budget.
 The projection assumes the selected tests run for their full observed durations. For matching literal file
 and line selections, `--split auto` uses the saved mutant counts and setup time from the budget reporter.
-Completed runs with this reporter measure mutation execution separately. Among the five most recent comparable
-timings, a separate execution timing or a budget projection takes precedence over timings that include setup.
+The reporter measures mutation execution separately when it has a completion or an observed stop time.
+The planner uses up to five comparable separate timings or budget projections. Timings that include setup are
+used only when no separate timing or projection is found, with their own limit of five. The planner checks up
+to 50 recent run cache entries for timing unless it still needs a complete plan for a requested range.
 When the observed setup leaves too little time for one estimated mutant, automatic splitting keeps one run
 and warns to raise the timeout. When setup takes more time than it leaves for mutations, automatic splitting
 uses the default cap of four parts. An explicit part count is still used as given.

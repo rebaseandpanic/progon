@@ -75,6 +75,7 @@ BUDGET_REPORT = "mutation-budget.json"
 TIMING_REPORT = "mutation-timing.json"
 BUDGET_PLUGIN = "stryker_js_budget.mjs"
 BUDGET_ARGS_MARK = "@PROGON_SJS_BUDGET_ARGS@"
+TIMING_LOOKBACK = 50  # look farther back only if a requested span still needs a complete census
 
 
 def _bool_option(value, fail, key):
@@ -158,36 +159,37 @@ def _observed_lines(history, local, checksums, requested):
     """Use one plan per requested span, so a mutant crossing a historical join cannot be missed."""
     from ..estimate import HISTORY
     weights, crossing, timings, inclusive_timings = {}, {}, [], []
-    overhead = None
+    overhead = 0
     missing = {(path, first, last) for path, spans in requested.items() for first, last in spans}
-    for patterns, counts, previous, timing, setup in history:
-        selected = _literal_ranges(patterns, local)
-        matching = {path: spans for path, spans in (selected or {}).items()
-                    if path in checksums and checksums[path] == previous.get(path)}
-        if matching and timing is not None:
-            if len(timings) + len(inclusive_timings) < HISTORY:
-                # Legacy timings already include some or all of setup. Use them only when we
-                # have no timing on a mutation-only basis with separate setup evidence.
+    for checked, sample in enumerate(history, 1):
+        if sample is not None:
+            patterns, counts, previous, timing, setup = sample
+            selected = _literal_ranges(patterns, local)
+            matching = {path: spans for path, spans in (selected or {}).items()
+                        if path in checksums and checksums[path] == previous.get(path)}
+            if matching and timing is not None:
+                # The two timing bases have independent windows. The newest separated sample supplies setup.
                 samples = inclusive_timings if setup is None else timings
-                samples.append(timing)
-                if overhead is None and setup is not None:
-                    overhead = setup
-        covered = {(path, first, last) for path, first, last in missing
-                   if any(a <= first <= last <= b for a, b in matching.get(path, ()))}
-        for path, first, last in covered:
-            lines = weights.setdefault(path, {})
-            measured = Counter()
-            for (file, start, end), count in counts.items():
-                if file == path and first <= start <= end <= last:
-                    measured[start] += count
-                    crossing.setdefault(path, set()).update(range(start + 1, end + 1))
-            lines.update((line, measured[line]) for line in range(first, last + 1))
-        missing -= covered
-        if not missing and len(timings) + len(inclusive_timings) >= HISTORY:
+                if len(samples) < HISTORY:
+                    if setup is not None and not timings:
+                        overhead = setup
+                    samples.append(timing)
+            covered = {(path, first, last) for path, first, last in missing
+                       if any(a <= first <= last <= b for a, b in matching.get(path, ()))}
+            for path, first, last in covered:
+                lines = weights.setdefault(path, {})
+                measured = Counter()
+                for (file, start, end), count in counts.items():
+                    if file == path and first <= start <= end <= last:
+                        measured[start] += count
+                        crossing.setdefault(path, set()).update(range(start + 1, end + 1))
+                lines.update((line, measured[line]) for line in range(first, last + 1))
+            missing -= covered
+        if not missing and (len(timings) == HISTORY or checked >= TIMING_LOOKBACK):
             break
     if missing:
         return {}, {}, [], 0
-    return weights, crossing, timings or inclusive_timings, overhead or 0
+    return weights, crossing, timings or inclusive_timings, overhead
 
 
 def _representative_rate(timings):

@@ -412,6 +412,30 @@ class PlanTest(unittest.TestCase):
                              phase_timing=(800, 1000), timed_out=True)
         self.assertEqual(len(self.stryker_plan(source, 1800).selections), 3)
 
+    def test_stryker_retry_prefers_separate_timing_behind_five_legacy_runs(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        for index in range(5):
+            self.stryker_history(f"z-legacy-{index}", source, ["Killed"] * 10, 3000)
+        self.assertEqual(len(self.stryker_plan(source, 1800).selections), 3)
+
+        self.stryker_history("a-refusal", source, ["Pending"] * 10, 800, budget=(105, 1000))
+
+        plan = self.stryker_plan(source, 1800)
+        self.assertEqual([work["weight"] for work in plan.works], [5, 5])
+
+    def test_stryker_retry_bounds_the_search_for_separate_timings_with_a_known_census(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        for index in range(5):
+            self.stryker_history(f"z-legacy-{index}", source, ["Killed"] * 10, 3000)
+        self.stryker_history("y-sixth-legacy", source, ["Killed"] * 10, 60_000)
+        for index in range(44):
+            (self.runs / f"b-other-{index}").mkdir()
+        self.stryker_history("a-outside-window", source, ["Pending"] * 10, 800, budget=(105, 1000))
+
+        self.assertEqual(len(self.stryker_plan(source, 1800).selections), 3)
+
     def test_stryker_reuses_setup_when_the_previous_run_had_no_remaining_budget(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)
