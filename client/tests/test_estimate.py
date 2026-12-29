@@ -798,14 +798,18 @@ class PlanTest(unittest.TestCase):
                                    480, phase_timing=(130, 350))
         self.save_stryker_coverage_inputs(run, source)
         saved = store.read_json(run / "plan.json")
-        saved["selection"]["split_coverage"] = "XXXX"  # malformed key in a cached report
-        store.write_json(run / "plan.json", saved)
+        files = {"missing.test.ts": self.root / "missing.test.ts"}
+        # A missing current key cannot confirm a real saved hash or a malformed placeholder.
+        for saved_key in (saved["selection"]["split_coverage"], "XXXX"):
+            with self.subTest(saved_key=saved_key):
+                saved["selection"]["split_coverage"] = saved_key
+                store.write_json(run / "plan.json", saved)
 
-        plan = self.stryker_plan(source, 1200, split=2, files={"missing.test.ts": self.root / "missing.test.ts"})
+                plan = self.stryker_plan(source, 1200, split=2, files=files)
 
-        self.assertEqual([work["weight"] for work in plan.works], [50, 50])
-        self.assertCountEqual([target for part in plan.selections for target in part["targets"]],
-                              ["large.ts:1-50", "large.ts:51-100"])
+                self.assertEqual([work["weight"] for work in plan.works], [50, 50])
+                self.assertCountEqual([target for part in plan.selections for target in part["targets"]],
+                                      ["large.ts:1-50", "large.ts:51-100"])
 
     def test_stryker_keeps_explicit_parts_when_only_one_line_can_run_tests(self):
         source = self.root / "large.ts"
