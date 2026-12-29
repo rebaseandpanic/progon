@@ -319,15 +319,13 @@ class GroupCommandTest(unittest.TestCase):
         diagnostic = "image description timed out"
         log.write_text(diagnostic + "\n")
         with mock.patch.object(images, "describe", side_effect=ProgonError("snapshot", diagnostic,
-                                                                          exit_code=EXIT_TIMEOUT, log=log)):
-            code, out, err = self.run_cli("--group", "--part", "api", "unit", "--part", "main", "integration")
-        self.assertEqual(code, EXIT_TIMEOUT, out + err)
-        fields, reason = out.strip().split(" reason=", 1)
-        reason, logged = reason.rsplit(" log=", 1)
-        self.assertEqual(fields.rsplit(" stage=", 1)[1], "snapshot")
-        self.assertEqual(logged, str(log))
-        self.assertIn(diagnostic, reason)
-        self.assertRegex(reason, r"\b2 \(main integration\)")
+                                                                          exit_code=EXIT_TIMEOUT, log=log)), \
+                self.assertRaises(ProgonError) as caught:
+            cli.cmd_group(self.config, ["--part", "api", "unit", "--part", "main", "integration"])
+        error = caught.exception
+        self.assertEqual((error.stage, error.exit_code, error.log), ("snapshot", EXIT_TIMEOUT, log))
+        self.assertIn(diagnostic, error.reason)
+        self.assertRegex(error.reason, r"\b2 \(main integration\)")
         self.assertFalse(self.config.groups_dir.exists())
 
     def test_nothing_to_mutate_ends_with_a_report_and_no_grant(self):
