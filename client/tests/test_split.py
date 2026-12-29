@@ -818,7 +818,7 @@ class GroupCountsTest(unittest.TestCase):
         cases.append({"mutation": model.new_mutation("t", [invalid_line], model.COMPLETE, "final")})
         for fields in ({"message": 42}, {"trace": ["trace"]}, {"extra": {"output": ["output"]}}):
             cases.append({"results": {"tests": [dict(failed, **fields)]}})
-        cases.append({"meta": {"seconds": "unknown"}})
+        cases.extend({"meta": {"seconds": seconds}} for seconds in ("unknown", float("inf")))
         for damage in cases:
             with self.subTest(damage=damage):
                 model.write_report(damaged, dict(model.new_report({}), **damage))
