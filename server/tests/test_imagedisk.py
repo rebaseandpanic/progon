@@ -841,6 +841,41 @@ class ProtectionTest(DiskCase):
         self.assertEqual((report["count"], report["freed_bytes"]), (1, 100))
         self.assertEqual([claim["bytes"] for claim in diskledger.claims(self.bound.path)], [2900])
 
+    def test_a_cancelled_eviction_does_not_wait_for_a_busy_ledger_to_settle_its_claim(self):
+        self.key(1, 4000, 100)
+        second, _ = self.key(2, 4000, 200)
+        gid = "a" * 32
+        root = self.roots[0]
+        store.open_path(root, gid).touch()
+        diskledger.claim(self.bound.path, root, gid, DOCKER_FS, 4000)
+        remove = self.docker.untag_image
+        report = imagedisk.empty_report()
+        cancelled = False
+
+        with contextlib.ExitStack() as other_writer:
+            def remove_then_cancel(tag, stop=None):
+                nonlocal cancelled
+                removed = remove(tag, stop=stop)
+                other_writer.enter_context(self.bound.ledger_lock())
+                cancelled = True
+                return removed
+
+            def wait(_):
+                self.fail("cancelled eviction waited for the ledger")
+
+            with mock.patch.object(self.docker, "untag_image", side_effect=remove_then_cancel):
+                with self.assertRaises(imagestore.Stopped) as caught:
+                    imagedisk.evict(self.bound, self.docker, self.device, DOCKER_FS, self.free(DOCKER_FS), CAPACITY,
+                                    PROJECT, stop=lambda: "cancelled" if cancelled else None, sleep=wait,
+                                    gid=gid, report=report)
+            self.assertEqual(caught.exception.reason, "cancelled")
+            with imagestore.attempt(self.bound.path / "evict.lock", shared=False) as entered:
+                self.assertTrue(entered)
+
+        self.assertEqual(self.keys_left(), [second])
+        self.assertEqual((report["count"], report["freed_bytes"]), (1, 4000))
+        self.assertEqual([claim["bytes"] for claim in diskledger.claims(self.bound.path)], [4000])
+
     def test_eviction_waits_for_an_oci_writer_at_removal(self):
         digest = self.external("pending", 0)
         free = self.free(STORE_FS)
