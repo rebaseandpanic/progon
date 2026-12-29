@@ -292,9 +292,9 @@ def _line_sample(path, plan):
                 if type(remaining) in (float, int) and type(timeout) is int and 0 <= remaining < timeout:
                     overhead = timeout - remaining
         elif weighted and type(seconds) in (float, int) and 0 < seconds <= sys.float_info.max:
-            if overhead is not None and weighted == len(mutants):
+            if weighted == len(mutants):
                 # The generic estimator counts a finished census as work. Separate phase
-                # execution time measures the tests, so keep that denominator as well.
+                # timing and the setup-adjusted legacy estimate also need the tested count.
                 weighted -= uncovered.total()
             rate = seconds / weighted if weighted else 0
             if 0 < rate <= sys.float_info.max:

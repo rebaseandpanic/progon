@@ -1125,6 +1125,48 @@ class PlanTest(unittest.TestCase):
                 self.assertTrue(plan.grouped)
                 self.assertEqual(sum(work["weight"] for work in plan.works), 100)
 
+    def test_stryker_fit_blends_samples_in_tested_mutant_units(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-sparse", source, ["Killed"] * 10 + ["NoCoverage"] * 90, 480,
+                             phase_timing=(130, 350))
+        self.stryker_history("b-dense", source, ["Killed"] * 5, 330, phase_timing=(130, 200),
+                             target="large.ts:1-5")
+
+        # Even the slower dense sample takes 40 s per tested mutant, within the 270 s left.
+        plan = self.stryker_plan(source, 400)
+
+        self.assertTrue(plan.grouped)
+        self.assertEqual(sum(work["weight"] for work in plan.works), 100)
+
+    def test_stryker_fit_with_legacy_only_uses_its_tested_mutant_share(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-legacy", source, ["Killed"] * 10 + ["NoCoverage"] * 90, 480)
+        self.stryker_history("b-partial", source, ["Killed"] * 5 + ["Pending"] * 5 + ["NoCoverage"] * 90, 305,
+                             phase_timing=(130, 175))
+
+        # Both samples took 35 s per mutant with tests, over the remaining 30 s.
+        plan = self.stryker_plan(source, 160)
+
+        self.assertFalse(plan.grouped)
+        self.assertTrue(any("setup" in line and "raise --timeout" in line for line in plan.lines))
+
+    def test_stryker_complete_census_with_uncovered_mutants_is_a_full_scope_reference(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-legacy", source, ["Killed"] * 100, 1130)
+        self.stryker_history("b-complete", source, ["Killed"] * 10 + ["NoCoverage"] * 90, 480,
+                             phase_timing=(130, 350))
+        self.stryker_history("c-partial", source, ["Killed"] * 5 + ["Pending"] * 5 + ["NoCoverage"] * 90, 305,
+                             phase_timing=(130, 175))
+
+        # The complete phase covers the whole census. Its 350 s fit inside the fill target of 360 s.
+        plan = self.stryker_plan(source, 730)
+
+        self.assertFalse(plan.grouped)
+        self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
+
     def test_stryker_weights_narrow_phase_timings_by_the_current_selection(self):
         source = self.root / "large.ts"
         cases = (
