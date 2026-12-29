@@ -317,14 +317,36 @@ def read_report(path):
 
 
 def validate_report_records(report, path):
-    """Reject damaged stage and mutant records before computing a finished group part's verdict."""
+    """Reject damaged result records before using a finished group part's report."""
     if any(not isinstance(stage, dict) or not isinstance(stage.get("name"), str)
            or stage.get("status") not in ("ok", "fail") for stage in report["stages"]):
         raise ValueError("%s: report stages must contain named stage records with a valid status" % path)
+    if any(not isinstance(test, dict) or not isinstance(test.get("name"), str)
+           or test.get("status") not in TEST_STATUSES
+           or not isinstance(test.get("extra") or {}, dict)
+           or not isinstance(test.get("suite") or [], list)
+           or any(not isinstance(name, str) for name in test.get("suite") or [])
+           for test in report["results"]["tests"]):
+        raise ValueError("%s: report tests must contain named test records with a valid status and suite" % path)
     mutation = report.get("mutation")
-    if mutation is not None and any(not isinstance(mutant, dict) or not isinstance(mutant.get("id"), str)
-                                    or mutant.get("status") not in MUTANT_STATUSES for mutant in mutation["mutants"]):
-        raise ValueError("%s: report mutants must contain records with an id and a valid status" % path)
+    if mutation is None:
+        return
+    if any(not isinstance(mutant, dict) or not isinstance(mutant.get("id"), str)
+           or not isinstance(mutant.get("file"), str)
+           or (mutant.get("part") is not None and not isinstance(mutant["part"], int))
+           or (mutant.get("pendingReason") is not None and not isinstance(mutant["pendingReason"], str))
+           or mutant.get("status") not in MUTANT_STATUSES for mutant in mutation["mutants"]):
+        raise ValueError("%s: report mutants must contain records with an id, file and valid status" % path)
+    if mutation.get("completeness") not in COMPLETENESS:
+        raise ValueError("%s: report mutation has invalid completeness" % path)
+    for key in ("plan_size", "reused", "done"):
+        if mutation.get(key) is not None and not isinstance(mutation[key], int):
+            raise ValueError("%s: report mutation %s must be an integer" % (path, key))
+    for key in ("unlisted", "unreadable"):
+        try:
+            int(mutation.get(key) or 0)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError("%s: report mutation %s must be an integer" % (path, key)) from exc
 
 
 IMAGE_RESULTS = ("built", "present", "waited")

@@ -257,8 +257,8 @@ An explicit `--group` part whose mutation selection contains no changed code sti
 Its `meta.nothing_to_mutate` gives the local reason, and the empty results carry an exit 1 verdict. It did not
 request a grant.
 When a part reports mutation data, the group summary infers why no mutants ran only from complete records.
-A finished part with invalid stage or mutant records is reported as a collection failure. Its siblings' results
-are still available in the group summary.
+A finished part with invalid stage, test or mutation details is reported as a collection failure.
+Its siblings' results are still available in the group summary and in filtered group views.
 
 ## Tests
 

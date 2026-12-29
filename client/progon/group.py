@@ -192,15 +192,15 @@ class Part:
             try:
                 loaded = model.read_report(report)
                 model.validate_report_records(loaded, report)
+                if not isinstance(loaded.get("meta"), dict):
+                    loaded["meta"] = {}  # display the available results without the damaged metadata
+                self.code, self.label = verdict(loaded)
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 pass  # includes damaged legacy mutant records encountered while inferring completeness
             else:
                 self.report = loaded
-        if self.report is not None:
-            if not isinstance(self.report.get("meta"), dict):
-                self.report["meta"] = {}  # display the available results without the damaged metadata
-            self.code, self.label = verdict(self.report)
-        elif status == "finished":
+                return
+        if status == "finished":
             self.start_failure = "the finished run has no readable report"
             self.code, self.label = EXIT_INFRASTRUCTURE, "INFRASTRUCTURE FAILURE"
         elif status == "lost":
