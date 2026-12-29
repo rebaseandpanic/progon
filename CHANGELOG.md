@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: mutation split planning skips unsearchable past checkpoint directories and can still use accessible checkpoints. (progon-678)
 - Fixed: an independent group reports a finished part with missing or malformed result sections as a collection failure and still shows its siblings' results. (progon-676)
 - Fixed: gomutants fallback reports the uncheckpointed outcome for an identical edit when fresh checkpoints distinguish it from the other completions. (progon-652)
 - Fixed: gomutants fallback preserves fresh checkpoints for partly explained identical edits regardless of cache order. (progon-643)

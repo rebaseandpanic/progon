@@ -407,6 +407,27 @@ class PrepareTest(unittest.TestCase):
                 retry = store.create_run_dir(self.config.runs_dir, "retry-" + stage["name"])
                 self.assertEqual(resume.restore(retry, saved_plan, image, retry / "kept"), ["gomutants-cache.json"])
 
+    def test_partition_can_use_a_checkpoint_beside_an_unsearchable_run(self):
+        from progon.snapshot import snapshot_files
+
+        profile = load_profile(self.profile_file, "mutation")
+        scope, _, _ = self.completed_checkpoint(profile)
+        sibling = store.create_run_dir(self.config.runs_dir, "saved-p2")
+        failed = model.new_report({})
+        failed["stages"].append(model.new_stage("test", "fail"))
+        model.write_report(sibling / "report.json", failed)
+        denied = store.create_run_dir(self.config.runs_dir, "zzz-unsearchable") / "results" / resume.DIRECTORY
+        is_dir = Path.is_dir
+
+        def search(path):
+            if path == denied:
+                raise PermissionError(errno.EACCES, "permission denied", str(path))
+            return is_dir(path)
+
+        with mock.patch.object(Path, "is_dir", search):
+            self.assertEqual(resume.previous_partition(self.config, profile, scope, snapshot_files(profile.sources),
+                                                       []), 2)
+
     def test_partition_skips_checkpoints_with_different_build_inputs_or_git_history(self):
         from progon.snapshot import snapshot_files
 

@@ -105,9 +105,9 @@ def previous_partition(config, profile, selection, files, narrowing):
     if not runs.is_dir():
         return None
     for path in sorted(runs.iterdir(), reverse=True):
-        if _checkpoint(path) is None:
-            continue
         try:
+            if _checkpoint(path) is None:
+                continue
             meta = store.read_json(path / "report.json")["meta"]
             if (meta["project"], meta["kind"]) == (profile.project, profile.kind):
                 kept = meta["resume"]
