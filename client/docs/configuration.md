@@ -575,6 +575,7 @@ in one container, for example), and progon removes what is old there itself, in 
 - the whole directory of a run, or of a group with all its parts, once it ended more than
   `run.keep_days` ago (default 14). The 5 newest ended runs or groups of each project and kind stay whatever
   their age. A group of independent parts is kept if it is among the five newest for any part's project and kind.
+  Parts with nothing to mutate do not count toward those five.
   The cache keeps the previous comparable split group for
   `show --new` and the most recent split group for the next
   split run even if they fall outside those five. Older groups kept for comparison retain their summaries and metadata.

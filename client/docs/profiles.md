@@ -1930,8 +1930,8 @@ Cosmic Ray run keeps its previous partition when an interrupted part or one of i
 checkpoint. Changes to the image build inputs or the included Git history allow the planner to repartition.
 Use `--split auto`
 to plan the parts again. A StrykerJS group can reuse matching outcomes when the same selection is repartitioned.
-An exact retry can carry verified Survived outcomes. A missing or unreadable checkpoint leaves the affected
-mutants to be measured again. StrykerJS also remeasures mutants whose results only reached the event stream
+An exact retry can carry verified Survived outcomes. The client skips missing, unreadable or oversized checkpoints,
+then tries other matching checkpoints. It remeasures outcomes it cannot restore. StrykerJS also remeasures mutants whose results only reached the event stream
 before the run stopped. If a group's part timed out, was cancelled or encountered an infrastructure failure, its
 completed siblings can also supply checkpoints to retries with matching selections and resolved images.
 `--fresh` ignores the checkpoint, and `incremental = false` disables the feature. Checkpoints follow the

@@ -3634,11 +3634,23 @@ class StrykerJsExportFlowTest(RunFlowCase):
             resume.keep(report, path, store.read_json(path / "plan.json"), adapter,
                         {"results_whole": True, "resume_image": resolved_image})
             model.write_report(path / "report.json", report)
+            return path / "results" / resume.DIRECTORY / INCREMENTAL
 
         checkpoint(1, 2, "left", image)
         checkpoint(3, 4, "right", image)
         checkpoint(2, 3, "different-image", "sha256:" + "b" * 64)
+        # If read, the oversized checkpoint conflicts with the valid result on line 2, even though its
+        # extra whitespace disappears when the adapter writes the merged checkpoint.
+        oversized = checkpoint(2, 4, "oversized", image)
+        with oversized.open("ab") as saved:
+            saved.write(b" " * 2048)
+        unreadable = checkpoint(1, 3, "unreadable", image)
+        unreadable.rename(unreadable.with_suffix(".original"))
+        unreadable.symlink_to("missing-report")
         self.run_dir = prepare(2, 3, "repartitioned")
+        plan = store.read_json(self.run_dir / "plan.json")
+        plan["resume"]["room"] = 1024
+        store.write_json(self.run_dir / "plan.json", plan)
         replies = dict(default_replies(), image=ok(image_id=image, pulled=True))
         fake = FakeServer(self.clock, replies)
 

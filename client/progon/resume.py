@@ -144,10 +144,12 @@ def restore(run_dir, plan, image, target, secret=None, max_bytes=None, adapter=N
     scope = [retry["scope"], image] if retry.get("scope") else None
     candidates, interrupted_groups = [], set()
     for path in run_dir.parent.iterdir():
-        checkpoint = _checkpoint(path)
-        if path == run_dir or checkpoint is None:
+        if path == run_dir:
             continue
         try:
+            checkpoint = _checkpoint(path)
+            if checkpoint is None:
+                continue
             kept = store.read_json(path / "report.json")["meta"]["resume"]
             group = kept.get("group")
             if group is not None and not isinstance(group, str):
@@ -157,7 +159,7 @@ def restore(run_dir, plan, image, target, secret=None, max_bytes=None, adapter=N
             exact = kept["key"] == key
             if type(kept["measured"]) is int and (exact or (scope is not None and kept.get("scope") == scope)):
                 candidates.append((exact, kept["measured"], checkpoint, kept))
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
     closed_groups = {kept.get("group") for _, _, _, kept in candidates if kept.get("complete")}
     interrupted_groups.update(group for group in closed_groups - interrupted_groups
@@ -166,27 +168,47 @@ def restore(run_dir, plan, image, target, secret=None, max_bytes=None, adapter=N
     candidates = sorted((exact, measured, checkpoint) for exact, measured, checkpoint, kept in candidates
                         if not kept.get("complete") or kept.get("group") in interrupted_groups)
     candidates.reverse()
+
+    def stage(path, staged):
+        try:
+            return state.restore(path, retry["files"], staged, secret, max_bytes)
+        except (FileNotFoundError, PermissionError, UnicodeError):
+            return []
+        except ProgonError as exc:
+            if exc.stage != "snapshot":
+                raise  # a configuration error, including a configured secret found in the checkpoint
+            return []
+
     if scope is not None and any(not exact for exact, _, _ in candidates):
         def copies():
             for _, _, path in candidates:
                 try:
                     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
-                        if state.restore(path, retry["files"], tmp, secret, max_bytes):
-                            yield Path(tmp)
-                except (FileNotFoundError, state.TooLarge):
+                        staged = Path(tmp) / "checkpoint"
+                        if stage(path, staged):
+                            yield staged
+                except state.TooLarge:
                     continue
         with closing(copies()) as inputs:
             if names := adapter.combine_resume(inputs, target, plan["selection"], max_bytes):
                 return names
+    too_large = None
     for exact, _, path in candidates:
         if not exact:
             continue
-        try:
-            names = state.restore(path, retry["files"], target, secret, max_bytes)
-        except FileNotFoundError:
-            continue
-        if names:
-            return names
+        # If copying stops partway through a candidate, the next starts with an empty directory.
+        with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+            staged = Path(tmp) / "checkpoint"
+            try:
+                names = stage(path, staged)
+            except state.TooLarge as exc:
+                too_large = exc
+                continue
+            if names:
+                staged.rename(target)
+                return names
+    if too_large is not None:
+        raise too_large
     return []
 
 

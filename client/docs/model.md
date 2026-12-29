@@ -249,6 +249,7 @@ were not put in `results/<adapter>/files` (`null` when they were; with `dir` set
 An explicit `--group` part whose mutation selection contains no changed code still has a report and a run id.
 Its `meta.nothing_to_mutate` gives the local reason, and the empty results carry an exit 1 verdict. It did not
 request a grant.
+When a part reports mutation data, the group summary infers why no mutants ran only from complete records.
 
 ## Tests
 

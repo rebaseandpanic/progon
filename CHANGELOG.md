@@ -6,6 +6,12 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
+### Unreleased
+
+- Fixed: group parts with nothing to mutate no longer displace measured runs in cache retention. (progon-629)
+- Fixed: group summaries no longer infer why no mutants ran from incomplete mutation data. (progon-630)
+- Fixed: mutation retries can use another matching checkpoint when a checkpoint is unreadable or exceeds the snapshot budget. (progon-639)
+
 ### 0.37.0 - 2026-12-28
 
 - Added: `--group` runs independent profiles and kinds with per-part filters and quota waits, one compact summary and the worst exit code. (progon-93)

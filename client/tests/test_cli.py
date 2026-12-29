@@ -1824,6 +1824,33 @@ class ShowSurvivedAcceptTest(ShowSurvivedCase):
         self.assertEqual(after[-3], "survived 2: to review 1 · accepted 1 · ambiguous 0")
 
 
+class IndependentAcceptTest(AcceptCase):
+    def test_accept_writes_only_the_selected_parts_registry(self):
+        other_profile = self.profile.with_name("other.toml")
+        other_profile.write_text("schema = 1\n")
+        group_id = "group-run"
+        parts = []
+        for number, (project, profile) in enumerate((("demo", self.profile), ("other", other_profile)), 1):
+            run_id = "%s-p%d" % (group_id, number)
+            self.runs.run(run_id, mutants=[self.mutant(1)],
+                          run_context=self.context(project=project, profile=str(profile)),
+                          group={"id": group_id, "part": number, "parts": 2, "independent": True})
+            parts.append({"part": number, "run_id": run_id, "project": project, "kind": "mutation"})
+        group_dir = self.runs.config.groups_dir / group_id
+        group_dir.mkdir()
+        store.write_json(group_dir / "group.json", {"group_id": group_id, "project": "group", "kind": "run",
+                                                    "independent": True, "parts": parts})
+
+        selected = parts[1]["run_id"]
+        code, out, err = self.accept(selected, literal_handle(None, 1), "--reason", "equivalent")
+
+        self.assertEqual((code, err), (0, ""), out + err)
+        registry = other_profile.parent / "accepted" / "other.json"
+        entry, = json.loads(registry.read_text())["entries"]
+        self.assertEqual((entry["run"], entry["reason"]), (selected, "equivalent"))
+        self.assertEqual(self.registry.read_bytes(), self.before)
+
+
 class TemporaryProfileTest(ShowSurvivedCase):
     """(progon-344) A run made with a profile outside the repository it snapshotted (a temporary copy with other
     limits, maybe removed since): its registry is the repository's `.progon/accepted/<project>.json`, and its mutants

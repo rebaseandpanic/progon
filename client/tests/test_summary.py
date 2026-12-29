@@ -78,6 +78,13 @@ class MutationVerdictTest(unittest.TestCase):
         mutants = [model.new_mutant("1", "a.go", "X", "Survived", 3)]
         self.assertEqual(verdict(report(mutation={"mutants": mutants}))[0], EXIT_GREEN)
 
+    def test_complete_mutation_data_explains_why_none_ran_in_a_group_part(self):
+        mutant = model.new_mutant("1", "a.go", "X", "NoCoverage", 3)
+        mutation = model.new_mutation("t", [mutant], model.COMPLETE, "final")
+        reason = summary.part_failure(report(mutation=mutation))
+        self.assertIsInstance(reason, str)
+        self.assertTrue(reason)
+
     PLAN_WITH_PENDING = [model.new_mutant("1", "a.go", "X", "Killed", 3), model.new_mutant("2", "a.go", "X", "Survived", 4),
                          model.new_mutant("3", "a.go", "X", "Pending", 5, pending_reason="result lost")]
 
@@ -190,8 +197,10 @@ class PartialResultLineTest(unittest.TestCase):
                   for reason in ("memory", "signal", "result lost")]
         for mutation in cases:
             with self.subTest(completeness=mutation["completeness"], mutants=len(mutation["mutants"])):
-                lines = summary_lines(self.died(mutation))[0]
+                report = self.died(mutation)
+                lines = summary_lines(report)[0]
                 self.assertFalse([l for l in lines if l.startswith("no mutant measured:")], lines)
+                self.assertIsNone(summary.part_failure(report))  # the independent part has no inferred reason either
 
     def test_a_run_that_died_before_its_first_attempt(self):
         # the plan written: N = 0 of a known M; not written: M is not known
