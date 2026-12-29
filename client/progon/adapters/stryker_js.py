@@ -188,29 +188,31 @@ def _observed_lines(history, local, checksums, requested):
         if not missing:
             if checked >= TIMING_LOOKBACK and len(timings) + len(inclusive_timings) >= HISTORY:
                 break
-            if len(timings) == HISTORY and (len(inclusive_timings) == HISTORY
-                                           or any(fraction == 1 for _, fraction, _, _ in timings)):
-                break
+            if len(timings) == HISTORY:
+                _, reference_fraction, _ = max(map(_timing_rank, timings))
+                if len(inclusive_timings) == HISTORY or reference_fraction == 1:
+                    break
     if missing:
         return {}, {}, [], [], 0
     return weights, crossing, timings, inclusive_timings, overhead
 
 
+def _timing_rank(timing):
+    rate, fraction, size, _ = timing
+    return round(size or 0), fraction, rate
+
+
 def _representative_rate(timings, inclusive_timings, overhead):
     """Return the estimated seconds per mutant and how many samples informed it."""
-    if timings:
-        _, _, reference = max((round(size or 0), fraction, rate) for rate, fraction, size, _ in timings)
-    elif inclusive_timings:
+    if not timings:
         timings, inclusive_timings = inclusive_timings, []
-        _, reference = max((fraction, rate) for rate, fraction, _, _ in timings)
-    else:
+    if not timings:
         return None, 0
-    most_observed = max(fraction for _, fraction, _, _ in timings)
-    most_measured = max(round(measured or 0) for _, _, measured, _ in timings)
+    reference_size, reference_fraction, reference = max(map(_timing_rank, timings))
     legacy_references = []
     for rate, fraction, measured, elapsed in inclusive_timings:
         size = round(measured or 0)
-        if fraction > most_observed and size > most_measured and elapsed is not None:
+        if fraction > reference_fraction and size > reference_size and elapsed is not None:
             # Setup includes preparation before the test stage. Deduct it from
             # whole-run time, then cap the estimate at the original rate so time
             # spent outside the runner cannot inflate the legacy reference.
@@ -406,7 +408,8 @@ class StrykerJsAdapter(MutationAdapter):
         targets = selection.get("targets") or []
         paths = {targets_module.split_span(target)[0] for target in targets}
         files = {path: Path(src) / prefix / path for path in sorted(paths)
-                 if path and not path.startswith(("/", "..", "!")) and (Path(src) / prefix / path).is_file()}
+                 if path and path != ".." and not path.startswith(("/", "../", "!"))
+                 and (Path(src) / prefix / path).is_file()}
         if files and _literal_ranges(targets, files):
             selection["split_sources"] = {name: "%d %d" % posix_cksum(p.read_bytes()) for name, p in files.items()}
         planned = selection.pop("split_sources_expected", {})
@@ -846,6 +849,7 @@ def read_budget(report_dir, selection, export):
     result = model.new_mutation("stryker-js", mutants, model.PARTIAL, "per-mutant",
                                 plan_size=sum(m["status"] != "Ignored" for m in mutants), incomplete_reason=reason)
     result["seconds_per_mutant_estimate"] = rate
+    result["budget_mutants"] = count
     if remaining is not None:
         result["budget_remaining_seconds"] = remaining
     return [stage], result

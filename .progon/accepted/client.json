@@ -2633,6 +2633,94 @@
       "run": "client-mutation-20261229-033732-b5ca-p1"
     },
     {
+      "date": "2026-12-29T06:43:02Z",
+      "digest": "sha256:7d2927d1bff29103297d79045d940a4e841417df530995864c5f65f36cc97d5c",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:a3f2440e704e97b931ea4753902f987608979f4762f4b8dab8c230003a3239c5",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        return {}, {}, [], [], 0",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 38,
+            "whole_lines": true
+          },
+          "replacement": "        return {}, {}, [], [], 1",
+          "scope": "progon.adapters.stryker_js.x__observed_lines",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r7d2927d1bff29103297d79045d940a4e841417df530995864c5f65f36cc97d5c",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 196,
+        "mutator": "mutmut",
+        "replacement": "        return {}, {}, [], [], 1",
+        "source": "        return {}, {}, [], [], 0"
+      },
+      "reason": "When the location census is incomplete, refine_split returns without using the setup duration.",
+      "run": "client-mutation-20261229-060619-172b-p1"
+    },
+    {
+      "date": "2026-12-29T06:43:03Z",
+      "digest": "sha256:23a12df5a4575da4cbd79a93fb6a7de3c1e87b1427a0b8174400022a9c7025b1",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:0ddb3c4ab1fc6b1f740f189d777fcdd6974816cc72d1295599d343a52416b5ea",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    return round(size or 0), fraction, rate",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 2,
+            "whole_lines": true
+          },
+          "replacement": "    return round(size or 1), fraction, rate",
+          "scope": "progon.adapters.stryker_js.x__timing_rank",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r23a12df5a4575da4cbd79a93fb6a7de3c1e87b1427a0b8174400022a9c7025b1",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 202,
+        "mutator": "mutmut",
+        "replacement": "    return round(size or 1), fraction, rate",
+        "source": "    return round(size or 0), fraction, rate"
+      },
+      "reason": "A measured timing has a positive fresh mutant count. A valid budget projection has a positive pending count, and its refusal duration cannot qualify it as a measured legacy timing.",
+      "run": "client-mutation-20261229-060619-172b-p2"
+    },
+    {
       "date": "2026-12-29T05:41:50Z",
       "digest": "sha256:b3932d6db148a9c7f03e1cf7d7e8f657f303281241919b0d6974dcc2ee2b6094",
       "fingerprint": {
@@ -2897,6 +2985,50 @@
       "run": "client-mutation-20261229-051721-8284"
     },
     {
+      "date": "2026-12-29T06:43:03Z",
+      "digest": "sha256:aa80d905085129cfd282423439cbd6283096df9ec1c9271c36f2bfc2bb35fc0c",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:026830f3726f52042cfe297f0b8bbde332a798795027d398358f515685462f56",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        size = round(measured or 0)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 9,
+            "whole_lines": true
+          },
+          "replacement": "        size = round(measured or 1)",
+          "scope": "progon.adapters.stryker_js.x__representative_rate",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "raa80d905085129cfd282423439cbd6283096df9ec1c9271c36f2bfc2bb35fc0c",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 214,
+        "mutator": "mutmut",
+        "replacement": "        size = round(measured or 1)",
+        "source": "        size = round(measured or 0)"
+      },
+      "reason": "A measured timing has a positive fresh mutant count. A valid budget projection has a positive pending count, and its refusal duration cannot qualify it as a measured legacy timing.",
+      "run": "client-mutation-20261229-060619-172b-p3"
+    },
+    {
       "date": "2026-12-28T11:40:53Z",
       "digest": "sha256:604e7dea85b2ae8c85cae41367a75d735ca0a77163437a01307806f97f38fb94",
       "fingerprint": {
@@ -2948,6 +3080,218 @@
       },
       "reason": "Python resolves utf-8 and UTF-8 to the same codec for these file operations.",
       "run": "client-mutation-20261228-093728-9fb1-p9"
+    },
+    {
+      "date": "2026-12-29T06:43:04Z",
+      "digest": "sha256:c6796d333cd6fd8cd94b9b00bd3931241bbe210a998f7b9b6afc6669d3ecf33a",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d5cc97268e0ab2e4f511209cc2ae389c68b76cd34873c261ccc0299e70097da1",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "StrykerJsAdapter",
+                  "MutationAdapter"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                    config = json.loads(path.read_text(encoding=\"utf-8\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 24,
+            "whole_lines": true
+          },
+          "replacement": "                    config = json.loads(path.read_text(encoding=\"UTF-8\"))",
+          "scope": "progon.adapters.stryker_js.xǁStrykerJsAdapterǁsnapshot_extras",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rc6796d333cd6fd8cd94b9b00bd3931241bbe210a998f7b9b6afc6669d3ecf33a",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 383,
+        "mutator": "mutmut",
+        "replacement": "                    config = json.loads(path.read_text(encoding=\"UTF-8\"))",
+        "source": "                    config = json.loads(path.read_text(encoding=\"utf-8\"))"
+      },
+      "reason": "Python resolves both UTF-8 spellings to the same codec.",
+      "run": "client-mutation-20261229-060619-172b-p1"
+    },
+    {
+      "date": "2026-12-29T06:43:07Z",
+      "digest": "sha256:6c25d82cddbba6ad779fb09ff3b5bce153131e1cc01c88a2c7c1a8e177a72887",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d5cc97268e0ab2e4f511209cc2ae389c68b76cd34873c261ccc0299e70097da1",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "StrykerJsAdapter",
+                  "MutationAdapter"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "        if not refused and directory in (\".\", \"\"):",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 35,
+            "whole_lines": true
+          },
+          "replacement": "        if not refused and directory in (\".\", \"XXXX\"):",
+          "scope": "progon.adapters.stryker_js.xǁStrykerJsAdapterǁsnapshot_extras",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r6c25d82cddbba6ad779fb09ff3b5bce153131e1cc01c88a2c7c1a8e177a72887",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 394,
+        "mutator": "mutmut",
+        "replacement": "        if not refused and directory in (\".\", \"XXXX\"):",
+        "source": "        if not refused and directory in (\".\", \"\"):"
+      },
+      "reason": "A nonempty default events path or a normalized nonempty config path cannot produce the empty directory string.",
+      "run": "client-mutation-20261229-060619-172b-p1"
+    },
+    {
+      "date": "2026-12-29T06:43:08Z",
+      "digest": "sha256:7122c0c7f62bac295e50ac601468a2301d680aac71f44817b0ac342a42d6c7c7",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d5cc97268e0ab2e4f511209cc2ae389c68b76cd34873c261ccc0299e70097da1",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "StrykerJsAdapter",
+                  "MutationAdapter"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                and not any(a.split(\"=\", 1)[0] == \"--plugins\" for a in given)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 46,
+            "whole_lines": true
+          },
+          "replacement": "                and not any(a.split(\"=\", )[0] == \"--plugins\" for a in given)",
+          "scope": "progon.adapters.stryker_js.xǁStrykerJsAdapterǁsnapshot_extras",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r7122c0c7f62bac295e50ac601468a2301d680aac71f44817b0ac342a42d6c7c7",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 405,
+        "mutator": "mutmut",
+        "replacement": "                and not any(a.split(\"=\", )[0] == \"--plugins\" for a in given)",
+        "source": "                and not any(a.split(\"=\", 1)[0] == \"--plugins\" for a in given)"
+      },
+      "reason": "The first split component is the substring before the first equals sign for all three split limits.",
+      "run": "client-mutation-20261229-060619-172b-p1"
+    },
+    {
+      "date": "2026-12-29T06:43:08Z",
+      "digest": "sha256:7ce619f7f62fa4d196651a15295c916ce3af722f29d3fcf99112638933954caa",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d5cc97268e0ab2e4f511209cc2ae389c68b76cd34873c261ccc0299e70097da1",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "StrykerJsAdapter",
+                  "MutationAdapter"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                and not any(a.split(\"=\", 1)[0] == \"--plugins\" for a in given)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 46,
+            "whole_lines": true
+          },
+          "replacement": "                and not any(a.split(\"=\", 2)[0] == \"--plugins\" for a in given)",
+          "scope": "progon.adapters.stryker_js.xǁStrykerJsAdapterǁsnapshot_extras",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r7ce619f7f62fa4d196651a15295c916ce3af722f29d3fcf99112638933954caa",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 405,
+        "mutator": "mutmut",
+        "replacement": "                and not any(a.split(\"=\", 2)[0] == \"--plugins\" for a in given)",
+        "source": "                and not any(a.split(\"=\", 1)[0] == \"--plugins\" for a in given)"
+      },
+      "reason": "The first split component is the substring before the first equals sign for all three split limits.",
+      "run": "client-mutation-20261229-060619-172b-p1"
     },
     {
       "date": "2026-12-29T05:41:49Z",
@@ -3054,6 +3398,165 @@
       },
       "reason": "Absolute selectors cannot match the repository-relative snapshot file names validated by the CLI; literal split planning also uses only relative names.",
       "run": "client-mutation-20261229-051721-8284"
+    },
+    {
+      "date": "2026-12-29T06:43:09Z",
+      "digest": "sha256:8011acc2d1e61122f3e30ad3830336c43825b55ff0c5fe14c0764815b9f44c87",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d5cc97268e0ab2e4f511209cc2ae389c68b76cd34873c261ccc0299e70097da1",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "StrykerJsAdapter",
+                  "MutationAdapter"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                 if path and path != \"..\" and not path.startswith((\"/\", \"../\", \"!\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 52,
+            "whole_lines": true
+          },
+          "replacement": "                 if path and path != \"XX..XX\" and not path.startswith((\"/\", \"../\", \"!\"))",
+          "scope": "progon.adapters.stryker_js.xǁStrykerJsAdapterǁsnapshot_extras",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8011acc2d1e61122f3e30ad3830336c43825b55ff0c5fe14c0764815b9f44c87",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 411,
+        "mutator": "mutmut",
+        "replacement": "                 if path and path != \"XX..XX\" and not path.startswith((\"/\", \"../\", \"!\"))",
+        "source": "                 if path and path != \"..\" and not path.startswith((\"/\", \"../\", \"!\"))"
+      },
+      "reason": "The exact parent component resolves to a directory, so the regular-file check already excludes it from source checksums.",
+      "run": "client-mutation-20261229-060619-172b-p1"
+    },
+    {
+      "date": "2026-12-29T06:43:10Z",
+      "digest": "sha256:8ff636cbd542e38ab43ae4cd7a4f16935bdd6a0dcd80c354c5f059f9f19f1089",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d5cc97268e0ab2e4f511209cc2ae389c68b76cd34873c261ccc0299e70097da1",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "StrykerJsAdapter",
+                  "MutationAdapter"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "                 if path and path != \"..\" and not path.startswith((\"/\", \"../\", \"!\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 52,
+            "whole_lines": true
+          },
+          "replacement": "                 if path and path != \"..\" and not path.startswith((\"/\", \"../\", \"XX!XX\"))",
+          "scope": "progon.adapters.stryker_js.xǁStrykerJsAdapterǁsnapshot_extras",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8ff636cbd542e38ab43ae4cd7a4f16935bdd6a0dcd80c354c5f059f9f19f1089",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 411,
+        "mutator": "mutmut",
+        "replacement": "                 if path and path != \"..\" and not path.startswith((\"/\", \"../\", \"XX!XX\"))",
+        "source": "                 if path and path != \"..\" and not path.startswith((\"/\", \"../\", \"!\"))"
+      },
+      "reason": "Literal range validation still rejects every selection containing an exclusion pattern, so the change cannot save checksums for such a selection.",
+      "run": "client-mutation-20261229-060619-172b-p1"
+    },
+    {
+      "date": "2026-12-29T06:43:11Z",
+      "digest": "sha256:c76fef2b6ca3f04eb4313da672d5ecba2a2caa861d5c4d3504cd30707ed4c874",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:d5cc97268e0ab2e4f511209cc2ae389c68b76cd34873c261ccc0299e70097da1",
+            "kind": "function",
+            "path": [
+              {
+                "branch": "body",
+                "header": [
+                  "StrykerJsAdapter",
+                  "MutationAdapter"
+                ],
+                "kind": "class"
+              }
+            ]
+          },
+          "format": 1,
+          "fragment": "        planned = selection.pop(\"split_sources_expected\", {})",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 56,
+            "whole_lines": true
+          },
+          "replacement": "        planned = selection.pop(\"split_sources_expected\", None)",
+          "scope": "progon.adapters.stryker_js.xǁStrykerJsAdapterǁsnapshot_extras",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rc76fef2b6ca3f04eb4313da672d5ecba2a2caa861d5c4d3504cd30707ed4c874",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 415,
+        "mutator": "mutmut",
+        "replacement": "        planned = selection.pop(\"split_sources_expected\", None)",
+        "source": "        planned = selection.pop(\"split_sources_expected\", {})"
+      },
+      "reason": "Without expected split checksums, both default values are false and all subsequent comparisons are guarded by truthiness.",
+      "run": "client-mutation-20261229-060619-172b-p1"
     },
     {
       "date": "2026-12-28T11:40:54Z",
@@ -3239,6 +3742,50 @@
       },
       "reason": "The reporter writes an absolute Unix timestamp from Date.now(). Valid start timestamps of supported runs are later than the first second of the Unix epoch, so either bound admits the same observations.",
       "run": "client-mutation-20261229-022055-7e87-p3"
+    },
+    {
+      "date": "2026-12-29T06:43:04Z",
+      "digest": "sha256:a2637202d35f147fb9e186294590bd6ca0d274574615a2b41aac1a0e26a4f5f6",
+      "fingerprint": {
+        "file": "progon/adapters/stryker_js.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:6b6ceb12e3e6f172ba574305523978715a0d30a5585c57423ebc8aa4765a8f04",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        value = json.loads(path.read_text(encoding=\"utf-8\"))",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 8,
+            "whole_lines": true
+          },
+          "replacement": "        value = json.loads(path.read_text(encoding=\"UTF-8\"))",
+          "scope": "progon.adapters.stryker_js.x_read_budget",
+          "tree": "progon/adapters/stryker_js.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/adapters/stryker_js.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "ra2637202d35f147fb9e186294590bd6ca0d274574615a2b41aac1a0e26a4f5f6",
+      "readable": {
+        "file": "progon/adapters/stryker_js.py",
+        "line": 828,
+        "mutator": "mutmut",
+        "replacement": "        value = json.loads(path.read_text(encoding=\"UTF-8\"))",
+        "source": "        value = json.loads(path.read_text(encoding=\"utf-8\"))"
+      },
+      "reason": "Python resolves both UTF-8 spellings to the same codec.",
+      "run": "client-mutation-20261229-060619-172b-p2"
     },
     {
       "date": "2026-12-29T04:36:52Z",
@@ -4367,6 +4914,138 @@
       },
       "reason": "A zero whole-run duration would yield a non-positive execution rate even with zero setup. Such rates are discarded before they can supply a reference.",
       "run": "client-mutation-20261229-033732-b5ca-p4"
+    },
+    {
+      "date": "2026-12-29T06:43:12Z",
+      "digest": "sha256:9dca5b0c4c74c82434bae92c8768e0924673469d421b4ffd4b7dd19e520d6dc7",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:871d8101632afe01b07ca43de6dd915636d040d31ba1e6b80243438e060d11f2",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        whole_seconds = elapsed if type(elapsed) in (float, int) and 0 < elapsed <= sys.float_info.max else None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 23,
+            "whole_lines": true
+          },
+          "replacement": "        whole_seconds = elapsed if type(elapsed) in (float, int) and 0 <= elapsed <= sys.float_info.max else None",
+          "scope": "progon.estimate.x__line_sample",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r9dca5b0c4c74c82434bae92c8768e0924673469d421b4ffd4b7dd19e520d6dc7",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 256,
+        "mutator": "mutmut",
+        "replacement": "        whole_seconds = elapsed if type(elapsed) in (float, int) and 0 <= elapsed <= sys.float_info.max else None",
+        "source": "        whole_seconds = elapsed if type(elapsed) in (float, int) and 0 < elapsed <= sys.float_info.max else None"
+      },
+      "reason": "A zero whole-run duration cannot provide a positive execution rate after subtracting nonnegative setup.",
+      "run": "client-mutation-20261229-060619-172b-p3"
+    },
+    {
+      "date": "2026-12-29T06:43:13Z",
+      "digest": "sha256:d171a9fd3df8119108a66ce5b68fbf6077b0b4ce640aeeca7eb5feb45a03b737",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:871d8101632afe01b07ca43de6dd915636d040d31ba1e6b80243438e060d11f2",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            fraction = weighted / len(mutants) if weighted else 1",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 33,
+            "whole_lines": true
+          },
+          "replacement": "            fraction = weighted / len(mutants) if weighted else 2",
+          "scope": "progon.estimate.x__line_sample",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rd171a9fd3df8119108a66ce5b68fbf6077b0b4ce640aeeca7eb5feb45a03b737",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 266,
+        "mutator": "mutmut",
+        "replacement": "            fraction = weighted / len(mutants) if weighted else 2",
+        "source": "            fraction = weighted / len(mutants) if weighted else 1"
+      },
+      "reason": "A supported estimate-only StrykerJS report is a budget refusal. The refusal branch supplies its own fraction regardless of this initial value.",
+      "run": "client-mutation-20261229-060619-172b-p3"
+    },
+    {
+      "date": "2026-12-29T06:43:15Z",
+      "digest": "sha256:01853c88fd78dac7a434595139fc590403f657411257fd9394889aaa189bfa9c",
+      "fingerprint": {
+        "file": "progon/estimate.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:871d8101632afe01b07ca43de6dd915636d040d31ba1e6b80243438e060d11f2",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                size = projected if type(projected) is int and 0 < projected <= pending else pending",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 40,
+            "whole_lines": true
+          },
+          "replacement": "                size = projected if type(projected) is int and 0 < projected < pending else pending",
+          "scope": "progon.estimate.x__line_sample",
+          "tree": "progon/estimate.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon/estimate.py",
+          "repo": "../client"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r01853c88fd78dac7a434595139fc590403f657411257fd9394889aaa189bfa9c",
+      "readable": {
+        "file": "progon/estimate.py",
+        "line": 273,
+        "mutator": "mutmut",
+        "replacement": "                size = projected if type(projected) is int and 0 < projected < pending else pending",
+        "source": "                size = projected if type(projected) is int and 0 < projected <= pending else pending"
+      },
+      "reason": "When the reported count equals the pending count, the fallback supplies the same sample size.",
+      "run": "client-mutation-20261229-060619-172b-p3"
     },
     {
       "date": "2026-12-29T04:50:28Z",

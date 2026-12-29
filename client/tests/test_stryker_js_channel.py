@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from progon import script, state
 from progon.adapters.base import STATE_FAILED, STATE_OK, Export
@@ -29,7 +30,7 @@ class BudgetAndResumeTest(unittest.TestCase):
             "mutants": [{"id": "0", "fileName": "/work/repo/src/x.js", "status": "Pending",
                          "location": {"start": {"line": 0, "column": 4}, "end": {"line": 1, "column": 1}}}],
         }
-        (self.root / BUDGET_REPORT).write_text(json.dumps(dict(value, **changes)))
+        (self.root / BUDGET_REPORT).write_text(json.dumps(dict(value, **changes), ensure_ascii=False), encoding="utf-8")
 
     def test_budget_refusal_carries_a_machine_cause_and_a_plan_without_started_mutants(self):
         self.write_budget()
@@ -39,6 +40,7 @@ class BudgetAndResumeTest(unittest.TestCase):
         self.assertIn("increase timeout_seconds", failures[0]["reason"])
         self.assertEqual(mutation["plan_size"], 1)
         self.assertEqual(mutation["budget_remaining_seconds"], 60)
+        self.assertEqual(mutation["budget_mutants"], 1)
         self.assertEqual(mutation["mutants"][0]["pendingReason"], "not reached")
         self.assertEqual(mutation["mutants"][0]["location"]["end"]["line"], 2)
 
@@ -49,12 +51,38 @@ class BudgetAndResumeTest(unittest.TestCase):
             ({"count": 0}, {"budget_plugins": []}),
             ({"parts": -1}, {"budget_plugins": []}),
             ({"remaining": 150}, {"budget_plugins": []}),
+            ({"rate": 0}, {"budget_plugins": []}),
+            ({"rate": float("inf")}, {"budget_plugins": []}),
         ):
             with self.subTest(fields=fields, selection=selection):
                 self.write_budget(**fields)
                 _, failures, mutation = StrykerJsAdapter().collect(self.root, {}, selection)
                 self.assertEqual(failures, [])
                 self.assertIsNone(mutation)
+
+    def test_budget_refusal_preserves_subsecond_rates_and_the_workdir_relative_plan(self):
+        statuses = ["Pending", "Pending", "Pending", "NoCoverage", "Ignored"]
+        mutants = [
+            {"id": str(index), "fileName": "/work/repo/web/src/módulo.js", "status": status,
+             "location": {"start": {"line": index}, "end": {"line": index}}}
+            for index, status in enumerate(statuses)
+        ]
+        self.write_budget(count=3, seconds=0.5, projected=1.5, rate=0.5, parts=2, remaining=1.25, mutants=mutants)
+
+        with mock.patch("io.text_encoding", side_effect=lambda encoding, *_: encoding or "ascii"):
+            _, stages, mutation = StrykerJsAdapter().collect(
+                self.root, {}, {"budget_plugins": [], "workdir_prefix": "web/"})
+
+        self.assertEqual([(stage["name"], stage["status"], stage["cause"]) for stage in stages],
+                         [("test", "fail", "mutation_budget_exceeded")])
+        self.assertEqual((mutation["tool"], mutation["completeness"]), ("stryker-js", "partial"))
+        self.assertEqual((mutation["budget_mutants"], mutation["plan_size"]), (3, 4))
+        self.assertEqual(mutation["seconds_per_mutant_estimate"], 0.5)
+        self.assertEqual(mutation["budget_remaining_seconds"], 1.25)
+        self.assertEqual(mutation["incomplete_reason"], stages[0]["reason"])
+        self.assertEqual({m["file"] for m in mutation["mutants"]}, {"src/módulo.js"})
+        self.assertEqual([(m["status"], m.get("pendingReason")) for m in mutation["mutants"]],
+                         [("Pending", "not reached")] * 3 + [("NoCoverage", None), ("Ignored", None)])
 
     def test_budget_refusal_can_record_that_no_time_remains(self):
         self.write_budget(remaining=0)
@@ -79,6 +107,20 @@ class BudgetAndResumeTest(unittest.TestCase):
 
         self.assertEqual(failures[0]["cause"], "mutation_budget_exceeded")
         self.assertIs(mutation["work_comparable"], False)
+
+    def test_budget_config_reads_utf8_plugin_names_in_an_ascii_locale(self):
+        plugin = "./módulo.mjs"
+        (self.root / "stryker.config.json").write_text(json.dumps({"plugins": [plugin]}, ensure_ascii=False),
+                                                      encoding="utf-8")
+        adapter = StrykerJsAdapter()
+        options = adapter.validate_options({}, lambda key, message: self.fail(message))
+        profile = type("P", (), {"workdir": ".", "options": options})()
+        selection = {}
+
+        with mock.patch("io.text_encoding", side_effect=lambda encoding, *_: encoding or "ascii"):
+            adapter.snapshot_extras(profile, selection, self.root)
+
+        self.assertEqual(selection["budget_plugins"], [plugin])
 
     def test_completed_report_keeps_verified_setup_and_mutation_execution_times(self):
         fixture = Path(__file__).parent / "fixtures/mutation/stryker-js/mutation.json"
@@ -224,7 +266,7 @@ class EventsRunnerTest(unittest.TestCase):
     def test_budget_reporter_preserves_the_projects_plugin_options(self):
         project_plugins = ["@stryker-mutator/vitest-runner", "./custom plugin.mjs"]
         snapshot = {"stryker.config.json": json.dumps({"plugins": project_plugins})}
-        cli_plugins = "--plugins=@stryker-mutator/*"
+        cli_plugins = "--plugins=./custom=plugin.mjs"
         cases = (
             ("explicit config plugins", {}, True, True),
             ("explicit CLI plugins", {"args": [cli_plugins]}, True, False),
@@ -248,6 +290,24 @@ class EventsRunnerTest(unittest.TestCase):
                 self.assertEqual(plugin.is_file(), budget)
                 self.assertEqual(self.timing_path, str(self.repo.parent / "results/stryker-js/mutation-timing.json")
                                  if budget else "")
+
+    def test_budget_reporter_uses_default_discovery_and_preserves_unsupported_plugin_lists(self):
+        cases = (
+            ("no config", {}, True),
+            ("config without plugins", {"stryker.config.json": "{}"}, True),
+            ("plugin path containing a comma", {"stryker.config.json": '{"plugins":["./plugin,helper.mjs"]}'}, False),
+            ("non-string plugin", {"stryker.config.json": '{"plugins":[42]}'}, False),
+        )
+        for case, snapshot, budget in cases:
+            with self.subTest(case=case):
+                reporters, _ = self.run_fragment(snapshot=snapshot)
+                self.assertIn("event-recorder", reporters.split(","))
+                self.assertEqual("progon-budget" in reporters.split(","), budget)
+                if budget:
+                    plugins = self.argv[self.argv.index("--plugins") + 1].split(",")
+                    self.assertIn("@stryker-mutator/*", plugins)
+                else:
+                    self.assertNotIn("--plugins", self.argv)
 
     def test_reporters_of_the_profile_run_the_tool_without_the_recorder_and_say_why(self):
         reporters, channel = self.run_fragment(args=["--reporters=clear-text"],

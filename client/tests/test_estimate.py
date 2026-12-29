@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import cli, estimate, model, script, store
+from progon import cli, estimate, model, script, snapshot, store
 from progon.adapters.gomutants import GomutantsAdapter
 from progon.adapters.stryker_js import StrykerJsAdapter
 from progon.adapters.stryker_net import posix_cksum
@@ -298,7 +298,7 @@ class PlanTest(unittest.TestCase):
 
     def stryker_history(self, name, source, statuses, elapsed, budget=None, *,
                         options=None, plan_size=None, work_comparable=True, first_line=1, target=None,
-                        test_seconds=None, phase_timing=None, timed_out=False, kind="m"):
+                        test_seconds=None, phase_timing=None, timed_out=False, kind="m", budget_mutants=None):
         source_name = source.name
         path = self.runs / name
         path.mkdir()
@@ -326,7 +326,11 @@ class PlanTest(unittest.TestCase):
             report["mutation"].update(mutation_setup_seconds=setup, mutation_execution_seconds=execution)
         if budget is not None:
             rate, remaining = budget
-            report["mutation"].update(seconds_per_mutant_estimate=rate, budget_remaining_seconds=remaining)
+            report["mutation"]["seconds_per_mutant_estimate"] = rate
+            if remaining is not None:
+                report["mutation"]["budget_remaining_seconds"] = remaining
+            if budget_mutants is not None:
+                report["mutation"]["budget_mutants"] = budget_mutants
             report["stages"].append(dict(model.new_stage("test", "fail"), cause="mutation_budget_exceeded"))
         elif partial:
             stopped = "timeout" if timed_out else "cancelled"
@@ -338,7 +342,7 @@ class PlanTest(unittest.TestCase):
         self.profile.timeout_seconds = timeout
         self.profile.options = {}
         self.profile.workdir = "."
-        name = "large.ts"
+        name = source.name
         targets = targets or [name]
         with mock.patch("progon.snapshot.snapshot_files", return_value={name: source, **(files or {})}):
             return cli._plan(self.config, self.profile, StrykerJsAdapter(), {"targets": targets},
@@ -512,6 +516,37 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(plan.grouped)
         self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
 
+    def test_stryker_legacy_only_reference_prefers_the_run_that_measured_more_mutants(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-broad-legacy", source, ["Killed"] * 10 + ["Pending"] * 90, 350)
+        self.stryker_history("b-narrow-legacy", source, ["Killed"] * 2, 2, target="large.ts:1-2")
+
+        plan = self.stryker_plan(source, 1800)
+
+        self.assertEqual([work["weight"] for work in plan.works], [25, 25, 25, 25])
+
+    def test_stryker_legacy_projection_without_setup_counts_as_one_full_sample(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-measured", source, ["Killed"] * 100, 600)
+        self.stryker_history("b-legacy-budget", source, ["Pending"] * 100, 500, budget=(10, None))
+
+        plan = self.stryker_plan(source, 1800)
+
+        self.assertFalse(plan.grouped)
+        self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
+
+    def test_stryker_prefers_a_broader_legacy_projection_without_known_setup(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 100)
+        self.stryker_history("a-partial", source, ["Killed"] * 10 + ["Pending"] * 90, 350)
+        self.stryker_history("b-legacy-budget", source, ["Pending"] * 100, 500, budget=(10, None))
+
+        plan = self.stryker_plan(source, 1800)
+
+        self.assertEqual([work["weight"] for work in plan.works], [50, 50])
+
     def test_stryker_separate_reference_uses_sample_size_including_projected_mutants(self):
         source = self.root / "large.ts"
         cases = (
@@ -526,6 +561,22 @@ class PlanTest(unittest.TestCase):
                                      480, phase_timing=(130, 350))
                 self.stryker_history(f"b-reference-{index}", source, statuses, 131,
                                      target=f"large.ts:1-{size}", **timing)
+
+                plan = self.stryker_plan(source, 1800)
+
+                self.assertEqual(len(plan.selections), parts)
+                self.assertEqual(sum(work["weight"] for work in plan.works), 100)
+
+    def test_stryker_projection_ranks_only_scheduled_work_and_keeps_all_locations(self):
+        source = self.root / "large.ts"
+        cases = ((10, 1, 4), (10, 2, 4), (2, None, 4), (10, 0, 2))
+        for index, (pending, scheduled, parts) in enumerate(cases):
+            with self.subTest(pending=pending, scheduled=scheduled):
+                source.write_text(f"x += {index};\n" * 100)
+                self.stryker_history(f"a-budget-{index}", source, ["Pending"] * pending + ["NoCoverage"] * (100 - pending),
+                                     1791, budget=(10, 9), budget_mutants=scheduled)
+                self.stryker_history(f"b-phase-{index}", source, ["Killed"] * 10 + ["Pending"] * 90,
+                                     480, phase_timing=(130, 350))
 
                 plan = self.stryker_plan(source, 1800)
 
@@ -582,6 +633,22 @@ class PlanTest(unittest.TestCase):
 
         self.assertFalse(plan.grouped)
         self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
+
+    def test_stryker_looks_for_a_broader_legacy_reference_after_small_complete_phases(self):
+        source = self.root / "large.ts"
+        for small_runs in (1, 4):
+            with self.subTest(small_runs=small_runs):
+                source.write_text(f"x += {small_runs};\n" * 100)
+                self.stryker_history(f"a-legacy-{small_runs}", source, ["Killed"] * 100, 1130)
+                self.stryker_history(f"b-phase-{small_runs}", source, ["Killed"] * 10 + ["Pending"] * 90,
+                                     480, phase_timing=(130, 350))
+                for index in range(small_runs):
+                    self.stryker_history(f"c-complete-{small_runs}-{index}", source, ["Killed"] * 2,
+                                         131, phase_timing=(130, 1), target="large.ts:1-2")
+
+                plan = self.stryker_plan(source, 1800)
+
+                self.assertEqual([work["weight"] for work in plan.works], [50, 50])
 
     def test_stryker_can_plan_from_a_full_window_of_complete_phase_timings(self):
         source = self.root / "large.ts"
@@ -865,6 +932,38 @@ class PlanTest(unittest.TestCase):
                 self.assertTrue(plan.grouped)
                 self.assertEqual(sorted(work["weight"] for work in plan.works), expected)
                 self.assertTrue(all(work["basis"] == "mutants" for work in plan.works))
+
+    @unittest.skipUnless(shutil.which("git"), "the source is tracked in a git fixture")
+    def test_stryker_reuses_split_history_for_a_double_dot_source_name(self):
+        checkout = self.root / "checkout"
+        checkout.mkdir()
+        source = checkout / "..entry.js"
+        source.write_text("x++;\n" * 4)
+        for args in (("init", "-q"), ("add", "--", source.name),
+                     ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "source")):
+            subprocess.run(["git", "-C", str(checkout), *args], check=True, capture_output=True)
+        src = self.root / "snapshot"
+        snapshot.build_snapshot([{"repo": checkout, "dest": ".", "exclude": []}], src, 10)
+        outside = self.root / "outside.js"
+        outside.write_text("z++;\n")
+        adapter = StrykerJsAdapter()
+        self.profile.options = adapter.validate_options({}, lambda key, message: self.fail(message))
+        for target in ("../outside.js", str(outside)):
+            with self.subTest(target=target):
+                selection = {"targets": [target]}
+                adapter.snapshot_extras(self.profile, selection, src)
+                self.assertNotIn("split_sources", selection)
+        prior = self.stryker_history("previous", source, ["Killed"] * 4, 80)
+        plan = store.read_json(prior / "plan.json")
+        selection = {"targets": [source.name]}
+        adapter.snapshot_extras(self.profile, selection, src)
+        plan["selection"] = selection
+        store.write_json(prior / "plan.json", plan)
+
+        retry = self.stryker_plan(source, 1800, split=2)
+
+        self.assertEqual([part["targets"] for part in retry.selections], [["..entry.js:1-2"], ["..entry.js:3-4"]])
+        self.assertEqual(retry.works, [{"weight": 2, "basis": "mutants"}] * 2)
 
     def test_stryker_rejects_a_source_changed_between_planning_and_snapshot(self):
         source = self.root / "large.ts"
