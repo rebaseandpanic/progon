@@ -5,10 +5,10 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from progon import script, state
 from progon.adapters.base import STATE_FAILED, STATE_OK, Export
@@ -30,7 +30,7 @@ class BudgetAndResumeTest(unittest.TestCase):
             "mutants": [{"id": "0", "fileName": "/work/repo/src/x.js", "status": "Pending",
                          "location": {"start": {"line": 0, "column": 4}, "end": {"line": 1, "column": 1}}}],
         }
-        (self.root / BUDGET_REPORT).write_text(json.dumps(dict(value, **changes)))
+        (self.root / BUDGET_REPORT).write_text(json.dumps(dict(value, **changes), ensure_ascii=False), encoding="utf-8")
 
     def test_budget_refusal_carries_a_machine_cause_and_a_plan_without_started_mutants(self):
         self.write_budget()
@@ -51,12 +51,38 @@ class BudgetAndResumeTest(unittest.TestCase):
             ({"count": 0}, {"budget_plugins": []}),
             ({"parts": -1}, {"budget_plugins": []}),
             ({"remaining": 150}, {"budget_plugins": []}),
+            ({"rate": 0}, {"budget_plugins": []}),
+            ({"rate": float("inf")}, {"budget_plugins": []}),
         ):
             with self.subTest(fields=fields, selection=selection):
                 self.write_budget(**fields)
                 _, failures, mutation = StrykerJsAdapter().collect(self.root, {}, selection)
                 self.assertEqual(failures, [])
                 self.assertIsNone(mutation)
+
+    def test_budget_refusal_preserves_subsecond_rates_and_the_workdir_relative_plan(self):
+        statuses = ["Pending", "Pending", "Pending", "NoCoverage", "Ignored"]
+        mutants = [
+            {"id": str(index), "fileName": "/work/repo/web/src/módulo.js", "status": status,
+             "location": {"start": {"line": index}, "end": {"line": index}}}
+            for index, status in enumerate(statuses)
+        ]
+        self.write_budget(count=3, seconds=0.5, projected=1.5, rate=0.5, parts=2, remaining=1.25, mutants=mutants)
+
+        with mock.patch("io.text_encoding", side_effect=lambda encoding, *_: encoding or "ascii"):
+            _, stages, mutation = StrykerJsAdapter().collect(
+                self.root, {}, {"budget_plugins": [], "workdir_prefix": "web/"})
+
+        self.assertEqual([(stage["name"], stage["status"], stage["cause"]) for stage in stages],
+                         [("test", "fail", "mutation_budget_exceeded")])
+        self.assertEqual((mutation["tool"], mutation["completeness"]), ("stryker-js", "partial"))
+        self.assertEqual((mutation["budget_mutants"], mutation["plan_size"]), (3, 4))
+        self.assertEqual(mutation["seconds_per_mutant_estimate"], 0.5)
+        self.assertEqual(mutation["budget_remaining_seconds"], 1.25)
+        self.assertEqual(mutation["incomplete_reason"], stages[0]["reason"])
+        self.assertEqual({m["file"] for m in mutation["mutants"]}, {"src/módulo.js"})
+        self.assertEqual([(m["status"], m.get("pendingReason")) for m in mutation["mutants"]],
+                         [("Pending", "not reached")] * 3 + [("NoCoverage", None), ("Ignored", None)])
 
     def test_budget_refusal_can_record_that_no_time_remains(self):
         self.write_budget(remaining=0)
@@ -86,22 +112,15 @@ class BudgetAndResumeTest(unittest.TestCase):
         plugin = "./módulo.mjs"
         (self.root / "stryker.config.json").write_text(json.dumps({"plugins": [plugin]}, ensure_ascii=False),
                                                       encoding="utf-8")
-        probe = """
-import json
-import sys
-from types import SimpleNamespace
-from progon.adapters.stryker_js import StrykerJsAdapter
+        adapter = StrykerJsAdapter()
+        options = adapter.validate_options({}, lambda key, message: self.fail(message))
+        profile = type("P", (), {"workdir": ".", "options": options})()
+        selection = {}
 
-adapter = StrykerJsAdapter()
-profile = SimpleNamespace(workdir=".", options=adapter.validate_options({}, None))
-selection = {}
-adapter.snapshot_extras(profile, selection, sys.argv[1])
-print(json.dumps(selection.get("budget_plugins")))
-"""
-        env = dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0")
-        process = subprocess.run([sys.executable, "-c", probe, str(self.root)], env=env, check=True,
-                                 capture_output=True, text=True, timeout=30)
-        self.assertEqual(json.loads(process.stdout), [plugin])
+        with mock.patch("io.text_encoding", side_effect=lambda encoding, *_: encoding or "ascii"):
+            adapter.snapshot_extras(profile, selection, self.root)
+
+        self.assertEqual(selection["budget_plugins"], [plugin])
 
     def test_completed_report_keeps_verified_setup_and_mutation_execution_times(self):
         fixture = Path(__file__).parent / "fixtures/mutation/stryker-js/mutation.json"
