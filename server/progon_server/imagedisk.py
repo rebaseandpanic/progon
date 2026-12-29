@@ -122,17 +122,13 @@ def _moment(text):
         return 0.0
 
 
-def candidates(bound, docker, device, info=None, stop=imagestore.never, sleep=time.sleep, *, image_directory=None,
-               fs=None, allow_unresolved_docker=False, require_docker_location=False):
-    """Candidates on `fs` (all filesystems by default), in the order eviction takes them on one filesystem.
-
-    A backing measurement of the image store may use the completed local scan if the Docker filesystem cannot
-    be resolved. When a shared filesystem is known, both inventories must finish.
-    """
-    records, found, store_fs = _local_inventory(bound, device, fs, stop, sleep)
-    found.extend(_docker_candidates(records, docker, device, fs, info, stop, image_directory,
-                                    allow_unresolved=allow_unresolved_docker and fs == store_fs,
-                                    require_location=require_docker_location))
+def candidates(bound, docker, device, info=None, stop=imagestore.never, sleep=time.sleep, *, image_directory=None):
+    """Verified candidates on all filesystems, in eviction order."""
+    records, found, _ = _local_inventory(bound, device, None, stop, sleep)
+    docker_fs = _docker_filesystem(docker, device, info, stop, image_directory) if records else None
+    if docker_fs is None:
+        found = _local_without_docker(found, records)
+    found.extend(_docker_candidates(records, docker, docker_fs, None, stop))
     return sorted(found, key=_candidate_order)
 
 
@@ -182,17 +178,13 @@ def _store_candidates(bound, store_fs, records, stop, sleep):
     return found
 
 
-def _docker_candidates(records, docker, device, fs, info, stop, image_directory, *, allow_unresolved=False,
-                       require_location=False):
-    if not records:
-        return []
-    docker_fs = _docker_filesystem(docker, device, info, stop, image_directory,
-                                   allow_unresolved=allow_unresolved)
-    if docker_fs is None:
-        if require_location and not allow_unresolved:
-            raise ProgonError("docker_error", "cannot determine the Docker image filesystem")
-        return []
-    if fs is not None and fs != docker_fs:
+def _local_without_docker(local, records):
+    """Recorded keys may precede folders until the filesystem of the keys is known."""
+    return [candidate for candidate in local if candidate["kind"] != CONTEXT] if records else local
+
+
+def _docker_candidates(records, docker, docker_fs, fs, stop):
+    if docker_fs is None or fs not in (None, docker_fs):
         return []
     usage = docker.image_disk_usage(**_stop_options(stop))
     tagged = {dockerfile.normalize_reference(tag): entry for tag, entry in usage.items()
@@ -214,7 +206,7 @@ def _candidate_order(item):
     return ORDER[item["kind"]], item["used"] is not None, item["used"] or 0, item["name"]
 
 
-def _docker_filesystem(docker, device, info, stop, image_directory, *, allow_unresolved):
+def _docker_filesystem(docker, device, info, stop, image_directory, *, allow_unresolved=False, require_location=False):
     if info is None and image_directory is None:
         try:
             info = docker.daemon_info(**_stop_options(stop))
@@ -228,10 +220,16 @@ def _docker_filesystem(docker, device, info, stop, image_directory, *, allow_unr
             return None
     directory = imagestore.image_dir(info, image_directory)
     if directory is None:
+        if require_location and not allow_unresolved:
+            raise ProgonError("docker_error", "the daemon did not report a Docker image directory",
+                              {"cause": "docker_image_dir_missing"})
         return None
     try:
         return device(directory)
-    except (OSError, TypeError):
+    except (OSError, TypeError) as exc:
+        if require_location and not allow_unresolved:
+            raise ProgonError("docker_error", "cannot inspect the Docker image directory %s: %s" % (directory, exc),
+                              {"cause": "docker_image_dir_unavailable", "directory": str(directory)}) from exc
         return None
 
 
@@ -370,8 +368,11 @@ def _eviction_options(bound, docker, device, fs, info, stop, sleep, image_direct
                 return eligible[:1]
 
     # Key images precede folders. With no verified location, a folder could jump ahead of a key on this filesystem.
-    keys = _docker_candidates(records, docker, device, fs, info, stop, image_directory,
-                              require_location=any(candidate["kind"] == CONTEXT for candidate in local))
+    docker_fs = None
+    if records:
+        docker_fs = _docker_filesystem(docker, device, info, stop, image_directory,
+                                       require_location=any(candidate["kind"] == CONTEXT for candidate in local))
+    keys = _docker_candidates(records, docker, docker_fs, fs, stop)
     options = sorted(local + available_options(keys), key=_candidate_order)
     return _claim_safe_options(bound, options, guard, keep) if keep else options
 
@@ -408,12 +409,17 @@ def evictable(bound, docker, device, fs, info=None, stop=imagestore.never, sleep
     guard = protected(bound.path)
     records, found, store_fs = _local_inventory(bound, device, fs, stop, sleep)
     if found and enough_local_bytes is not None:
-        local_bytes = _estimated_bytes(_estimates(bound, found, guard))
+        local_bytes = _estimated_bytes(_estimates(bound, _local_without_docker(found, records), guard))
         if local_bytes >= enough_local_bytes:
             return local_bytes
-    found.extend(_docker_candidates(records, docker, device, fs, info, stop, image_directory,
-                                    allow_unresolved=allow_unresolved_docker and fs == store_fs,
-                                    require_location=require_docker_location))
+    docker_fs = None
+    if records:
+        docker_fs = _docker_filesystem(docker, device, info, stop, image_directory,
+                                       allow_unresolved=allow_unresolved_docker and fs == store_fs,
+                                       require_location=require_docker_location)
+    if docker_fs is None:
+        found = _local_without_docker(found, records)
+    found.extend(_docker_candidates(records, docker, docker_fs, fs, stop))
     return _estimated_bytes(_estimates(bound, found, guard))
 
 

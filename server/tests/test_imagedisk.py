@@ -197,18 +197,38 @@ class InventoryTest(DiskCase):
         self.assertEqual(report["count"], 0)
         self.assertEqual(self.docker.image_inspect(tag)["Id"], replacement_id)
 
-    def test_inventory_measures_a_context_when_the_docker_filesystem_is_unknown(self):
+    def test_inventory_counts_only_oci_roots_when_recorded_key_images_have_no_verified_location(self):
         self.key(1, 5000, 100)
-        tree = self.context(2, 300, 70)
-        held = directory_bytes(imagecontext.content_path(self.bound, tree))
+        self.context(2, 300, 70)
+        exported = self.neighbour(key_of(3), [b"standalone OCI layer"])
         dev = imagedisk.device(self.bound.path)
+        missing = self.base / "missing-docker-images"
 
         with mock.patch.object(self.docker, "image_disk_usage", side_effect=ProgonError("docker_unavailable", "")):
-            document = imagedisk.snapshot(self.bound, self.docker, imagedisk.device, 0, info={})
-            estimate = imagedisk.evictable(self.bound, self.docker, imagedisk.device, dev, info={})
+            for directory in (None, missing):
+                with self.subTest(directory=directory):
+                    options = {"info": {}, "image_directory": directory}
+                    document = imagedisk.snapshot(self.bound, self.docker, imagedisk.device, 0, **options)
+                    estimate = imagedisk.evictable(self.bound, self.docker, imagedisk.device, dev, **options)
+                    self.assertEqual(document["filesystems"], [{"st_dev": dev, "evictable_bytes": exported.full_size()}])
+                    self.assertEqual(estimate, exported.full_size())
 
-        self.assertEqual(document["filesystems"], [{"st_dev": dev, "evictable_bytes": held}])
-        self.assertEqual(estimate, held)
+    def test_folder_eviction_identifies_an_unavailable_configured_docker_image_directory(self):
+        key, _ = self.key(1, 5000, 100)
+        tree = self.context(2, 300, 70)
+        directory = self.base / "missing-docker-images"
+        dev = imagedisk.device(self.bound.path)
+        free = self.free(STORE_FS)
+
+        with self.assertRaises(ProgonError) as caught:
+            imagedisk.evict(self.bound, self.docker, imagedisk.device, dev, free, free() + 1, PROJECT,
+                            image_directory=directory)
+
+        self.assertEqual(caught.exception.code, "docker_error")
+        self.assertEqual(caught.exception.details,
+                         {"cause": "docker_image_dir_unavailable", "directory": str(directory)})
+        self.assertTrue(imagecontext.content_path(self.bound, tree).is_dir())
+        self.assertEqual(self.keys_left(), [key])
 
     def test_strict_evictable_estimate_refuses_unresolved_docker_filesystem(self):
         self.key(1, 5000, 100)

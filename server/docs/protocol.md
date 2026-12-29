@@ -1419,7 +1419,9 @@ touched. Eviction inventories candidate data only on the filesystem it needs to 
 take an eligible OCI root at the head of the local order without looking up the Docker filesystem when the
 remaining local candidates alone back other grants' claims. Before taking a folder ahead of recorded key images,
 eviction must establish whether those images lie on the target filesystem using the configured directory or
-current daemon information.
+current daemon information. If the daemon gives no image directory, the refusal is `docker_error` with
+`details.cause: docker_image_dir_missing`. If that directory or the configured override cannot be inspected,
+`details.cause` is `docker_image_dir_unavailable` and `details.directory` names it.
 Order: neighbour roots (the daemon's key image gives one again without a registry), then external images,
 then key images, then folders' content, the least recently used first within each (a neighbour root by its key's
 record's `used_at`, before any other when the key has no record, an external image by the time of its manifest
@@ -1440,7 +1442,9 @@ measured (`freed_bytes`, the filesystem's free space before and after each remov
 removals even when a later inventory fails; source-room recovery uses those removals as progress. `keys` names an evicted key
 only when the grant's project is among its record's projects. `inventory.json` {measured_at, filesystems[{st_dev,
 evictable_bytes}]} in the image store estimates what is eligible for eviction per filesystem. It excludes locked
-keys and their exports, dangling or mismatched key records, and OCI blobs held by live writers. One Docker
+keys and their exports, dangling or mismatched key records, and OCI blobs held by live writers. When key records
+exist but the Docker image filesystem is unresolved, the snapshot and fresh backing measurements omit folders.
+One Docker
 disk-usage response supplies the key tags, ids and sizes. Eviction rechecks the tag while holding the selected key's
 lock before removing it.
 
