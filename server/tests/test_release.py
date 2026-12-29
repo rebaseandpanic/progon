@@ -602,6 +602,37 @@ class ReleaseTest(unittest.TestCase):
             self.assertIsNotNone(docker.image_inspect(ref))
         self.assertEqual(self.untagged, [])
 
+    def test_interrupted_retry_keeps_a_refused_childs_ancestors_while_other_tags_progress(self):
+        tags, step, accept = self.refused_tags()
+        docker = self.site.docker
+        independent = "pg-%s/extra:1" % self.gid[:12]
+        other = "sha256:" + "4" * 64
+        parent = "sha256:" + "a" * 64
+        docker.images[independent] = {"Id": other, "Parent": parent, "Config": {"Labels": dict(self.labels)}}
+        self.built("e" * 24, other, seq=3)
+        self.site.ok(self.site.call("release", *self.cred))
+        accept()
+        untag = docker.untag_image
+
+        def sometimes_refused(tag):
+            if tag == tags[1]:
+                self.site.clock.advance(buildcache.GC_SECONDS)
+                return False
+            return untag(tag)
+
+        with mock.patch.object(docker, "untag_image", side_effect=sometimes_refused):
+            self.site.ok(self.site.call("gc"))
+            self.assertIsNotNone(docker.image_inspect(independent))
+            self.site.ok(self.site.call("gc"))
+        self.assertIsNone(docker.image_inspect(independent))
+        for ref in (*tags, step):
+            self.assertIsNotNone(docker.image_inspect(ref), ref)
+
+        for _ in range(2):  # the build cache can run before the grant hands off its steps
+            self.site.ok(self.site.call("gc"))
+        for ref in (*tags, step):
+            self.assertIsNone(docker.image_inspect(ref), ref)
+
     def test_gc_accepts_an_images_left_record_without_a_saved_tag_plan(self):
         tags, _, accept = self.refused_tags()
         self.assertEqual(self.site.call("release", *self.cred)[0], 0)
@@ -1281,6 +1312,37 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn(unclaimed, self.site.docker.images)
         self.assertIn(dangling, self.site.docker.images)
         self.assertNotIn(dangling, buildcache.read(self.site.root))
+
+    def test_a_later_active_peer_job_protects_its_image_after_irrelevant_and_historical_jobs(self):
+        final, step, _ = self.grant_build()
+        docker = self.site.docker
+        tag = "pg-%s/build:%s" % (self.gid[:12], "a" * 24)
+        write_job(self.site.root, "a" * 24, self.gid, state="succeeded", kind="build", image_id=final)
+        peer = Site(self, toml=self.site.toml)
+        peer.docker = docker
+        historical, active = peer.grant(key="history"), peer.grant(key="active")
+        peer.ok(peer.call("release", *peer.cred(historical)))
+        cached_id, historical_id = ("sha256:" + digit * 64 for digit in "67")
+        docker.images[historical_id] = {"Id": historical_id, "Config": {"Labels": dict(self.labels)}}
+        buildcache.write(peer.root, {cached_id: {"parent": None, "used_at": peer.clock.now}})
+        active_id = active["grant_id"]
+        write_job(peer.root, "a" * 24, active_id, state="failed", kind="build")
+        write_job(peer.root, "b" * 24, active_id, state="succeeded", kind="load", images=[{"id": cached_id}])
+        write_job(peer.root, "c" * 24, historical["grant_id"], state="succeeded", kind="load",
+                  images=[{"id": historical_id}])
+        write_job(peer.root, "d" * 24, active_id, state="succeeded", kind="load", images=[{"id": final}])
+
+        self.site.ok(self.site.call("release", *self.cred))
+        self.site.ok(self.site.call("gc"))
+        self.assertIsNone(docker.image_inspect(historical_id))
+        self.assertIsNotNone(docker.image_inspect(tag))
+        self.assertIsNotNone(docker.image_inspect(step))
+
+        peer.ok(peer.call("release", *peer.cred(active)))
+        for _ in range(2):
+            self.site.ok(self.site.call("gc"))
+        self.assertIsNone(docker.image_inspect(tag))
+        self.assertIsNone(docker.image_inspect(step))
 
     def test_gc_rechecks_peer_ownership_for_a_deferred_record_from_before_the_incomplete_marker(self):
         peer = Site(self, toml=self.site.toml)
