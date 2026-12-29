@@ -239,6 +239,7 @@ class LineTiming:
     fraction: float
     size: float | None
     elapsed: float | None
+    census: int
     projected_rate: float | None = None  # seconds per scheduled mutant, before normalizing to the census
     density: float = 1  # share that could run tests, for interrupted measurements
 
@@ -285,7 +286,7 @@ def _line_sample(path, plan):
                 candidates = max(weighted, len(mutants) - uncovered.total())
             density = candidates / len(mutants)
             fraction = weighted / candidates if weighted else 1
-            timing = LineTiming(rate * density, fraction, weighted, whole_seconds, density=density)
+            timing = LineTiming(rate * density, fraction, weighted, whole_seconds, len(mutants), density=density)
         if timing is not None and any(stage.get("cause") == "mutation_budget_exceeded" for stage in report["stages"]):
             if weighted is None:
                 pending = sum(m["status"] == "Pending" for m in mutants)
@@ -293,7 +294,7 @@ def _line_sample(path, plan):
                 # Older reports retained the pending plan but omitted the reporter's test-filtered count.
                 size = projected if type(projected) is int and 0 < projected <= pending else pending
                 # The planner multiplies rates by the full census, which can include NoCoverage mutants.
-                timing = LineTiming(rate * (size / len(mutants)), 1, size, None, rate) if size else None
+                timing = LineTiming(rate * (size / len(mutants)), 1, size, None, len(mutants), rate) if size else None
             remaining = mutation.get("budget_remaining_seconds")
             timeout = plan.get("timeout_seconds")
             if type(remaining) in (float, int) and type(timeout) is int and 0 <= remaining < timeout:

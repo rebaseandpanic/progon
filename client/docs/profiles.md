@@ -2138,7 +2138,8 @@ The planner uses up to five comparable separate timings or budget projections. I
 timings that include setup as a fallback. A legacy run that measured both a larger share of its plan and more
 mutants than the separate reference can estimate the unmeasured share. A larger complete legacy measurement
 can also serve as the reference when the complete phase timing measured fewer mutants than the current
-selection. In that case, the phase timing's rate applies only to the share of the current selection it measured.
+selection. With a qualifying legacy reference, each phase sample's share is capped by the size of its saved
+plan relative to the current selection, whether the sample completed or stopped partway through.
 Among qualifying legacy runs, the planner prefers the one that measured the most mutants, then the larger
 share of its plan. The planner
 subtracts the latest measured setup from the legacy run's whole duration, which includes preparation, and caps

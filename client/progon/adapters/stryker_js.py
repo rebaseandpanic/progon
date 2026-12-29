@@ -241,9 +241,9 @@ def _representative_rate(timings, inclusive_timings, overhead, census_size):
     candidates = []
     for timing in timings:
         fraction = timing.fraction
-        if legacy_references and narrow_reference and fraction == 1 and timing.projected_rate is None:
-            # A complete measurement of a small range still leaves the rest of the selection unmeasured.
-            fraction = min(1, (timing.size or 0) / census_size)
+        if legacy_references:
+            # Even a complete sample of a smaller range leaves the rest of the selection unmeasured.
+            fraction *= min(1, timing.census / census_size)
         candidates.append(reference + (timing.rate - reference) * fraction)
     rate = max(candidates)
     scheduled_rate = max(timing.projected_rate or (timing.rate / timing.density

@@ -826,6 +826,31 @@ class PlanTest(unittest.TestCase):
                 self.assertEqual(plan.selections[0]["targets"], ["large.ts"])
                 self.assertTrue(any("setup" in line and "raise --timeout" in line for line in plan.lines))
 
+    def test_stryker_weights_narrow_phase_timings_by_the_current_selection(self):
+        source = self.root / "large.ts"
+        cases = (
+            ("complete", ["Killed"] * 10, 350, 1200, 2),
+            ("partial", ["Killed"] * 9 + ["Pending"], 4.5, 900, 2),
+            ("partial with no legacy", ["Killed"] * 9 + ["Pending"], 4.5, 900, 1),
+        )
+        for index, (case, statuses, execution, timeout, parts) in enumerate(cases):
+            with self.subTest(case=case):
+                source.write_text(f"x += {index};\n" * 100)
+                if index < 2:
+                    self.stryker_history(f"a-legacy-{index}", source, ["Killed"] * 100, 1130)
+                if index == 0:
+                    self.stryker_history("b-broad-phase", source, ["Killed"] * 11 + ["Pending"] * 89,
+                                         240, phase_timing=(130, 110))
+                self.stryker_history(f"c-narrow-phase-{index}", source, statuses, 130 + execution,
+                                     phase_timing=(130, execution), target="large.ts:1-10")
+
+                # The narrow timing covers 10% or 9% of the current selection.
+                # With a legacy reference, the rest uses the wider 10 s rate.
+                plan = self.stryker_plan(source, timeout)
+
+                self.assertEqual(len(plan.selections), parts)
+                self.assertEqual(sum(work["weight"] for work in plan.works), 100)
+
     def test_stryker_uses_the_census_but_not_the_timing_of_a_sixth_phase_run(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 100)
