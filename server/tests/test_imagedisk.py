@@ -209,6 +209,17 @@ class InventoryTest(DiskCase):
                     self.assertEqual(document["filesystems"], [{"st_dev": dev, "evictable_bytes": exported.full_size()}])
                     self.assertEqual(estimate, exported.full_size())
 
+    def test_inventory_counts_folders_when_there_are_no_recorded_key_images(self):
+        tree = self.context(2, 300, 70)
+        size = directory_bytes(imagecontext.content_path(self.bound, tree))
+
+        with mock.patch.object(self.docker, "daemon_info", side_effect=ProgonError("docker_unavailable", "")):
+            document = imagedisk.snapshot(self.bound, self.docker, self.device, 0)
+            estimate = imagedisk.evictable(self.bound, self.docker, self.device, STORE_FS)
+
+        self.assertEqual(document["filesystems"], [{"st_dev": STORE_FS, "evictable_bytes": size}])
+        self.assertEqual(estimate, size)
+
     def test_folder_eviction_identifies_an_unavailable_configured_docker_image_directory(self):
         key, _ = self.key(1, 5000, 100)
         tree = self.context(2, 300, 70)
@@ -718,24 +729,27 @@ class ProtectionTest(DiskCase):
         self.assertEqual(stopped.exception.reason, "cancelled")
         self.assertTrue(imageoci.complete(self.bound, "ext:" + digest))
 
-    def test_eviction_can_be_cancelled_during_docker_filesystem_discovery(self):
+    def test_eviction_can_be_cancelled_during_docker_inventory(self):
         key, _ = self.key(1, 4000, 100)
         reason = None
 
-        def discovery(stop=None):
+        def cancel_lookup(stop=None):
             nonlocal reason
             reason = "cancelled"
             if stop is not None:
                 imagestore.check_stop(stop)
             raise ProgonError("docker_unavailable", "Docker discovery did not finish")
 
-        with mock.patch.object(self.docker, "daemon_info", side_effect=discovery), \
-                self.assertRaises(imagestore.Stopped) as stopped:
-            imagedisk.evict(self.bound, self.docker, self.device, DOCKER_FS, self.free(DOCKER_FS), CAPACITY,
-                           PROJECT, stop=lambda: reason, sleep=quick)
+        for lookup in ("daemon_info", "image_disk_usage"):
+            reason = None
+            with self.subTest(lookup=lookup):
+                with mock.patch.object(self.docker, lookup, side_effect=cancel_lookup), \
+                        self.assertRaises(imagestore.Stopped) as stopped:
+                    imagedisk.evict(self.bound, self.docker, self.device, DOCKER_FS, self.free(DOCKER_FS), CAPACITY,
+                                   PROJECT, stop=lambda: reason, sleep=quick)
 
-        self.assertEqual(stopped.exception.reason, "cancelled")
-        self.assertEqual(self.keys_left(), [key])
+                self.assertEqual(stopped.exception.reason, "cancelled")
+                self.assertEqual(self.keys_left(), [key])
 
     def test_eviction_waits_for_an_oci_writer_at_removal(self):
         digest = self.external("pending", 0)
