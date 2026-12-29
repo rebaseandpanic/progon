@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: StrykerJS split estimates prefer separate phase timings that cover more mutants, including projections for the full historical plan. (progon-765)
 - Fixed: when older StrykerJS timings qualify to estimate the unmeasured share of a run, the planner prefers the timing that measured the most mutants. (progon-748)
 - Fixed: a StrykerJS split planned from saved mutant spans refuses a part if a selected source disappears before its snapshot is taken. (progon-746)
 - Fixed: StrykerJS split estimates keep a fully measured small legacy range from overriding a separate timing that measured more mutants. (progon-733)

@@ -2144,8 +2144,8 @@ When the observed setup leaves too little time for one estimated mutant, automat
 and warns to raise the timeout. When setup takes more time than it leaves for mutations, automatic splitting
 uses the default cap of four parts. An explicit part count is still used as given.
 When the planner has a more representative timing sample, a partial run's rate applies to the share it measured.
-The most complete comparable sample estimates the rest. A budget projection counts as a timing estimate for
-its full plan.
+Among separate timings, the planner estimates the remaining share from the sample covering the most mutants,
+then the largest fraction of its plan. A budget projection covers all mutants in its plan.
 The early check applies to the command runner, runs without test bail, and plans with one test per mutant
 when no mutation checker can discard work. Use `--no-split` to run a selection as given with a warning
 from available history.

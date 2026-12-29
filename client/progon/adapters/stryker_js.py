@@ -198,11 +198,14 @@ def _observed_lines(history, local, checksums, requested):
 
 def _representative_rate(timings, inclusive_timings, overhead):
     """Return the estimated seconds per mutant and how many samples informed it."""
-    if not timings:
+    if timings:
+        _, _, reference = max((round(size or 0), fraction, rate) for rate, fraction, size, _ in timings)
+    elif inclusive_timings:
         timings, inclusive_timings = inclusive_timings, []
-    if not timings:
+        _, reference = max((fraction, rate) for rate, fraction, _, _ in timings)
+    else:
         return None, 0
-    most_observed, reference = max((fraction, rate) for rate, fraction, _, _ in timings)
+    most_observed = max(fraction for _, fraction, _, _ in timings)
     most_measured = max(round(measured or 0) for _, _, measured, _ in timings)
     legacy_references = []
     for rate, fraction, measured, elapsed in inclusive_timings:

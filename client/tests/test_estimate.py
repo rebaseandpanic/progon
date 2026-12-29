@@ -512,6 +512,26 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(plan.grouped)
         self.assertEqual(plan.works, [{"weight": 100, "basis": "mutants"}])
 
+    def test_stryker_separate_reference_uses_sample_size_including_projected_mutants(self):
+        source = self.root / "large.ts"
+        cases = (
+            ("small measurement", 2, ["Killed"] * 2, {"phase_timing": (130, 1)}, 4),
+            ("small projection", 2, ["Pending"] * 2, {"budget": (0.5, 1670)}, 4),
+            ("full projection", 100, ["Pending"] * 100, {"budget": (0.5, 1670)}, 1),
+        )
+        for index, (case, size, statuses, timing, parts) in enumerate(cases):
+            with self.subTest(case=case):
+                source.write_text(f"x += {index};\n" * 100)
+                self.stryker_history(f"a-partial-{index}", source, ["Killed"] * 10 + ["Pending"] * 90,
+                                     480, phase_timing=(130, 350))
+                self.stryker_history(f"b-reference-{index}", source, statuses, 131,
+                                     target=f"large.ts:1-{size}", **timing)
+
+                plan = self.stryker_plan(source, 1800)
+
+                self.assertEqual(len(plan.selections), parts)
+                self.assertEqual(sum(work["weight"] for work in plan.works), 100)
+
     def test_stryker_split_estimate_counts_its_legacy_reference_in_run_evidence(self):
         source = self.root / "large.ts"
         source.write_text("x++;\n" * 10)
