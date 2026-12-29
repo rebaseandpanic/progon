@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: malformed cached stage reasons leave the other parts of a split group visible. (progon-771)
 - Fixed: malformed cached test text, mutation locations or names, and elapsed times leave healthy group results visible. (progon-770)
 - Fixed: overflowing counts in legacy mutation reports leave healthy group parts visible. (progon-769)
 - Fixed: `show --survived --new` keeps current survivors visible when a malformed legacy report cannot be compared. (progon-768)

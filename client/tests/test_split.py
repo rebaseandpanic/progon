@@ -836,14 +836,16 @@ class GroupCountsTest(unittest.TestCase):
         lines, _ = group.summary_lines(self.info, group.parts_of(Config, self.info))
         self.assertFalse([l for l in lines if l.startswith("no mutant measured:")], lines)
 
-    def test_bad_stage_log_tails_leave_the_split_summary_and_sibling_available(self):
+    def test_bad_stage_log_tails_or_reasons_leave_the_split_summary_and_sibling_available(self):
         self.add_part(self.per_mutant(["Survived"], 1, model.COMPLETE))
         self.add_part(self.per_mutant(["Killed"], 1, model.COMPLETE))
         damaged = self.runs / self.info["parts"][0]["run_id"] / "report.json"
         report = model.read_report(damaged)
-        for tail in ([None], 42, "not a list of lines"):
-            with self.subTest(tail=tail):
-                report["stages"] = [dict(model.new_stage("test", "fail"), tail=tail)]
+        cases = ({"tail": [None]}, {"tail": 42}, {"tail": "not a list of lines"},
+                 {"reason": 42, "tail": ["test output"]})
+        for fields in cases:
+            with self.subTest(fields=fields):
+                report["stages"] = [dict(model.new_stage("test", "fail"), **fields)]
                 model.write_report(damaged, report)
                 summary = json.loads(self.show("--json"))
                 self.assertEqual(summary["exit"], EXIT_INFRASTRUCTURE)

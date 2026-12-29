@@ -333,6 +333,8 @@ def validate_report_records(report, path):
            or stage.get("status") not in ("ok", "fail") for stage in report["stages"]):
         raise ValueError("%s: report stages must contain named stage records with a valid status" % path)
     for stage in report["stages"]:
+        if not _optional_text(stage, "reason"):
+            raise ValueError("%s: report stage reasons must be text" % path)
         tail = stage.get("tail")
         if tail is not None and (not isinstance(tail, list) or any(not isinstance(line, str) for line in tail)):
             raise ValueError("%s: report stage log tails must be arrays of text lines" % path)
