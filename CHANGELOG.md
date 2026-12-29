@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: StrykerJS split planning balances potential tests across parts when uncovered mutants cluster separately. (progon-811)
 - Fixed: StrykerJS split sizing no longer charges uncovered mutants for tests when extrapolating an interrupted execution timing. (progon-810)
 - Fixed: damaged legacy mutation reports with readable project and kind metadata still mark acceptance history as unverifiable when the run plan cannot be read. (progon-797)
 - Fixed: malformed cached mutant text, test details, stage log paths, or tool metadata, and deeply nested report JSON, no longer hide healthy group parts. (progon-802)

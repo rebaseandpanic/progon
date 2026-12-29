@@ -411,12 +411,13 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
     rate, runs = estimate.speed(config.runs_dir, profile.project, profile.kind, basis)
     overhead = 0
     single_mutant_rate = rate
+    planning_units = units
     max_parts = estimate.AUTO_MAX_PARTS
     refine = getattr(adapter, "refine_split", None)
     if units and refine is not None and not options.get("baseline_without"):
         refined = refine(profile, selection, files, config.runs_dir, wanted, rate, runs)
         if refined:
-            units, rate, runs, refined_basis, overhead, single_mutant_rate = refined
+            units, rate, runs, refined_basis, overhead, single_mutant_rate, planning_units = refined
             basis = refined_basis or basis
             unknown, covers = set(), {}
             if wanted is not None:
@@ -451,12 +452,12 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
                 return plan
         if over_budget:
             # it will not fit: divided as `--split auto` would, said in one line
-            count, text = estimate.parts_for(units, rate, profile.timeout_seconds, covers, max_parts=max_parts,
+            count, text = estimate.parts_for(planning_units, rate, profile.timeout_seconds, covers, max_parts=max_parts,
                                              overhead=overhead)
             _parts_wait(profile, options)
             line = "split into %d parts: the estimate exceeds the timeout (%s); --no-split runs it as one" % (count, text)
             plan = _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs,
-                               [line], overhead)
+                               [line], overhead, planning_units=planning_units)
             plan.auto = True
             return plan
         selection.pop("split_sources_expected", None)
@@ -464,7 +465,7 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
     lines = []
     count = wanted
     if wanted == "auto":
-        count, text = estimate.parts_for(units, rate, profile.timeout_seconds, covers, max_parts=max_parts,
+        count, text = estimate.parts_for(planning_units, rate, profile.timeout_seconds, covers, max_parts=max_parts,
                                          overhead=overhead)
         lines.append("split auto: %s" % (("%d part(s), " % count if count > 1 else "one run, ") + text
                                          if rate is not None else text))
@@ -473,19 +474,26 @@ def _plan(config, profile, adapter, selection, options, narrowing, since):
             works = [estimate.work_of(units, basis, unknown, covers)]
             return _Plan([selection], works, False,
                          lines + estimate.warnings(works, rate, runs, profile, ["the run"], overhead))
-    return _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs, lines, overhead)
+    return _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs, lines, overhead,
+                       planning_units=planning_units)
 
 
-def _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs, lines, overhead=0):
+def _parts_plan(adapter, profile, selection, units, unknown, covers, count, basis, rate, runs, lines, overhead=0,
+                planning_units=None):
     """The parts of a group: the units in `count` parts, each with its work, and what to say before they start."""
     from . import estimate
     from .group import partition
     weights = dict(units)
-    parts = partition(units, count)
+    parts = partition(planning_units if planning_units is not None else units, count)
     works = [estimate.work_of([(t, weights[t]) for t in part], basis, unknown, covers) for part in parts]
     selections = [adapter.part_selection(selection, part) for part in parts]
     labels = ["part %d" % n for n in range(1, len(parts) + 1)]
-    lines = lines + estimate.warnings(works, rate, runs, profile, labels, overhead)
+    estimated_works = works
+    if planning_units is not None and planning_units is not units:
+        planning_weights = dict(planning_units)
+        estimated_works = [dict(work, weight=sum(planning_weights[target] for target in part))
+                           for work, part in zip(works, parts)]
+    lines = lines + estimate.warnings(estimated_works, rate, runs, profile, labels, overhead)
     return _Plan(selections, works, True, lines)
 
 

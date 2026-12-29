@@ -262,6 +262,8 @@ def _line_sample(path, plan):
         counts = Counter((m["file"], m["location"]["start"]["line"], m["location"]["end"]["line"]) for m in mutants)
         if any(path == "?" or not first or last < first for path, first, last in counts):
             return None
+        uncovered = Counter((m["file"], m["location"]["start"]["line"], m["location"]["end"]["line"])
+                            for m in mutants if m["status"] == "NoCoverage")
         weighted = _weight_measured(report, plan, {"weight": len(mutants)})
         setup = mutation.get("mutation_setup_seconds")
         execution = mutation.get("mutation_execution_seconds")
@@ -280,7 +282,7 @@ def _line_sample(path, plan):
             if weighted and weighted < len(mutants):
                 # Pending mutants may still run tests. Only explicit NoCoverage
                 # outcomes establish that a location contributes no execution time.
-                candidates = max(weighted, sum(m["status"] != "NoCoverage" for m in mutants))
+                candidates = max(weighted, len(mutants) - uncovered.total())
             density = candidates / len(mutants)
             fraction = weighted / candidates if weighted else 1
             timing = LineTiming(rate * density, fraction, weighted, whole_seconds, density=density)
@@ -296,7 +298,7 @@ def _line_sample(path, plan):
             timeout = plan.get("timeout_seconds")
             if type(remaining) in (float, int) and type(timeout) is int and 0 <= remaining < timeout:
                 overhead = timeout - remaining
-        return targets, counts, checksums, timing, overhead
+        return targets, counts, uncovered, checksums, timing, overhead
     except (OSError, ValueError, KeyError, TypeError, ArithmeticError, RecursionError):
         return None
 

@@ -158,13 +158,13 @@ def _literal_ranges(patterns, local):
 def _observed_lines(history, local, checksums, requested):
     """Use one plan per requested span, so a mutant crossing a historical join cannot be missed."""
     from ..estimate import HISTORY
-    weights, crossing, timings, inclusive_timings = {}, {}, [], []
+    weights, testable, crossing, timings, inclusive_timings = {}, {}, {}, [], []
     legacy_counts = Counter()
     overhead, census_size = 0, 0
     missing = {(path, first, last) for path, spans in requested.items() for first, last in spans}
     for checked, sample in enumerate(history, 1):
         if sample is not None:
-            patterns, counts, previous, timing, setup = sample
+            patterns, counts, uncovered, previous, timing, setup = sample
             selected = _literal_ranges(patterns, local)
             matching = {path: spans for path, spans in (selected or {}).items()
                         if path in checksums and checksums[path] == previous.get(path)}
@@ -184,12 +184,16 @@ def _observed_lines(history, local, checksums, requested):
             for path, first, last in covered:
                 lines = weights.setdefault(path, {})
                 measured = Counter()
+                without_tests = Counter()
                 for (file, start, end), count in counts.items():
                     if file == path and first <= start <= end <= last:
                         measured[start] += count
+                        without_tests[start] += uncovered[file, start, end]
                         census_size += count
                         crossing.setdefault(path, set()).update(range(start + 1, end + 1))
                 lines.update((line, measured[line]) for line in range(first, last + 1))
+                testable.setdefault(path, {}).update((line, measured[line] - without_tests[line])
+                                                     for line in range(first, last + 1))
             missing -= covered
         if not missing:
             if checked >= TIMING_LOOKBACK and len(timings) + len(inclusive_timings) >= HISTORY:
@@ -199,8 +203,8 @@ def _observed_lines(history, local, checksums, requested):
                 if legacy_counts[False] == HISTORY or (reference_fraction == 1 and reference_size >= census_size):
                     break
     if missing:
-        return {}, {}, [], [], 0, 0
-    return weights, crossing, timings, inclusive_timings, overhead, census_size
+        return {}, {}, {}, [], [], 0, 0
+    return weights, testable, crossing, timings, inclusive_timings, overhead, census_size
 
 
 def _timing_rank(timing):
@@ -247,19 +251,20 @@ def _representative_rate(timings, inclusive_timings, overhead, census_size):
     return rate, len(timings) + len(legacy_references), max(rate, scheduled_rate)
 
 
-def _line_parts(ranges, weights, capacity, crossing):
+def _line_parts(ranges, weights, testable, capacity, crossing):
     """Cut contiguous spans near capacity while keeping every selected line in exactly one range."""
     units = []
     for path, spans in ranges.items():
         for first, last in spans:
-            start, total = first, 0
+            start, total, tests = first, 0, 0
             for line in range(first, last + 1):
-                amount = weights[path][line] if weights else 1
-                if total and amount and total + amount > capacity and line not in crossing.get(path, ()):
-                    units.append(("%s:%d-%d" % (path, start, line - 1), total))
-                    start, total = line, 0
-                total += amount
-            units.append(("%s:%d-%d" % (path, start, last), total))
+                amount = testable[path][line]
+                if tests and amount and tests + amount > capacity and line not in crossing.get(path, ()):
+                    units.append(("%s:%d-%d" % (path, start, line - 1), total, tests))
+                    start, total, tests = line, 0, 0
+                total += weights[path][line]
+                tests += amount
+            units.append(("%s:%d-%d" % (path, start, last), total, tests))
     return units
 
 
@@ -335,7 +340,7 @@ class StrykerJsAdapter(MutationAdapter):
                 return None
             checksums = {name: "%d %d" % posix_cksum(local[name].read_bytes()) for name in ranges}
             history = estimate.line_history(runs_dir, profile, self.name)
-            observed, crossing, timings, inclusive_timings, overhead, count = _observed_lines(
+            observed, testable, crossing, timings, inclusive_timings, overhead, count = _observed_lines(
                 history, local, checksums, ranges)
         except OSError:
             return None
@@ -358,12 +363,20 @@ class StrykerJsAdapter(MutationAdapter):
             parts = max(1, math.ceil(min(limit, need)))
         # A part can contain several smaller ranges. More units than parts let the partition balance dense
         # intervals against other files with a few mutants each.
-        capacity = max(1, count // parts)
-        units = _line_parts(ranges, observed, capacity, crossing)
-        if not units:
-            return None
+        scheduled = sum(sum(lines.values()) for lines in testable.values())
+        balance_tests = rate is not None and 0 < scheduled < count
+        cut_weights = testable if balance_tests else observed
+        capacity = max(1, (scheduled if balance_tests else count) // parts)
+        spans = _line_parts(ranges, observed, cut_weights, capacity, crossing)
+        if balance_tests and isinstance(wanted, int) and len(spans) < wanted:
+            spans = _line_parts(ranges, observed, observed, max(1, count // parts), crossing)
+            balance_tests = False
+        units = [(target, total) for target, total, _ in spans]
+        # Keep the actual census in each run's work record. Redistribute only
+        # the estimated cost, whose rate is expressed per census entry.
+        planning_units = [(target, count * tests / scheduled) for target, _, tests in spans] if balance_tests else units
         selection["split_sources_expected"] = checksums
-        return units, rate, runs, "mutants", overhead, single_mutant_rate
+        return units, rate, runs, "mutants", overhead, single_mutant_rate, planning_units
 
     def part_selection(self, selection, targets):
         if any(t not in selection["targets"] for t in targets):

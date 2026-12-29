@@ -595,7 +595,7 @@ class PlanTest(unittest.TestCase):
         files = {"large.ts": source}
         selection = {"targets": ["large.ts"]}
 
-        _, _, runs, _, _, _ = StrykerJsAdapter().refine_split(
+        _, _, runs, _, _, _, _ = StrykerJsAdapter().refine_split(
             self.profile, selection, files, self.runs, wanted="auto", rate=None, runs=0)
 
         self.assertEqual(runs, 2)
@@ -607,12 +607,13 @@ class PlanTest(unittest.TestCase):
         self.stryker_history("budget-refusal", source, statuses, 300, budget=(10, 900),
                              budget_mutants=100, original_timeout=1200)
 
-        # 100 scheduled mutants need 1000 s with 900 s available. The 60% fill
-        # target gives two parts, with all locations still used to partition them.
+        # 100 scheduled mutants need 1000 s with 900 s available. Two parts
+        # can each test 50 of them while still visiting all 1000 locations.
         plan = self.stryker_plan(source, 1200)
-        self.assertEqual([work["weight"] for work in plan.works], [500, 500])
+        self.assertEqual([work["weight"] for work in plan.works], [50, 950])
         selected = {target for part in plan.selections for target in part["targets"]}
-        self.assertEqual(selected, {"large.ts:1-500", "large.ts:501-1000"})
+        self.assertEqual(selected, {"large.ts:1-50", "large.ts:51-1000"})
+        self.assertFalse(any(line.startswith("warning:") for line in plan.lines))
 
     def test_stryker_partial_execution_does_not_charge_uncovered_mutants_for_tests(self):
         source = self.root / "large.ts"
