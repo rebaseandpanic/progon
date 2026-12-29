@@ -331,14 +331,15 @@ class PlanTest(unittest.TestCase):
             stopped = "timeout" if timed_out else "cancelled"
             report["stages"].append(dict(model.new_stage("test", "fail"), **{stopped: True}))
         model.write_report(path / "report.json", report)
+        return path
 
-    def stryker_plan(self, source, timeout, split="auto", *, targets=None, **options):
+    def stryker_plan(self, source, timeout, split="auto", *, targets=None, files=None, **options):
         self.profile.timeout_seconds = timeout
         self.profile.options = {}
         self.profile.workdir = "."
         name = "large.ts"
         targets = targets or [name]
-        with mock.patch("progon.snapshot.snapshot_files", return_value={name: source}):
+        with mock.patch("progon.snapshot.snapshot_files", return_value={name: source, **(files or {})}):
             return cli._plan(self.config, self.profile, StrykerJsAdapter(), {"targets": targets},
                              dict(options, split=split), targets, None)
 
@@ -592,6 +593,106 @@ class PlanTest(unittest.TestCase):
                                      budget=(400, 1000), **history_options)
                 plan = self.stryker_plan(source, 1800)
                 self.assertEqual([work["weight"] for work in plan.works], [5, 5])
+
+    def test_stryker_auto_skips_census_with_missing_or_invalid_evidence(self):
+        source = self.root / "large.ts"
+        cases = ("unreadable", "unlisted", "missing targets", "missing checksums", "unknown file",
+                 "zero start", "inverted location")
+        for index, case in enumerate(cases):
+            with self.subTest(case=case):
+                source.write_text(f"x += {index};\n" * 10)
+                self.stryker_history(f"a-valid-{index}", source, ["Killed"] * 10, 300)
+                bad = self.stryker_history(f"b-invalid-{index}", source, ["Killed"] * 10, 3600)
+                if case in ("missing targets", "missing checksums"):
+                    plan = store.read_json(bad / "plan.json")
+                    del plan["selection"]["targets" if case == "missing targets" else "split_sources"]
+                    store.write_json(bad / "plan.json", plan)
+                else:
+                    report = model.read_report(bad / "report.json")
+                    mutation = report["mutation"]
+                    mutant = mutation["mutants"][0]
+                    if case in ("unreadable", "unlisted"):
+                        mutation[case] = 1
+                    elif case == "unknown file":
+                        mutant["file"] = "?"
+                    elif case == "zero start":
+                        mutant["location"]["start"]["line"] = 0
+                    else:
+                        mutant["location"]["end"]["line"] = 0
+                    model.write_report(bad / "report.json", report)
+
+                plan = self.stryker_plan(source, 1800)
+                self.assertEqual(plan.works, [{"weight": 10, "basis": "mutants"}])
+                self.assertFalse(plan.grouped)
+
+    def test_stryker_census_counts_all_distinct_mutants_inside_each_selected_span(self):
+        source = self.root / "large.ts"
+        other = self.root / "other.ts"
+        source.write_text("x++;\n" * 6)
+        other.write_text("y++;\n" * 6)
+        prior = self.stryker_history("earlier", source, ["Killed"] * 6, 300)
+        plan = store.read_json(prior / "plan.json")
+        plan["selection"]["targets"].append("other.ts")
+        plan["selection"]["split_sources"]["other.ts"] = "%d %d" % posix_cksum(other.read_bytes())
+        store.write_json(prior / "plan.json", plan)
+        report = model.read_report(prior / "report.json")
+        mutation = report["mutation"]
+        rows = (("large.ts", 2, 2, "Killed"), ("large.ts", 2, 2, "Ignored"),
+                ("large.ts", 3, 4, "Killed"), ("large.ts", 4, 4, "Killed"),
+                ("large.ts", 4, 5, "Killed"), ("other.ts", 4, 4, "Killed"))
+        for mutant, (file, first, last, status) in zip(mutation["mutants"], rows):
+            mutant.update(file=file, location={"start": {"line": first}, "end": {"line": last}}, status=status)
+        mutation["plan_size"] = 5
+        model.write_report(prior / "report.json", report)
+        targets = ["large.ts:2-2", "large.ts:4-6"]
+
+        plan = self.stryker_plan(source, 1800, split=2, targets=targets, files={"other.ts": other})
+
+        weights = {part["targets"][0]: work["weight"] for part, work in zip(plan.selections, plan.works)}
+        self.assertEqual(weights, {"large.ts:2-2": 1, "large.ts:4-6": 2})
+
+    def test_stryker_census_from_separate_runs_keeps_adjacent_line_weights(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 2)
+        targets = ["large.ts:1-1", "large.ts:2-2"]
+        self.stryker_history("a-first", source, ["Killed"], 30, target=targets[0])
+        self.stryker_history("b-second", source, ["Killed"], 30, target=targets[1], first_line=2)
+
+        plan = self.stryker_plan(source, 1800, split=2, targets=targets)
+
+        self.assertEqual([work["weight"] for work in plan.works], [1, 1])
+
+    def test_stryker_auto_requires_a_valid_remaining_budget_and_refusal_cause_for_setup(self):
+        source = self.root / "large.ts"
+        cases = ((1800, True), (-1, True), (1000, False))
+        for index, (remaining, refused) in enumerate(cases):
+            with self.subTest(remaining=remaining, refused=refused):
+                source.write_text(f"x += {index};\n" * 10)
+                self.stryker_history(f"a-legacy-{index}", source, ["Killed"] * 10, 3000)
+                estimated = self.stryker_history(f"b-estimated-{index}", source, ["Pending"] * 10, 800,
+                                                  budget=(105, remaining))
+                if not refused:
+                    report = model.read_report(estimated / "report.json")
+                    report["stages"][0].pop("cause")
+                    model.write_report(estimated / "report.json", report)
+
+                plan = self.stryker_plan(source, 1800)
+
+                self.assertEqual(len(plan.selections), 3)
+
+    def test_stryker_budget_projection_counts_as_one_full_sample(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("a-refusal", source, ["Pending"] * 10, 800, budget=(40, 1000))
+        self.stryker_history("b-complete", source, ["Killed"] * 10, 1850, phase_timing=(800, 1050))
+        self.stryker_history("c-timed-out", source, ["Killed"] * 5 + ["Pending"] * 5, 1800,
+                             phase_timing=(800, 1000), timed_out=True)
+
+        # The projection and completion both cover the full plan. The slower completion
+        # estimates the half that the timeout did not measure, so three parts are needed.
+        plan = self.stryker_plan(source, 1800)
+
+        self.assertEqual(len(plan.selections), 3)
 
     def test_stryker_auto_uses_valid_fractional_execution_or_the_legacy_stage_time(self):
         source = self.root / "large.ts"
