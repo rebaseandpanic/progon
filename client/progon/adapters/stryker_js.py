@@ -848,13 +848,16 @@ def read_budget(report_dir, selection, export):
     reason = "will not finish (%d mutants x %.2f s = %.0f s with current workers" % (count, seconds, projected)
     if remaining is not None:
         reason += ", %.0f s left" % remaining
-    reason += "), " + ("split into %d" % parts if parts >= 2 else "increase timeout_seconds")
+    recommended_parts = parts if parts >= 2 else 0
+    advice = "split into %d" % recommended_parts if recommended_parts else "increase timeout_seconds"
+    reason += "), " + advice
     stage = model.new_stage("test", "fail", reason)
     stage["cause"] = "mutation_budget_exceeded"
     result = model.new_mutation("stryker-js", mutants, model.PARTIAL, "per-mutant",
                                 plan_size=sum(m["status"] != "Ignored" for m in mutants), incomplete_reason=reason)
     result["seconds_per_mutant_estimate"] = rate
     result["budget_mutants"] = count
+    result["budget_recommended_parts"] = recommended_parts
     if remaining is not None:
         result["budget_remaining_seconds"] = remaining
     return [stage], result

@@ -41,6 +41,7 @@ class BudgetAndResumeTest(unittest.TestCase):
         self.assertEqual(mutation["plan_size"], 1)
         self.assertEqual(mutation["budget_remaining_seconds"], 60)
         self.assertEqual(mutation["budget_mutants"], 1)
+        self.assertEqual(mutation["budget_recommended_parts"], 0)
         self.assertEqual(mutation["mutants"][0]["pendingReason"], "not reached")
         self.assertEqual(mutation["mutants"][0]["location"]["end"]["line"], 2)
 
@@ -79,6 +80,7 @@ class BudgetAndResumeTest(unittest.TestCase):
         self.assertEqual((mutation["budget_mutants"], mutation["plan_size"]), (3, 4))
         self.assertEqual(mutation["seconds_per_mutant_estimate"], 0.5)
         self.assertEqual(mutation["budget_remaining_seconds"], 1.25)
+        self.assertEqual(mutation["budget_recommended_parts"], 2)
         self.assertEqual(mutation["incomplete_reason"], stages[0]["reason"])
         self.assertEqual({m["file"] for m in mutation["mutants"]}, {"src/módulo.js"})
         self.assertEqual([(m["status"], m.get("pendingReason")) for m in mutation["mutants"]],
