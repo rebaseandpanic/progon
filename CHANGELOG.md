@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.38.0 - 2026-12-29
 
 - Fixed: `progon list` shows unknown elapsed time when a cached report has a null duration. (progon-835)
 - Fixed: `progon list` skips a run retired by cache cleanup between reading its plan and reading its report. (progon-829)
@@ -684,7 +684,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.25.0 - 2026-12-29
 
 - Fixed: deferred image cleanup saves shared image ancestry before untagging so GC can recover it after an interruption. (progon-858)
 - Fixed: slow Docker image eviction leaves the disk ledger available, and an upload stops evicting when its grant is released or its server deadline passes. (progon-838)
