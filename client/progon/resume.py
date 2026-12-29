@@ -95,9 +95,15 @@ def source_keys(src, profile, selection, narrowing, scope, image=None):
 
 
 def _checkpoint(path):
+    error = None
     for candidate in (path / "results" / DIRECTORY, path / COMPLETED_PART):
-        if candidate.is_dir():
-            return candidate
+        try:
+            if candidate.is_dir():
+                return candidate
+        except OSError as exc:
+            error = exc
+    if error is not None:
+        raise error
     return None
 
 

@@ -1945,7 +1945,8 @@ then tries other matching checkpoints. If a read failure or the remaining `snaps
 reuse, the client says so and remeasures. The budget also applies to the merged checkpoint of a repartitioned retry.
 StrykerJS also remeasures mutants whose results only reached the event stream
 before the run stopped. If a group's part timed out, was cancelled or encountered an infrastructure failure, its
-completed siblings can also supply checkpoints to retries with matching selections and resolved images.
+completed siblings can also supply checkpoints to retries with matching selections and resolved images. A completed
+part's retained checkpoint can still be used when its old results directory is inaccessible.
 `--fresh` ignores the checkpoint, and `incremental = false` disables the feature. Checkpoints follow the
 retention of raw run results. mutmut and Stryker.NET have no interrupted-run resume support in progon.
 
