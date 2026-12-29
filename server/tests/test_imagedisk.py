@@ -903,10 +903,19 @@ class ProtectionTest(DiskCase):
 
 
 class SourceRoomEvictionTest(DiskCase):
-    def test_source_room_retries_after_an_oci_removal_and_a_transient_docker_lookup_failure(self):
+    def source_room(self, statvfs):
         config = SimpleNamespace(image_store=self.bound.path, docker_image_dir=None, source_store=self.base / "sources")
         self.bound.path.chmod(0o700)
         imagestore.bind(config, self.docker)
+        return SimpleNamespace(config=config, root=self.roots[0], docker=self.docker,
+                               device=lambda _path: STORE_FS, statvfs=statvfs, sleep=quick)
+
+    def test_source_room_retries_after_an_oci_removal_and_a_transient_docker_lookup_failure(self):
+        def statvfs(_path):
+            oci_bytes = 0 if self.neighbour_roots() else 512
+            return SimpleNamespace(f_bavail=4000 - self.docker.used() + oci_bytes, f_frsize=1, f_favail=2)
+
+        ctx = self.source_room(statvfs)
         key, _ = self.key(1, 4000, 100)
         self.neighbour(key, [b"exported image layer"])
         shared = dict(self.docker.info, DockerRootDir=str(self.bound.path))
@@ -919,17 +928,19 @@ class SourceRoomEvictionTest(DiskCase):
                 raise ProgonError("docker_unavailable", "daemon info unavailable")
             return shared
 
-        def statvfs(_path):
-            oci_bytes = 0 if self.neighbour_roots() else 512
-            return SimpleNamespace(f_bavail=4000 - self.docker.used() + oci_bytes, f_frsize=1, f_favail=2)
-
-        ctx = SimpleNamespace(config=config, root=self.roots[0], docker=self.docker,
-                              device=lambda _path: STORE_FS, statvfs=statvfs, sleep=quick)
         with mock.patch.object(self.docker, "daemon_info", side_effect=discovery):
             self.assertTrue(sourceroom.free_up(ctx, "a" * 32, STORE_FS, 1000, 1, PROJECT))
 
         self.assertEqual(self.neighbour_roots(), [])
         self.assertEqual(self.keys_left(), [])
+
+    def test_source_room_stops_when_image_eviction_cannot_free_anything(self):
+        ctx = self.source_room(lambda _path: SimpleNamespace(f_bavail=4000, f_frsize=1, f_favail=2))
+        info = self.docker.daemon_info()
+        repeated = AssertionError("source room retried eviction without having removed anything")
+
+        with mock.patch.object(self.docker, "daemon_info", side_effect=[info, repeated]):
+            self.assertFalse(sourceroom.free_up(ctx, "a" * 32, STORE_FS, 4001, 1, PROJECT))
 
 
 class RaceTest(DiskCase):
