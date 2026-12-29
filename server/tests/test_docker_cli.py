@@ -18,6 +18,8 @@ from progon_server.docker import Docker
 from progon_server.errors import ProgonError
 from progon_server.imagestore import Stopped
 
+from tests.support import FakeClock
+
 
 def completed(returncode, stderr=b"", stdout=b""):
     return subprocess.CompletedProcess([], returncode, stdout=stdout, stderr=stderr)
@@ -217,6 +219,36 @@ class ImageRemovalTest(unittest.TestCase):
             self.assertEqual(Docker().image_ids(), {tagged, untagged})
         self.assertEqual(run.call_args.args[0], ["docker", "image", "ls", "--all", "--quiet", "--no-trunc"])
 
+    def test_the_image_inventory_stops_on_cancellation_or_its_three_second_deadline(self):
+        for reason, error in ((None, ProgonError), ("cancelled", Stopped)):
+            with self.subTest(reason=reason):
+                clock = FakeClock(0)
+
+                def stop():
+                    return reason if clock.now else None
+
+                def communicate(*, input, timeout):
+                    if not clock.now:
+                        clock.advance(3)
+                        raise subprocess.TimeoutExpired("docker image ls", timeout)
+                    return b"sha256:a\n", b""
+
+                with mock.patch("progon_server.docker.time.monotonic", clock), \
+                        mock.patch("subprocess.Popen") as popen, \
+                        mock.patch("subprocess.run", return_value=completed(0, stdout=b"sha256:a\n")):
+                    process = popen.return_value.__enter__.return_value
+                    process.returncode = 0
+                    process.poll.return_value = 0
+                    process.communicate.side_effect = communicate
+                    with self.assertRaises(error) as caught:
+                        Docker().image_ids(stop=stop)
+                if reason:
+                    self.assertEqual(caught.exception.reason, reason)
+                else:
+                    self.assertEqual(caught.exception.code, "docker_unavailable")
+                    self.assertEqual(caught.exception.details["command"], "image")
+                    self.assertEqual(caught.exception.details["timeout_seconds"], 3)
+
     def test_the_container_inventory_counts_images_used_by_stopped_containers(self):
         running, stopped = "sha256:" + "a" * 64, "sha256:" + "b" * 64
         rows = [{"ImageID": running, "State": "running"}, {"ImageID": stopped, "State": "exited"}]
@@ -266,26 +298,31 @@ class ImageRemovalTest(unittest.TestCase):
         self.assertEqual(stopped.exception.reason, "budget")
         client.assert_not_called()
 
-    def test_the_owned_image_inventory_interrupts_a_socket_waiting_for_a_reply(self):
-        deadline = threading.Event()
-        shutdown = threading.Event()
-        connection = mock.Mock()
-        connection.sock.shutdown.side_effect = lambda _: shutdown.set()
+    def test_inventory_requests_interrupt_a_socket_waiting_for_a_reply(self):
+        docker = Docker()
+        for inventory, args in ((docker.labelled_image_summaries, ("progon.image.root",)),
+                                (docker.container_image_ids, ())):
+            with self.subTest(inventory=inventory.__name__):
+                reading = threading.Event()
+                shutdown = threading.Event()
+                connection = mock.Mock()
+                connection.sock.shutdown.side_effect = lambda _: shutdown.set()
 
-        def wait_for_reply(method, url, *, opened=None):
-            if opened is not None:
-                opened(connection)
-            deadline.set()
-            self.assertTrue(shutdown.wait(10))
-            raise OSError("the response stream was interrupted")
+                def wait_for_reply(method, url, *, opened=None):
+                    if opened is None:
+                        return []
+                    opened(connection)
+                    reading.set()
+                    if not shutdown.wait(10):
+                        raise OSError("the watcher did not interrupt the connection")
+                    raise OSError("the response stream was interrupted")
 
-        with mock.patch("progon_server.docker.DockerClient") as client:
-            client.return_value.json.side_effect = wait_for_reply
-            with self.assertRaises(Stopped) as stopped:
-                Docker().labelled_image_summaries("progon.image.root",
-                                                  lambda: "budget" if deadline.is_set() else None)
-        self.assertEqual(stopped.exception.reason, "budget")
-        connection.sock.shutdown.assert_called_once_with(socket.SHUT_RDWR)
+                with mock.patch("progon_server.docker.DockerClient") as client:
+                    client.return_value.json.side_effect = wait_for_reply
+                    with self.assertRaises(Stopped) as stopped:
+                        inventory(*args, stop=lambda: "budget" if reading.is_set() else None)
+                self.assertEqual(stopped.exception.reason, "budget")
+                connection.sock.shutdown.assert_called_once_with(socket.SHUT_RDWR)
 
     def test_recovery_reads_the_newest_image_history_command_or_skips_absent_images(self):
         image_id = "sha256:" + "e" * 64
