@@ -1180,8 +1180,9 @@ class KeptEvidenceTest(HistoryCase):
         for n, file in enumerate((["calc", "core.py"], 7)):
             odd = self.finished_run("demo-x%d" % n, T0 + 20, [dict(numbered(2, "Survived"), file=file,
                                                                     fingerprint=None)])
-            with self.assertRaises(ValueError):
+            with self.assertRaises(ValueError) as error:
                 self.keep("run", odd)
+            self.assertIn(str(odd), str(error.exception))
             shutil.rmtree(odd)
         self.assertEqual(self.evidence_file().read_text(), kept)
         self.assertEqual(self.marks(accepted), {accepted["id"]: ("killed", "demo-k")})

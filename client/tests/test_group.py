@@ -107,6 +107,7 @@ class GroupCommandTest(unittest.TestCase):
                    ("--part", "api", "unit", "--split", "2"),
                    ("--quota-wait", "-1", "--part", "api", "unit", "--quota-wait", "0"),
                    ("--quota-wait", "86401", "--part", "api", "unit", "--quota-wait", "0"),
+                   ("--part", "api", "unit", "--baseline-without", str(self.root / "missing.patch")),
                    ("--part", "api", "unit", "--part", "main", "unknown")]
         for args in invalid:
             with self.subTest(args=args), mock.patch("progon.orchestrate.start_background") as start:
@@ -133,13 +134,13 @@ class GroupCommandTest(unittest.TestCase):
             '[kind.unit.options]\nmode = "pytest"\n')
         with mock.patch("progon.orchestrate.start_background", return_value=42):
             code, out, err = self.run_cli("--group", "--background", "--part", "search", "unit",
-                                          "--", "-k", r"\--part", r"\\--part", r"\unchanged",
+                                          "--", "-k", r"\--part", r"\\--part", r"\unchanged", r"\X--part",
                                           "--part", "main", "integration")
         self.assertEqual(code, 0, out + err)
         code, out, err = self.run_cli("status", "last", "--json")
         self.assertEqual(code, 0, out + err)
         self.assertEqual([(p["project"], p["selection"]) for p in json.loads(out)["parts"]],
-                         [("search", r"\--part \unchanged -k --part"), ("main", "run.sh")])
+                         [("search", r"\--part \unchanged \X--part -k --part"), ("main", "run.sh")])
 
     def test_group_help_does_not_read_config(self):
         for flag in ("-h", "--help"):
@@ -157,6 +158,12 @@ class GroupCommandTest(unittest.TestCase):
             'schema = 1\nroot = "../api"\n[defaults]\nadapter = "mutmut"\nimage = "python:3.12"\n[kind.mutation]\n')
         targets = ["sample.x_first__mutmut_*", "sample.x_second__mutmut_*"]
         launched = []
+
+        with mock.patch("progon.orchestrate.start_background") as start:
+            code, out, err = self.run_cli("--group", "--part", "mutation", "mutation", "--split", "2", *targets)
+        self.assertEqual(code, 64, out + err)
+        start.assert_not_called()
+        self.assertFalse(self.config.groups_dir.exists())
 
         def finish(config, run_dir):
             launched.append(store.read_json(run_dir / "plan.json"))
@@ -235,6 +242,7 @@ class GroupCommandTest(unittest.TestCase):
         for args in (["add", "."], ["-c", "user.name=test", "-c", "user.email=test@example.invalid",
                                     "commit", "-qm", "fixture"]):
             subprocess.run(["git", "-C", str(source), *args], check=True, capture_output=True)
+        head = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
         (self.root / "profiles" / "mutation.toml").write_text(
             'schema = 1\nroot = "../api"\n[defaults]\nadapter = "mutmut"\nimage = "python:3.12"\n[kind.mutation]\n')
         older = store.create_run_dir(self.config.runs_dir, "earlier-mutation")
@@ -252,7 +260,7 @@ class GroupCommandTest(unittest.TestCase):
         self.assertEqual((part["project"], part["kind"]), ("mutation", "mutation"))
         self.assertEqual(part["exit"], 1)
         self.assertEqual(status["label"], "NOT GREEN (nothing to mutate)")
-        self.assertIn("nothing_to_mutate", part["report"]["meta"])
+        self.assertIn(head[:12], part["report"]["meta"]["nothing_to_mutate"])
         self.assertEqual(notified.read_text().splitlines(), [status["group_id"] + " 1"])
         self.assertEqual(retention.results_bytes(self.config, "mutation", "mutation"), (42, older.name))
         code, out, err = self.run_cli("wait", part["run_id"])
