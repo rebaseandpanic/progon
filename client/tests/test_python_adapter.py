@@ -160,6 +160,22 @@ class OutputInsideTheResultLineTest(unittest.TestCase):
                 self.assertEqual(timeout["rawStatus"], "timeout")
                 self.assertEqual(timeout["extra"].get("lastActiveTest"), active)
 
+    def test_timeout_attributes_inline_joined_legacy_headers_to_the_tail(self):
+        prefix = "PROGON-FILE tests\ntest_a (pkg.mod.A) ... test_b (pkg.mod.B) ... "
+        for tail, expected, active in (
+                ("ok\ntest_c (pkg.mod.C) ... waiting\n",
+                 ("pkg.mod.B", model.PASSED, "pkg.mod.B.test_b"), "pkg.mod.C.test_c"),
+                ("waiting\nFAIL\n", ("pkg.mod.B", model.FAILED, None), None),
+                ("waiting\n", None, "pkg.mod.B.test_b"),
+                ("test_c (pkg.mod.C) ... ok\n", ("pkg.mod.C", model.PASSED, "pkg.mod.C.test_c"), None)):
+            with self.subTest(tail=tail):
+                *results, timeout = parse_stream(prefix + tail + "PROGON-EXIT 124\n", by_module=True)
+
+                self.assertEqual([(t["name"], t["status"], t["extra"].get("key")) for t in results],
+                                 [expected] if expected else [])
+                self.assertEqual(timeout["rawStatus"], "timeout")
+                self.assertEqual(timeout["extra"].get("lastActiveTest"), active)
+
     def test_modern_subtest_keeps_its_parent_when_output_starts_like_the_next_header(self):
         text = ("PROGON-FILE tests\ntest_a (m.A.test_a) ... test_b (m.B.test_b)\n"
                 "  test_a (m.A.test_a) (i=1) ... FAIL\n"
@@ -963,6 +979,18 @@ class PythonProgressTest(unittest.TestCase):
 
                 self.assertEqual(failures, expected)
                 self.assertEqual(counts["tests"], ("0", str(len(expected)), "0", "1"))
+
+    def test_unittest_live_failure_uses_the_last_inline_legacy_header(self):
+        for tail, expected in ((b"FAIL\n", "test_b (m.B)"),
+                               (b"waiting\nERROR\n", "test_b (m.B)"),
+                               (b"test_c (m.C) ... FAIL\n", "test_c (m.C)")):
+            with self.subTest(tail=tail):
+                stream = b"PROGON-FILE tests\ntest_a (m.A) ... test_b (m.B) ... " + tail + b"PROGON-EXIT 124\n"
+
+                counts, failures = self.filter(stream, "unittest")
+
+                self.assertEqual(counts["tests"], ("0", "1", "0", "1"))
+                self.assertEqual(failures, ["tests\t" + expected])
 
     def test_unittest_ellipsis_output_preserves_the_live_failure_name(self):
         for output, following, expected_name, passed in (

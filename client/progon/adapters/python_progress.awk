@@ -194,6 +194,20 @@ mode == "unittest" {
 		joined_header = 0
 		next
 	}
+	# A legacy subtest can leave its header on the same line as the next test.
+	while (match($0, / \.\.\.( |$)/)) {
+		desc = substr($0, 1, RSTART - 1)
+		tail = substr($0, RSTART + RLENGTH)
+		if (!unittest_header(desc, "") && header != "")
+			desc = header
+		if (!unittest_legacy_header(desc) || !match(tail, / \.\.\.( |$)/) ||
+		    !unittest_header(substr(tail, 1, RSTART - 1), ""))
+			break
+		$0 = tail
+		opened = 0
+		header = ""
+		joined_header = 0
+	}
 	isbare = (opened && $0 ~ /^(ok|FAIL|ERROR|skipped.*|expected failure|unexpected success)$/)
 	if (isbare || match($0, / \.\.\. (ok|FAIL|ERROR|skipped.*|expected failure|unexpected success)$/)) {
 		s = current == "" ? "tests" : current

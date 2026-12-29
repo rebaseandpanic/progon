@@ -789,15 +789,19 @@ def parse_stream(text, by_module=False, facts=None):
                 line, header = _after_hidden_subtests(line, header, failed_subtest_parents)
             if exit_code == 124:
                 joined = _legacy_join(line, header)
-                if joined and _qualified_header(joined[1]):
+                if joined:
                     # The timeout can cut off the failure headings that explain this line.
-                    # A docstring line can corroborate the second header, but a bare word cannot.
                     open_desc = header = sub_header = sub_open = subtest_parent = None
                     candidates.clear()
-                    following = OPEN_RE.match(lines[index + 1]) if index + 1 < len(lines) else None
-                    if following and not _starts_test(following.group("desc"), None, details):
-                        header = joined[1]
-                    continue
+                    while joined:
+                        _, line = joined
+                        joined = _legacy_join(line, None)
+                    if _qualified_header(line):
+                        # A docstring line can corroborate a standalone header, but a bare word cannot.
+                        following = OPEN_RE.match(lines[index + 1]) if index + 1 < len(lines) else None
+                        if following and not _starts_test(following.group("desc"), None, details):
+                            header = line
+                        continue
             stripped = line.strip()
             indented = line.startswith((" ", "\t"))
             match = RESULT_RE.match(stripped)
