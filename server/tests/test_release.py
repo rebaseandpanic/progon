@@ -2364,7 +2364,11 @@ class ReleaseTest(unittest.TestCase):
         def slow_candidates(ref, stop=None):
             if ref in (warm, child, legacy):
                 inspected.append(ref)
-                site.clock.advance(buildcache.GC_SECONDS if ref == legacy else buildcache.GC_SECONDS / 2)
+                site.clock.advance(buildcache.GC_SECONDS / 2)
+                if ref == legacy:
+                    if stop is not None:
+                        imagestore.check_stop(stop)
+                    site.clock.advance(1)
             return inspect(ref, stop=stop)
 
         with mock.patch.object(docker, "image_inspect", side_effect=slow_candidates):
@@ -2374,8 +2378,10 @@ class ReleaseTest(unittest.TestCase):
         peer.ok(peer.call("release", *peer.cred(offer)))
         self.assertIsNone(inspect(peer_tag))
         inspected.clear()
+        started = site.clock.now
         with mock.patch.object(docker, "image_inspect", side_effect=slow_candidates):
             self.assertEqual(site.ok(site.call("gc"))["build_cache"]["inspect_budget_deferred"], 1)
+        self.assertEqual(site.clock.now - started, buildcache.GC_SECONDS)
         self.assertEqual(inspected, [child, legacy])
 
         for _ in range(2):
@@ -2398,15 +2404,17 @@ class ReleaseTest(unittest.TestCase):
         peer_tags = ["pg-%s/load:%s" % (offer["grant_id"][:12], n) for n in (1, 2)]
         for tag, image_id in zip(peer_tags, (first, second)):
             docker.images[tag] = docker.images[image_id]
-        local_tag = "pg-%s/build:2" % self.gid[:12]
-        docker.images[local_tag] = docker.images[second]
+        local_digest = "pg-%s/build@sha256:%s" % (self.gid[:12], "8" * 64)
+        docker.images[local_digest] = docker.images[second]
+        independent_tag = "pg-%s/load:1" % self.gid[:12]
+        docker.images[independent_tag] = {"Id": "sha256:" + "5" * 64, "Config": {}}
         write_job(peer.root, "a" * 24, offer["grant_id"], state="succeeded", kind="load",
                   images=[{"id": first}, {"id": second}])
         with imagestore.hold(site.image_store / "builds.lock", shared=True):
             site.ok(site.call("release", *self.cred))
         record = site.stored(self.grant)
         record["images_left"] = {
-            "tags": [local_tag], "images": {first_parent: None},
+            "tags": [independent_tag], "images": {first_parent: None},
             "peer_wait": {first: first_parent}, "parents": {first: first_parent, first_parent: None},
             "discovery": {"candidates": [first_parent, second, second_parent], "listed": True},
         }
@@ -2414,9 +2422,10 @@ class ReleaseTest(unittest.TestCase):
 
         site.ok(site.call("gc"))
 
-        self.assertIsNone(docker.image_inspect(local_tag))
-        for ref in (*peer_tags, first_parent, second_parent):
+        self.assertIsNone(docker.image_inspect(independent_tag))
+        for ref in (*peer_tags, local_digest, first_parent, second_parent):
             self.assertIsNotNone(docker.image_inspect(ref), ref)
+        docker.images.pop(local_digest)
         peer.ok(peer.call("release", *peer.cred(offer)))
         site.ok(site.call("gc"))
         for ref in (*peer_tags, first, first_parent, second, second_parent):
