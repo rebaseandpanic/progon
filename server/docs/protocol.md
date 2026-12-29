@@ -1255,10 +1255,10 @@ part of every other live reserve on that filesystem (`budget_bytes − used_byte
 Preflight and the watch count the claimed part in the image eviction pool only to the extent it is still backed by
 eligible data. The backing measurement only scans candidate data on the filesystem being checked. A shortfall
 must stay in free space, up to the reserve bytes discounted by the claims. An inventory
-interrupted by its local deadline or a transient Docker failure is retried once with a fresh deadline. A completed
-measurement still counts if its last operation finishes after the local deadline, subject to cancellation of the
-step itself. If Docker info still fails or reaches its deadline after the image-store scan finishes on the retry,
-a measurement of the image-store filesystem counts only the verified bytes from that scan. When Docker is known to share that
+interrupted by its local deadline, a transient Docker failure or an unresolved Docker image filesystem is retried
+once with a fresh deadline. A completed measurement still counts if its last operation finishes after the local
+deadline, subject to cancellation of the step itself. If the Docker filesystem remains unresolved on the retry,
+a completed image-store scan counts only its verified bytes. When Docker is known to share that
 filesystem, the Docker disk-usage scan must also finish. If the backing still cannot be established, those bytes
 are required in free space. The line also
 includes every other grant's live claim on the source store there

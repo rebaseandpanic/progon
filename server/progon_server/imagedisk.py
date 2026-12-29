@@ -123,7 +123,7 @@ def _moment(text):
 
 
 def candidates(bound, docker, device, info=None, stop=imagestore.never, sleep=time.sleep, *, image_directory=None,
-               fs=None, allow_unresolved_docker=False):
+               fs=None, allow_unresolved_docker=False, require_docker_location=False):
     """Candidates on `fs` (all filesystems by default), in the order eviction takes them on one filesystem.
 
     A backing measurement of the image store may use the completed local scan if the Docker filesystem cannot
@@ -133,7 +133,8 @@ def candidates(bound, docker, device, info=None, stop=imagestore.never, sleep=ti
     records = _key_records(bound, stop)
     found = _store_candidates(bound, store_fs, records, stop, sleep) if fs in (None, store_fs) else []
     found.extend(_docker_candidates(records, docker, device, fs, info, stop, image_directory,
-                                    allow_unresolved=allow_unresolved_docker and fs == store_fs))
+                                    allow_unresolved=allow_unresolved_docker and fs == store_fs,
+                                    require_location=require_docker_location))
     return sorted(found, key=_candidate_order)
 
 
@@ -183,7 +184,7 @@ def _docker_candidates(records, docker, device, fs, info, stop, image_directory,
     docker_fs = _docker_filesystem(docker, device, info, stop, image_directory,
                                    allow_unresolved=allow_unresolved)
     if docker_fs is None:
-        if require_location:
+        if require_location and not allow_unresolved:
             raise ProgonError("docker_error", "cannot determine the Docker image filesystem")
         return []
     if fs is not None and fs != docker_fs:
@@ -395,11 +396,11 @@ def _estimated_bytes(options):
 
 
 def evictable(bound, docker, device, fs, info=None, stop=imagestore.never, sleep=time.sleep, *, image_directory=None,
-              allow_unresolved_docker=False):
+              allow_unresolved_docker=False, require_docker_location=False):
     """The estimate of what eviction could free on `fs` now: every candidate there that nothing protects."""
     guard = protected(bound.path)
     found = candidates(bound, docker, device, info, stop, sleep, image_directory=image_directory, fs=fs,
-                       allow_unresolved_docker=allow_unresolved_docker)
+                       allow_unresolved_docker=allow_unresolved_docker, require_docker_location=require_docker_location)
     return _estimated_bytes(_estimates(bound, found, guard))
 
 
@@ -471,7 +472,8 @@ class Room:
 
             try:
                 backing = evictable(self.bound, self.docker, self.device, fs, stop=stop_inventory, sleep=self.sleep,
-                                    image_directory=self.image_directory, allow_unresolved_docker=attempt == 1)
+                                    image_directory=self.image_directory, allow_unresolved_docker=attempt == 1,
+                                    require_docker_location=True)
                 # The local deadline bounds an unfinished inventory. Keep a complete result unless externally stopped.
                 imagestore.check_stop(stop)
                 return backing

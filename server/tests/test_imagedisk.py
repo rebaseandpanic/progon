@@ -1094,7 +1094,7 @@ class StepsTest(DiskCase):
         unique_sizes = imageoci.unique_sizes
 
         for failure, expected in (("inventory_timeout", None), ("docker_unavailable", None),
-                                  ("docker_error", None), ("cancelled", "cancelled")):
+                                  ("docker_error", None), ("missing_directory", None), ("cancelled", "cancelled")):
             with self.subTest(failure=failure):
                 reason = None
 
@@ -1109,6 +1109,8 @@ class StepsTest(DiskCase):
                     if failure == "cancelled":
                         reason = "cancelled"
                     imagestore.check_stop(stop)
+                    if failure == "missing_directory":
+                        return {}
                     raise ProgonError(failure, "daemon info unavailable")
 
                 with mock.patch.object(imageoci, "unique_sizes", side_effect=scan), \
@@ -1142,12 +1144,35 @@ class StepsTest(DiskCase):
         shared = dict(self.docker.info, DockerRootDir=str(self.bound.path))
 
         failures = {"transport": ProgonError("docker_unavailable", "daemon info unavailable"),
-                    "deadline": imagestore.Stopped("inventory_timeout")}
+                    "deadline": imagestore.Stopped("inventory_timeout"), "missing_directory": {}}
         for problem, failure in failures.items():
             with self.subTest(problem=problem), mock.patch.object(self.docker, "daemon_info",
                                                                   side_effect=[failure, shared]):
                 watch = room.watch(imagestore.never, [("store", self.bound.path)])
                 self.assertIsNone(watch())
+
+    def test_watch_retries_a_transient_stat_failure_of_the_configured_image_directory(self):
+        self.key(1, 3000, 100)
+        peer, gid = self.roots[1], "b" * 32
+        self.reserve(peer, gid, STORE_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 3000)
+        path = self.bound.path
+        image_directory = path / "docker-images"
+        room = self.room(self.free(STORE_FS)() - 1500, image_directory=image_directory)
+
+        def stat_device(candidate):
+            if candidate == image_directory:
+                return next(docker_devices)()
+            return self.device(candidate)
+
+        def unavailable():
+            raise FileNotFoundError(image_directory)
+
+        docker_devices = iter([unavailable, lambda: STORE_FS])
+        room.device = stat_device
+        with mock.patch.object(self.docker, "daemon_info", side_effect=AssertionError("Docker info was consulted")):
+            watch = room.watch(imagestore.never, [("store", path)])
+            self.assertIsNone(watch())
 
     def test_watch_preserves_cancellation_before_the_backing_inventory_starts(self):
         self.key(1, 3000, 100)
