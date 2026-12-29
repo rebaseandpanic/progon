@@ -125,9 +125,15 @@ class UnittestFilesTest(unittest.TestCase):
         tests = parse_stream("PROGON-FILE a_test.py\ntest_x (__main__.T.test_x) ... ok\ntest_y (__main__.T.test_y) ... \n")
         self.assertEqual([(t["name"], t["status"]) for t in tests], [("T.test_x", model.PASSED), ("T.test_y", model.OTHER)])
 
-    def test_file_timeout_keeps_the_running_test_as_its_failure(self):
-        test = self.tests[("pkg/hang_test.py", "HangTest.test_hangs")]
-        self.assertEqual(test["extra"]["timeoutScope"], "file")
+    def test_file_timeout_keeps_the_file_and_any_running_test_as_its_failure(self):
+        unknown, = parse_stream("PROGON-FILE a_test.py\nwaiting for setup\nPROGON-EXIT 124\n")
+        known, = parse_stream("PROGON-FILE a_test.py\ntest_x (__main__.T.test_x) ... \nPROGON-EXIT 124\n")
+
+        self.assertEqual((unknown["suite"], unknown["name"]), (["a_test.py"], "(file)"))
+        self.assertEqual((known["suite"], known["name"]), (["a_test.py"], "T.test_x"))
+        self.assertEqual((unknown["extra"]["timeoutScope"], known["extra"]["timeoutScope"]), ("file", "file"))
+        self.assertEqual(unknown["extra"]["output"], "waiting for setup")
+        self.assertTrue(known["message"].startswith(unknown["message"]))
 
 
 class DiscoverTest(unittest.TestCase):
@@ -141,14 +147,14 @@ class DiscoverTest(unittest.TestCase):
                          [("tests.test_one", "OneTest.test_a"), ("tests.test_two", "TwoTest.test_b")])
 
     def test_discover_timeout_is_a_suite_failure_with_optional_active_test_context(self):
+        completed = "PROGON-FILE tests\ntest_b (tests.test_two.TwoTest.test_b) ... ok\n"
+        _, no_context = parse_stream(completed + "PROGON-EXIT 124\n", by_module=True)
         for active_line, active_id in (
                 ("test_a (tests.test_one.OneTest.test_a) ... ", "tests.test_one.OneTest.test_a"),
                 ("test_a (tests.test_one.OneTest.test_a)", "tests.test_one.OneTest.test_a"),
                 ("", None)):
             with self.subTest(active_line=active_line):
-                stream = ("PROGON-FILE tests\n"
-                          "test_b (tests.test_two.TwoTest.test_b) ... ok\n"
-                          f"{active_line}\nPROGON-EXIT 124\n")
+                stream = completed + f"{active_line}\nPROGON-EXIT 124\n"
                 passed, timeout = parse_stream(stream, by_module=True)
 
                 self.assertEqual(passed["status"], model.PASSED)
@@ -158,6 +164,7 @@ class DiscoverTest(unittest.TestCase):
                 self.assertNotEqual(timeout["name"], "OneTest.test_a")
                 if active_id is not None:
                     self.assertIn(active_id, failure_text(timeout))
+                    self.assertTrue(timeout["message"].startswith(no_context["message"]))
 
 
 class PytestTest(unittest.TestCase):
@@ -563,6 +570,25 @@ class UnittestRunnerTest(unittest.TestCase):
         env = dict(os.environ, PROGON_UNITTEST_FACTS=str(facts), PROGON_UNITTEST_FILE=file)
         return subprocess.run([sys.executable, str(self.RUNNER)] + args, cwd=str(cwd or root), env=env,
                               capture_output=True, text=True)
+
+    def test_discover_timeout_after_complete_records_keeps_outcomes_and_has_suite_scope(self):
+        root = self.project({"test_example.py": (
+            "import unittest\n"
+            "class Example(unittest.TestCase):\n"
+            "    def test_ok(self):\n"
+            "        pass\n"
+        )})
+        run = self.run_runner(root, ["discover", "-v"], root / FACTS_FILE)
+        self.assertEqual(run.returncode, 0)
+        # A wrapper timeout can arrive after unittest finished, for example during interpreter shutdown.
+        (root / "stream.log").write_text(f"PROGON-FILE .\n{run.stderr}\nPROGON-EXIT 124\n")
+
+        passed, timeout = PythonAdapter().collect(root, {"mode": "unittest-discover"}, {})[0]
+
+        self.assertEqual((passed["status"], passed["extra"]["key"]), (model.PASSED, "test_example.Example.test_ok"))
+        self.assertEqual((timeout["status"], timeout["rawStatus"]), (model.FAILED, "timeout"))
+        self.assertEqual(timeout["extra"]["timeoutScope"], "suite")
+        self.assertNotIn("lastActiveTest", timeout["extra"])
 
     AGGREGATE = (
         "import unittest\n"

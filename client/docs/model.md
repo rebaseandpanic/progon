@@ -302,7 +302,8 @@ show <run> --failed`, N counting tests.
 Synthetic records carry failures that belong to no test, named after what
 failed, for example Go's `(build)` (the compiler output) and `(package)`
 (`TestMain` exiting non-zero), .NET's `(build)` and `(hung test)`, Jest's
-`(file)` for a file that did not load.
+`(file)` for a file that did not load, and unittest's `(suite)` for a
+discovery invocation that exceeded its timeout.
 
 ## Mutants
 
