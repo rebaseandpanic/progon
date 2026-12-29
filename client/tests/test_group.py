@@ -13,9 +13,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from progon import cli, group, images, model, orchestrate, retention, store
+from progon import cli, group, images, model, orchestrate, resume, retention, state, store
+from progon.adapters.stryker_js import INCREMENTAL, StrykerJsAdapter
 from progon.config import Config
 from progon.errors import EXIT_INFRASTRUCTURE
+from tests.test_mutation_modes import git
 
 
 class GroupCommandTest(unittest.TestCase):
@@ -187,6 +189,65 @@ class GroupCommandTest(unittest.TestCase):
         self.assertEqual(plan["work"]["weight"], 4)
         for count in ("1 passed", "1 killed", "1 survived"):
             self.assertIn(count, out)
+
+    def test_a_diff_part_plans_the_changed_lines_and_reuses_a_split_checkpoints_scope(self):
+        source = self.root / "api"
+        (self.root / "profiles" / "mutation.toml").write_text(
+            'schema = 1\nroot = "../api"\n[defaults]\nadapter = "stryker-js"\nimage = "node:24"\n'
+            '[kind.mutation.options]\nsince = "base"\n')
+        for name in ("left.js", "right.js"):
+            (source / name).write_text("1;\nexport {};\n")
+        git(source, "add", "-A")
+        git(source, "commit", "-qm", "base")
+        git(source, "branch", "base")
+        for name in ("left.js", "right.js"):
+            (source / name).write_text("2;\nexport {};\n")
+
+        image = "sha256:" + "a" * 64
+        adapter = StrykerJsAdapter()
+        saved = []
+
+        def finish_split_part(config, run_dir):
+            plan = store.read_json(run_dir / "plan.json")
+            selection, = plan["selection"]["targets"]
+            name, _ = selection.split(":")
+            report = model.new_report({"project": "mutation", "kind": "mutation"})
+            report["stages"].append(dict(model.new_stage("test", "fail"), timeout=True))
+            report["mutation"] = model.new_mutation(adapter.name, [
+                model.new_mutant("1", name, "NumberLiteral", "Killed", 1),
+            ], model.PARTIAL, "incremental")
+            results = run_dir / "results"
+            native = results / state.RESULTS_DIR / INCREMENTAL
+            native.parent.mkdir(parents=True)
+            marker = results / state.MANIFEST_DIR / (INCREMENTAL + ".txt")
+            marker.parent.mkdir(parents=True)
+            marker.write_text("file\n")
+            mutant = {"id": "1", "status": "Killed", "mutatorName": "NumberLiteral", "replacement": "0",
+                      "location": {"start": {"line": 1, "column": 1}, "end": {"line": 1, "column": 2}}}
+            store.write_json(native, {"files": {name: {"source": (source / name).read_text(), "mutants": [mutant]}}})
+            resume.keep(report, run_dir, plan, adapter, {"results_whole": True, "resume_image": image})
+            model.write_report(run_dir / "report.json", report)
+            store.update_state(run_dir, status="finished")
+            saved.append(name)
+
+        with mock.patch("progon.orchestrate.start_background", side_effect=finish_split_part):
+            code, out, err = self.run_cli("mutation", "mutation", "--background", "--split", "2")
+        self.assertEqual(code, 0, out + err)
+        self.assertCountEqual(saved, ["left.js", "right.js"])
+
+        started = []
+        with mock.patch("progon.orchestrate.start_background", side_effect=lambda config, run: started.append(run)):
+            code, out, err = self.run_cli("--group", "--background", "--part", "mutation", "mutation")
+        self.assertEqual(code, 0, out + err)
+        retry, = started
+        plan = store.read_json(retry / "plan.json")
+        self.assertEqual(plan["selection"]["targets"], ["left.js:1-1", "right.js:1-1"])
+        self.assertEqual((plan["work"]["basis"], plan["work"]["weight"]), ("since", 2))
+        target = retry / "restored"
+        self.assertEqual(resume.restore(retry, plan, image, target, adapter=adapter), [INCREMENTAL])
+        restored = store.read_json(target / INCREMENTAL)["files"]
+        self.assertEqual({name: row["mutants"][0]["status"] for name, row in restored.items()},
+                         {"left.js": "Killed", "right.js": "Killed"})
 
     def test_parts_with_different_project_images_ship_their_own_build_inputs(self):
         profiles = self.root / "profiles"
