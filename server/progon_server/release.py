@@ -448,12 +448,17 @@ def _remove_image_refs(ctx, grant, label, tags, own, known, cached, protected, c
             continue
         check()
         if image_id not in waiting_for:
-            if peer_image is not None and _grant_image_labels(grant, peer_image):
-                # Preserve the ID and ancestry before untagging takes away the local ownership evidence.
+            if peer_image is not None and image_id not in peer_wait and _grant_image_labels(grant, peer_image):
+                # Save the local ownership evidence before the untag can outlive this process.
                 peer_wait[image_id] = peer_image.get("Parent") or None
                 deferred["peer_wait"] = peer_wait
                 deferred["tag_plan"] = order
                 grant["images_left"] = deferred
+                if not _write(ctx, grant):
+                    return  # let workdir cleanup free space; GC can retry the tag
+                if not _other_reference(inspect(tag), tag, image_id):
+                    return  # the tag or its other references changed during the write
+                check()
             if ctx.docker.untag_image(tag):
                 continue
         tags_left.append(tag)
@@ -718,22 +723,21 @@ def _take_left(ctx, gid, enough):
                     protected = (_peer_images(ctx, checkpoint, inspect=inspect_peer_tag)
                                  if left.get("incomplete", True) else set())
                     checkpoint()
-                except (OSError, ValueError, ProgonError, _ImageRetryBudget) as exc:
+                except (OSError, ValueError, ProgonError):
                     if checked:
                         updated["peer_scan"] = checked
-                    if isinstance(exc, _ImageInspectBudget):
-                        raise
                     return
 
-                # The next ownership scan starts fresh after this one yields a turn to cleanup.
                 updated.pop("peer_scan", None)
                 finished = _retry_images(ctx, grant, updated, enough, protected, peer_tags)
             except _PeerTagChanged:
                 updated.pop("retry", None)
-            except _ImageInspectBudget:
-                raise
-            except _ImageRetryBudget:
-                pass
+            except _ImageRetryBudget as exc:
+                # Even a complete scan must survive a turn that runs out of time during cleanup.
+                if checked:
+                    updated["peer_scan"] = checked
+                if isinstance(exc, _ImageInspectBudget):
+                    raise
             finally:
                 if finished:
                     del grant["images_left"]

@@ -592,16 +592,70 @@ class ImageGCTest(unittest.TestCase):
             for name in names:
                 self.assertIsNotNone(self.docker.image_inspect(name))
 
-    def put_derived_builder(self):
+    def put_derived_builder(self, digit="0", tag_digit="a"):
         root = imagestage.root_hash(self.site.root)
         labels = {"progon.image.root": root, "progon.buildkit.base": "sha256:" + "e" * 64}
-        tag = "progon-buildkit:" + "a" * 16
-        image_id = "sha256:" + "0" * 64
+        tag = "progon-buildkit:" + tag_digit * 16
+        image_id = "sha256:" + digit * 64
         self.docker.images[tag] = {"Id": image_id, "CreatedEpoch": int(self.site.clock.now),
                                    "Config": {"Labels": labels}}
         imageownership.note_derived_use(self.cache, self.docker.image_inspect(tag), self.site.clock.now,
                                         owner_labels=labels)
         return image_id
+
+    def test_initial_builder_inspect_stops_at_the_gc_deadline_and_resumes(self):
+        slow = self.put_derived_builder()
+        independent = self.put_derived_builder("1", "b")
+        self.site.clock.advance(61)
+        elapsed = FakeClock()
+        self.site.elapsed = elapsed
+        started = elapsed.now
+        inspect = self.docker.image_inspect
+
+        def sometimes_slow(ref, stop=None):
+            if ref == slow:
+                elapsed.advance(5)
+                if stop is not None:
+                    imagestore.check_stop(stop)
+                elapsed.advance(1)
+            return inspect(ref, stop=stop)
+
+        with mock.patch.object(self.docker, "image_inspect", side_effect=sometimes_slow):
+            self.assertEqual(self.gc(), {"eligible": 0, "removed": 0, "partial": True})
+        self.assertEqual(elapsed.now - started, 5)
+        for image_id in (slow, independent):
+            self.assertIsNotNone(inspect(image_id))
+
+        self.site.clock.advance(480)
+        self.assertEqual(self.gc(), {"eligible": 2, "removed": 2})
+        for image_id in (slow, independent):
+            self.assertIsNone(inspect(image_id))
+
+    def test_derived_builders_use_fresh_ownership_and_exact_age_and_space_boundaries(self):
+        missing_marker = self.put_derived_builder("0", "c")
+        renamed = self.put_derived_builder("1", "d")
+        unnamed = self.put_derived_builder("2", "e")
+        expired = self.put_derived_builder("3", "a")
+        young = self.put_derived_builder("4", "b")
+        self.site.clock.advance(61)
+        docker = self.docker
+        docker.images["progon-buildkit:" + "a" * 16]["Created"] = store.iso(self.site.clock.now - 60)
+        docker.images["progon-buildkit:" + "b" * 16]["Created"] = store.iso(self.site.clock.now - 59)
+        docker.images["progon-buildkit:" + "c" * 16]["Config"]["Labels"].pop("progon.buildkit.base")
+        docker.images["team/builder:1"] = docker.images.pop("progon-buildkit:" + "d" * 16)
+        docker.images[unnamed] = docker.images.pop("progon-buildkit:" + "e" * 16)
+        mib = 1024 ** 2
+        fs = self.site.use_filesystem(1000 * mib, 10_000, places=[])
+        fs.added_bytes = -900 * mib
+
+        self.assertEqual(self.gc("--dry-run"), {"eligible": 1, "removed": 0})
+        fs.added_bytes -= fs.frsize
+        self.assertEqual(self.gc("--dry-run"), {"eligible": 2, "removed": 0})
+        fs.added_bytes += fs.frsize
+        self.assertEqual(self.gc(), {"eligible": 1, "removed": 1})
+        self.assertIsNone(docker.image_inspect(expired))
+        for image_id in (young, missing_marker, renamed, unnamed):
+            self.assertIsNotNone(docker.image_inspect(image_id), image_id)
 
     def test_used_derived_builder_is_collected_even_when_label_inventory_times_out(self):
         image_id = self.put_derived_builder()
@@ -620,15 +674,26 @@ class ImageGCTest(unittest.TestCase):
         self.assertIsNone(self.docker.image_inspect(image_id))
 
     def test_a_missing_derived_builder_drops_its_use_stamp_on_enforcement(self):
-        image_id = self.put_derived_builder()
-        stamp = self.site.image_store / imageownership.DERIVED_USES / image_id.removeprefix("sha256:")
-        self.assertTrue(self.docker.remove_image(image_id))
-        self.site.clock.advance(61)
+        for concurrent in (False, True):
+            with self.subTest(concurrent=concurrent):
+                self.setUp()
+                image_id = self.put_derived_builder()
+                stamp = self.site.image_store / imageownership.DERIVED_USES / image_id.removeprefix("sha256:")
+                self.assertTrue(self.docker.remove_image(image_id))
+                self.site.clock.advance(61)
+                self.assertEqual(self.gc("--dry-run"), {"eligible": 0, "removed": 0})
+                self.assertTrue(stamp.is_file())
 
-        self.assertEqual(self.gc("--dry-run"), {"eligible": 0, "removed": 0})
-        self.assertTrue(stamp.is_file())
-        self.assertEqual(self.gc(), {"eligible": 0, "removed": 0})
-        self.assertFalse(stamp.exists())
+                inspect = self.docker.image_inspect
+
+                def missing(ref, stop=None):
+                    if concurrent and ref == image_id:
+                        stamp.unlink()
+                    return inspect(ref, stop=stop)
+
+                with mock.patch.object(self.docker, "image_inspect", side_effect=missing):
+                    self.assertEqual(self.gc(), {"eligible": 0, "removed": 0})
+                self.assertFalse(stamp.exists())
 
     def test_a_derived_builder_stays_while_a_key_names_it(self):
         root = imagestage.root_hash(self.site.root)
