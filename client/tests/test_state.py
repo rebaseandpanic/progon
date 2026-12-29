@@ -1007,6 +1007,22 @@ class DirectoryStateTest(unittest.TestCase):
         # The log of the earlier run is gone with its generation; the file the run did not write stays as it was.
         self.assertEqual(tree(target), {"mutants.out/outcomes.json": b"rewritten\n", "cache.json": CACHE})
 
+    def test_a_save_can_replace_an_unreadable_generation_pointer(self):
+        pointer = self.kept / "mutants.out.d" / "current"
+        read_text = Path.read_text
+
+        def denied(path, *args, **kwargs):
+            if path == pointer:
+                raise PermissionError(errno.EACCES, "permission denied", str(path))
+            return read_text(path, *args, **kwargs)
+
+        updated = {"mutants.out/outcomes.json": b'{"outcomes": ["new"]}\n'}
+        with mock.patch.object(Path, "read_text", denied):
+            self.assertEqual(self.save_tree(updated), ["mutants.out/"])
+        target = self.directory / "restored"
+        self.assertEqual(state.restore(self.kept, ["mutants.out/"], target), ["mutants.out/"])
+        self.assertEqual(tree(target), updated)
+
     def test_the_previous_generation_stays_for_a_reader_and_the_one_before_it_goes(self):
         first = generation(self.kept)
         self.save_tree({"mutants.out/outcomes.json": b"second\n"})
