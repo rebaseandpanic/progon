@@ -1,5 +1,6 @@
 """Image preparation (protocol §5): intent before native work, the flock held to the terminal record, recovery."""
 
+import contextlib
 import fcntl
 import io
 import json
@@ -780,9 +781,21 @@ class AdmissionEvictionTest(unittest.TestCase):
         self.room(preparation.DISK_FLOOR_BYTES).require("docker", str(self.root))
 
     def test_an_ordinary_pull_short_of_room_evicts_and_goes_on_in_the_same_call(self):
-        self.key(1, 2 * GIB)
+        from progon_server import imagedisk
+
+        self.key(1, GIB)
         self.native.free_bytes = self.required - GIB
-        result = preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)
+        disk_free = self.native.disk_free
+
+        def free_on_root(path):
+            self.assertEqual(Path(path), self.root)
+            return disk_free(path)
+
+        with mock.patch.object(self.native, "disk_free", side_effect=free_on_root), \
+                mock.patch.object(imagedisk, "evictable", wraps=imagedisk.evictable) as inventory:
+            result = preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)
+        self.assertEqual(disk_free(self.root), self.required)
+        inventory.assert_not_called()
         self.assertEqual(self.keys(), [])
         self.assertEqual(len(self.native.pulls), 1)
         self.assertEqual(ids(result), {"image_id": image_id("c"), "pulled": True})
@@ -813,6 +826,34 @@ class AdmissionEvictionTest(unittest.TestCase):
         for lock in ("evict.lock", "ledger.lock"):
             with imagestore.attempt(self.bound.path / lock, shared=False) as entered:
                 self.assertTrue(entered)
+
+    def test_an_ordinary_pull_can_finish_removals_after_a_slow_eviction_lock_wait(self):
+        from progon_server import imagedisk
+
+        self.key(1, GIB)
+        self.key(2, GIB)
+        self.native.free_bytes = self.required - 2 * GIB
+        now = 0.0
+        lock, inventory = imagestore.Store.evict_lock, self.docker.image_disk_usage
+
+        @contextlib.contextmanager
+        def slow_lock(bound, shared, **options):
+            nonlocal now
+            with lock(bound, shared, **options):
+                now += imagedisk.EVICTION_SECONDS - 1
+                yield
+
+        def discovery(stop=None):
+            nonlocal now
+            now += 0.75
+            imagestore.check_stop(stop)
+            return inventory()
+
+        with mock.patch("time.monotonic", lambda: now), mock.patch.object(imagestore.Store, "evict_lock", slow_lock), \
+                mock.patch.object(self.docker, "image_disk_usage", side_effect=discovery):
+            result = preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)
+        self.assertEqual(ids(result), {"image_id": image_id("c"), "pulled": True})
+        self.assertEqual(self.keys(), [])
 
     def test_an_ordinary_pull_records_partial_eviction_before_docker_discovery_fails(self):
         from progon_server import imageoci
@@ -900,6 +941,31 @@ class AdmissionEvictionTest(unittest.TestCase):
         self.assertEqual(raised.exception.code, "insufficient_disk")
         self.assertEqual(raised.exception.details, {"available_bytes": self.required - GIB // 2,
                                                     "required_bytes": self.required, "evictable_bytes": 0})
+
+    def test_an_ordinary_step_reports_remaining_capacity_after_partial_eviction(self):
+        from progon_server import imagedisk
+
+        self.key(1, GIB)
+        kept = self.key(2, GIB)
+        self.neighbour(GIB)
+        peer = self.root / "other-root"
+        self.diskledger.claim(self.bound.path, peer, "f" * 32, os.stat(self.root).st_dev, GIB)
+        config_file = self.root / "server.toml"
+        config_file.write_text("docker_image_dir = %s\n%s" % (json.dumps(str(self.root)), config_file.read_text()))
+        reported = self.root / "reported-images"
+        self.docker.info["DockerRootDir"] = str(reported)
+        device = imagedisk.device
+
+        def image_device(path):
+            return device(self.root) + 1 if Path(path) == reported else device(path)
+
+        with mock.patch.object(imagedisk, "device", side_effect=image_device), self.assertRaises(BrokerError) as caught:
+            self.admit(self.required - 2 * GIB)
+
+        self.assertEqual(caught.exception.code, "insufficient_disk")
+        self.assertEqual(caught.exception.details["available_bytes"], self.required - GIB)
+        self.assertEqual(caught.exception.details["evictable_bytes"], GIB)
+        self.assertEqual(self.keys(), ["progon-image:" + kept])
 
 
 class RecoveryTest(unittest.TestCase):

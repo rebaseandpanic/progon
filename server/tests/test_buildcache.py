@@ -531,6 +531,20 @@ class AdmissionTest(unittest.TestCase):
         self.assertEqual(sorted(buildcache.read(self.root)), [image_id("8")])
         self.assertEqual(self.events()[0]["details"], {"removed": 2, "kept": 0, "freed_bytes": 2 * GIB})
 
+    def test_a_pull_under_the_preparation_lock_reclaims_to_exactly_the_threshold(self):
+        configured = self.root / "configured-images"
+        configured.mkdir()
+        config = self.root / "server.toml"
+        config.write_text("docker_image_dir = %s\n%s" % (json.dumps(str(configured)), config.read_text()))
+        self.docker.info["DockerRootDir"] = "/proc"
+
+        result = preparation.pull(self.root, self.grant, "alpine:3.20", native=self.native)
+
+        self.assertTrue(result["pulled"])
+        self.assertEqual(self.native.disk_free(self.root), self.required)
+        self.assertEqual(sorted(buildcache.read(self.root)), [image_id("8")])
+        self.assertEqual(self.events()[0]["details"]["freed_bytes"], 2 * GIB)
+
     def test_a_daemon_that_does_not_answer_its_info_leaves_a_step_that_fits_to_go_on(self):
         self.native.free_bytes = self.required
 

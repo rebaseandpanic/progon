@@ -72,7 +72,7 @@ SUBDIRECTORIES = ("objects", "ops", "incoming", "pins", "quarantine")
 TOP_FILES = ("format", "last_use", "evictable.json", "evicted.json", "lock", "busy")  # the files of the layout
 TEMPORARY_PATTERN = re.compile(r"\.tmp-[0-9a-f]{12}")  # what follows the name of a record written whole by a rename
 INCOMING_PATTERN = re.compile(r"(?:fill|[0-9a-f]{64})\.[0-9a-f]{12}")  # a file an operation receives into
-ESTIMATE_WAIT_SECONDS = 2.0  # how long the estimate waits for the lock; then it is 0
+ESTIMATE_WAIT_SECONDS = 2.0  # shared budget for waiting for the lock and computing the estimate
 LOCK_INTERVAL = 0.05  # seconds between two tries of a held lock
 CHUNK = 1024 * 1024
 RECORD_LIMIT = 64 * 1024  # bytes of an operation record read at most
@@ -333,10 +333,11 @@ def has(ctx, sha, path=None):
         raise _unavailable(found, exc) from None
 
 
-def reader(ctx, name, sha, size, path=None):
+def reader(ctx, name, sha, size, path=None, *, stop=imagestore.never):
     """The content `sha` of `size` bytes for operation `name`, to be read once, forward (Reader). One that is not
     there is `source_missing`; one that is not a regular file of that size moves to `quarantine/` and is
     `source_missing` too. `path`: the store as `usable` gave it to the caller's pass, else it is checked now."""
+    imagestore.check_stop(stop)
     path = _for_change(ctx, path)  # a content that is not what it should be moves to quarantine/
     _require_name(name)
     try:
@@ -354,21 +355,23 @@ def reader(ctx, name, sha, size, path=None):
         raise _unavailable(path, exc) from None
     if not stat.S_ISREG(info.st_mode) or info.st_size != size:
         os.close(fd)
-        with _guard(path), _locked(ctx, path):
+        with _guard(path), _locked(ctx, path, stop=stop):
             _quarantine(ctx, path, name, sha, info)
         raise _missing(sha)
-    return Reader(ctx, path, name, sha, fd, info)
+    return Reader(ctx, path, name, sha, fd, info, stop)
 
 
 class Reader:
     """A content read with its sha256 counted: `read(n)` as a file's; `verify()` once it is read whole moves a content
     whose bytes did not match to `quarantine/` (`source_missing`). `close()` in any case."""
 
-    def __init__(self, ctx, path, name, sha, fd, info):
+    def __init__(self, ctx, path, name, sha, fd, info, stop):
         self.ctx, self.path, self.name, self.sha, self.fd, self.info = ctx, path, name, sha, fd, info
         self.digest = hashlib.sha256()
+        self.stop = stop
 
     def read(self, size):
+        imagestore.check_stop(self.stop)
         try:
             chunk = os.read(self.fd, size)
         except OSError as exc:
@@ -377,8 +380,9 @@ class Reader:
         return chunk
 
     def verify(self):
+        imagestore.check_stop(self.stop)
         if self.digest.hexdigest() != self.sha:
-            with _guard(self.path), _locked(self.ctx, self.path):
+            with _guard(self.path), _locked(self.ctx, self.path, stop=self.stop):
                 _quarantine(self.ctx, self.path, self.name, self.sha, self.info)
             raise _missing(self.sha)
 
@@ -497,22 +501,30 @@ def op_name(root, gid, op):
     return "%s-%s-%s" % (root_hash(root), gid, op)
 
 
-def op_begin(ctx, root, gid, op, kind, marker_path, grant_path, pid=None, start_ticks=None):
+def op_begin(ctx, root, gid, op, kind, marker_path, grant_path, pid=None, start_ticks=None, *, provisional=False,
+             stop=imagestore.never):
     """Write the record of a new operation, active, and note a use of the store; returns its name. An operation of
     that name already there is `source_stale`."""
     if kind not in KINDS:
         raise ValueError("not an operation kind: %r" % (kind,))
     name = op_name(root, gid, op)
     path = usable(ctx)
-    with _guard(path), _locked(ctx, path):
-        _drop_dead_pins(ctx, path)
+    def checkpoint():
+        imagestore.check_stop(stop)
+
+    with _guard(path), _locked(ctx, path, stop=stop):
+        _drop_dead_pins(ctx, path, checkpoint if stop is not imagestore.never else imagestore.never)
         target = _op_path(path, name)
         if os.path.lexists(target):
             raise _stale(name)
-        store.write_json(target, {
+        record = {
             "grant_id": gid, "root": str(Path(root).resolve()), "op": op, "kind": kind, "state": ACTIVE,
             "marker_path": str(marker_path), "grant_path": str(grant_path), "pid": pid,
-            "start_ticks": None if start_ticks is None else str(start_ticks)})
+            "start_ticks": None if start_ticks is None else str(start_ticks)}
+        if provisional:
+            record.update(asker_pid=os.getpid(), asker_start_ticks=_ticks(ctx, os.getpid()))
+        checkpoint()
+        store.write_json(target, record)
         _touch_last_use(ctx, path)
     return name
 
@@ -537,13 +549,13 @@ def grant_ops(ctx, root, gid):
     return found
 
 
-def op_unwritten(ctx, name, op, pid):
+def op_unwritten(ctx, name, op, pid, *, stop=imagestore.never):
     """`source_stale` unless operation `name` is active, is `op` and has no other living writer than `pid`: one
     process at a time receives into an operation, whose reservations go by its name. The caller holds the grant lock
     until its own `op_writer`, so no other writer comes between. Returns whether the record names a writer already:
     one that ended, whose operation the caller takes over (`taking_over`)."""
     path = usable(ctx)
-    with _guard(path), _locked(ctx, path, recover=False):
+    with _guard(path), _locked(ctx, path, recover=False, stop=stop):
         _check_op(path, name, op)
         found = _read_op(path, name)
         if found.get("pid") != pid and writer_may_live(ctx, found.get("pid"), found.get("start_ticks")):
@@ -567,21 +579,22 @@ def taking_over(op):
         _taken.op = before
 
 
-def op_writer(ctx, name, op, pid, start_ticks):
+def op_writer(ctx, name, op, pid, start_ticks, *, stop=imagestore.never):
     """Record `pid`, started at `start_ticks`, as the writer of operation `name`, which must be active and `op`."""
     path = usable(ctx)
-    with _guard(path), _locked(ctx, path):
+    with _guard(path), _locked(ctx, path, stop=stop):
         _check_op(path, name, op)
         found = _read_op(path, name)
+        imagestore.check_stop(stop)
         store.write_json(_op_path(path, name),
                          dict(found, pid=pid, start_ticks=None if start_ticks is None else str(start_ticks)))
 
 
-def fill_begin(ctx, root, gid, op, marker_path, grant_path, pid, start_ticks):
+def fill_begin(ctx, root, gid, op, marker_path, grant_path, pid, start_ticks, *, stop=imagestore.never):
     """Begin the fill of one `upload` (operation `op`, kind `fill`, written by `pid`): its record and its `incoming/`
     directory. Returns its name."""
-    name = op_begin(ctx, root, gid, op, "fill", marker_path, grant_path, pid=pid, start_ticks=start_ticks)
-    incoming_begin(ctx, name, op)
+    name = op_begin(ctx, root, gid, op, "fill", marker_path, grant_path, pid=pid, start_ticks=start_ticks, stop=stop)
+    incoming_begin(ctx, name, op, stop=stop)
     return name
 
 
@@ -650,9 +663,29 @@ def op_tombstone(ctx, name):
     """Mark operation `name` a tombstone: no change of the store goes through for it any more."""
     path = usable(ctx)
     with _guard(path), _locked(ctx, path):
-        found = _read_op(path, name)
-        if isinstance(found, dict) and found.get("state") != TOMBSTONE:
-            store.write_json(_op_path(path, name), dict(found, state=TOMBSTONE))
+        _tombstone(path, name)
+
+
+def _tombstone(path, name):
+    found = _read_op(path, name)
+    if isinstance(found, dict) and found.get("state") != TOMBSTONE:
+        store.write_json(_op_path(path, name), dict(found, state=TOMBSTONE))
+
+
+def abandon_ask(ctx, name, stop):
+    """Undo an unpublished ask under one lock, leaving its record if cleanup has to stop."""
+    path = usable(ctx)
+
+    def checkpoint():
+        imagestore.check_stop(stop)
+
+    with _guard(path), _locked(ctx, path, recover=False, stop=stop):
+        checkpoint()
+        _tombstone(path, name)
+        _recover_busy(ctx, path, checkpoint)
+        _unpin(ctx, path, name, checkpoint)
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(_op_path(path, name))
 
 
 def op_remove(ctx, name):
@@ -663,10 +696,10 @@ def op_remove(ctx, name):
             os.unlink(_op_path(path, name))
 
 
-def incoming_begin(ctx, name, op):
+def incoming_begin(ctx, name, op, *, stop=imagestore.never):
     """Make `incoming/<name>/`, where operation `name` receives contents; it must be active and `op`."""
     path = usable(ctx)
-    with _guard(path), _locked(ctx, path):
+    with _guard(path), _locked(ctx, path, stop=stop):
         _check_op(path, name, op)
         store.make_private_dirs(path / "incoming")
         store.make_private_dir(path / "incoming" / name, exist_ok=True)
@@ -759,8 +792,14 @@ def _dead(ctx, record):
     if record.get("kind") == "ask":
         grant_path = record.get("grant_path")
         grant = imagestore.read_json(grant_path) if isinstance(grant_path, str) else None
-        if isinstance(grant, dict) and _grant_over(ctx, grant):
-            return True
+        if isinstance(grant, dict):
+            if _grant_over(ctx, grant):
+                return True
+            asker = record.get("asker_pid")
+            current = grant.get("source_op")
+            published = isinstance(current, dict) and current.get("id") == record["op"]
+            if asker is not None and not published and not writer_may_live(ctx, asker, record.get("asker_start_ticks")):
+                return True
     return False
 
 
@@ -810,7 +849,7 @@ def _grant_over(ctx, grant):
 
 def _drop_dead_pins(ctx, path, checkpoint=imagestore.never):
     """Under the lock: remove the pins of every dead operation, and those no record names."""
-    for name in _names(path / "pins"):
+    for name in _names(path / "pins", checkpoint):
         checkpoint()
         if NAME_PATTERN.fullmatch(name) is None:
             continue
@@ -976,7 +1015,7 @@ def _unpin(ctx, path, name, checkpoint=imagestore.never):
     # `busy`, so a change that dies meanwhile leaves none and the next reader counts it again.
     value = _forget_estimate(ctx, path)
     freed_bytes = freed_inodes = 0
-    for sha in _names(directory):
+    for sha in _names(directory, checkpoint):
         checkpoint()
         try:
             os.unlink(directory / sha)
@@ -1020,17 +1059,27 @@ def _pinned_by(pin_dir, sha, info):
 
 def estimate(ctx, fs):
     """What eviction of the store may free on filesystem `fs`: Estimate(bytes, inodes) of the contents no pin holds,
-    after the pins of dead operations are removed. 0 for another filesystem, an absent or unusable store, a lock not
-    free within ESTIMATE_WAIT_SECONDS, or a store that cannot be read."""
+    after the pins of dead operations are removed. 0 for another filesystem, an absent or unusable store, or an
+    estimate that cannot be completed within ESTIMATE_WAIT_SECONDS."""
+    deadline = ctx.monotonic() + ESTIMATE_WAIT_SECONDS
+
+    def checkpoint():
+        if ctx.monotonic() >= deadline:
+            raise _Timeout()
+
     found = check(ctx.config, ctx.root)
     if not isinstance(found, Path):
         return NOTHING
     try:
         if ctx.device(found) != fs:
             return NOTHING
-        with _locked(ctx, found, timeout=ESTIMATE_WAIT_SECONDS):
-            _drop_dead_pins(ctx, found)
-            return _current(ctx, found)
+        with _locked(ctx, found, timeout=max(0, deadline - ctx.monotonic()), recover=False):
+            checkpoint()
+            _recover_busy(ctx, found, checkpoint)
+            _drop_dead_pins(ctx, found, checkpoint)
+            value = _current(ctx, found, checkpoint)
+            checkpoint()
+            return value
     except (_Timeout, _Gone, OSError, ProgonError):
         return NOTHING
 
@@ -1357,11 +1406,11 @@ def recount(ctx):
 def _objects(path, checkpoint=imagestore.never):
     """(sha, lstat) of every content in `objects/`."""
     objects = path / "objects"
-    for prefix in _names(objects):
+    for prefix in _names(objects, checkpoint):
         checkpoint()
         if len(prefix) != 2:
             continue
-        for sha in _names(objects / prefix):
+        for sha in _names(objects / prefix, checkpoint):
             checkpoint()
             if SHA_PATTERN.fullmatch(sha) is None or sha[:2] != prefix:
                 continue
@@ -1476,6 +1525,7 @@ def _locked(ctx, path, timeout=None, recover=True, stop=imagestore.never, identi
     reason `stop()` gives before a wait ends it (imagestore.Stopped). Yields the locked directory's descriptor."""
     key = str(path)
     held = _held_paths()
+    imagestore.check_stop(stop)
     if key in held:
         if identity is not None and not os.path.samestat(identity, os.fstat(held[key])):
             raise _Gone()
@@ -1484,8 +1534,11 @@ def _locked(ctx, path, timeout=None, recover=True, stop=imagestore.never, identi
     with _acquire(ctx, path, timeout, stop, identity) as directory:
         held[key] = directory
         try:
+            imagestore.check_stop(stop)
             if recover:
-                _recover_busy(ctx, path)
+                checkpoint = imagestore.never if stop is imagestore.never else lambda: imagestore.check_stop(stop)
+                _recover_busy(ctx, path, checkpoint)
+                imagestore.check_stop(stop)
             yield directory
         finally:
             del held[key]
@@ -1600,9 +1653,16 @@ def _read_small(path, limit):
         os.close(fd)
 
 
-def _names(directory):
+def _names(directory, checkpoint=imagestore.never):
     try:
-        return sorted(os.listdir(directory))
+        if checkpoint is imagestore.never:
+            return sorted(os.listdir(directory))
+        names = []
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                checkpoint()
+                names.append(entry.name)
+        return sorted(names)
     except (FileNotFoundError, NotADirectoryError):
         return []
 

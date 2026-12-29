@@ -18,6 +18,7 @@ import tarfile
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from unittest import mock
 
 from progon_server import config, diskledger, imagestore, repotree, runs, sourceops, sourceroom, sourcestore, store
@@ -663,6 +664,40 @@ class AskAndPutTest(SourceOpsCase):
         self.nothing_begun()
         self.assertEqual(self.pins(), [])
 
+    def test_archive_fallback_does_not_wait_for_deferred_pin_cleanup(self):
+        entries = [("kept.txt", "file", b"kept\n")]
+        self.warm(entries)
+        self.site.control_time()
+        limit = self.site.clock.now + 10
+        real_pin = sourceroom.pin_promised
+        with contextlib.ExitStack() as held:
+            blocker = None
+
+            def interrupted(*args, **kwargs):
+                nonlocal blocker
+                real_pin(*args, **kwargs)
+                blocker = held.enter_context((self.site.source_store / "lock").open("rb"))
+                fcntl.flock(blocker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                raise sourceroom.Refused("ledger")
+
+            def release_on_overrun(now):
+                if now >= limit:
+                    blocker.close()
+
+            self.site.on_sleep = release_on_overrun
+            with mock.patch.object(sourceroom, "pin_promised", side_effect=interrupted):
+                answer = self.asked(entries)
+
+            self.assertEqual((answer["action"], answer["reason"]), ("archive", "ledger"))
+            self.assertFalse(blocker.closed)
+            self.assertNotIn("op", answer)
+            self.assertEqual(self.links(self.site.source_store, sha(b"kept\n")), 2)
+
+        self.site.ticks[os.getpid()] = None  # the refused request process exited
+        self.site.ok(self.site.call("gc"))
+        self.nothing_begun()
+        self.assertEqual(self.links(self.site.source_store, sha(b"kept\n")), 1)
+
     def test_a_content_of_need_that_was_not_sent_is_missing_with_its_hash(self):
         first, second = b"sent\n", b"not sent\n"
         answer = self.asked([("one.txt", "file", first), ("two.txt", "file", second)])
@@ -1190,6 +1225,33 @@ class PublishTest(SourceOpsCase):
         again = self.site.ok(self.publish(BASE + [("more.txt", "file", main)], [main]))  # all held, one offered
         self.assertEqual((again["action"], again["sent_files"]), ("published", 0))
 
+    def test_a_warm_copy_on_a_separate_filesystem_stops_at_its_deadline(self):
+        self.site.use_devices({self.site.root: 1, self.site.source_store: 2})
+        previous = [("previous.txt", "file", b"earlier\n")]
+        self.send(previous)
+        data = b"x" * (2 * MIB)
+        entries = [("cached.bin", "file", data)]
+        self.warm(entries)
+        cached = self.obj(sha(data)).stat()
+        read = os.read
+        chunks = []
+
+        def delayed_read(fd, size):
+            block = read(fd, size)
+            if os.path.samestat(os.fstat(fd), cached):
+                chunks.append(len(block))
+                if len(chunks) == 1:
+                    self.site.clock.advance(sourceops.PUT_SECONDS)
+            return block
+
+        with mock.patch("os.read", delayed_read):
+            code, document, _ = self.publish(entries)
+        error = document["error"]
+        self.assertEqual((code, error["code"], error["details"]["reason"]),
+                         (12, "source_store_unavailable", "timeout"))
+        self.assertEqual(chunks, [MIB])
+        self.assertEqual(published_tree(self.repo()), published(previous))
+
     def test_what_the_offer_leaves_lacking_is_asked_for_and_the_put_counts_both(self):
         self.warm(BASE)
         other = b"a new file\n"
@@ -1313,6 +1375,147 @@ class PublishTest(SourceOpsCase):
 
 
 class ActivationTest(SourceOpsCase):
+
+    def test_release_signals_an_ask_while_it_holds_the_grant_lock(self):
+        reserving, release_waiting = Event(), Event()
+        reserve = sourceroom.reserve_write
+        grant_lock = store.grant_lock
+        entries = [("a.txt", "file", b"a\n")]
+
+        def reserve_after_release(*args, **kwargs):
+            reserving.set()
+            self.assertTrue(release_waiting.wait(5))
+            return reserve(*args, **kwargs)
+
+        def release_lock(*args, **kwargs):
+            release_waiting.set()
+            return grant_lock(*args, **kwargs)
+
+        with mock.patch.object(sourceroom, "reserve_write", side_effect=reserve_after_release), \
+                ThreadPoolExecutor(max_workers=2) as commands:
+            ask = commands.submit(self.ask, entries)
+            self.assertTrue(reserving.wait(5))
+            with mock.patch.object(store, "grant_lock", side_effect=release_lock):
+                release = commands.submit(self.site.call, "release", *self.site.cred(self.grant))
+                code, document, _ = ask.result(timeout=5)
+                self.assertEqual((code, (document.get("error") or {}).get("code")), (4, "grant_released"))
+                self.assertEqual(self.site.ok(release.result(timeout=5))["state"], "released")
+        self.nothing_begun()
+
+    def test_a_paused_pipe_stops_before_the_peer_closes_it(self):
+        body = manifest([("a.txt", "file", b"a\n")])
+        for reason, expected in (("deadline", (12, "source_store_unavailable")), ("release", (4, "grant_released"))):
+            with self.subTest(reason=reason):
+                self.setUp()
+                waiting = Event()
+
+                class PausedPipe(io.FileIO):
+                    first_read = True
+
+                    def readinto(self, buffer):
+                        if not self.first_read:
+                            waiting.set()
+                        self.first_read = False
+                        return super().readinto(buffer)
+
+                read_fd, write_fd = os.pipe()
+                with PausedPipe(read_fd, "rb") as reader, ThreadPoolExecutor(max_workers=1) as peer:
+                    with io.FileIO(write_fd, "wb") as writer:
+                        writer.write(self.grant["token"].encode() + b"\n" + body[:5])
+                        future = peer.submit(self.site.call, "source-ask", "--grant", self.grant["grant_id"],
+                                             "--token-stdin", stdin=reader)
+                        self.assertTrue(waiting.wait(5))
+                        if reason == "deadline":
+                            self.site.clock.advance(sourceops.ASK_SECONDS + 1)
+                        else:
+                            self.site.ok(self.site.call("release", *self.site.cred(self.grant)))
+                        code, document, _ = future.result(timeout=5)
+                self.assertEqual((code, document["error"]["code"]), expected)
+                self.nothing_begun()
+
+    def test_an_archive_upload_reads_the_gzip_header_across_pipe_fragments(self):
+        body = make_tar([("a.txt", "file", b"from a pipe\n")])
+        paused = Event()
+
+        class FragmentedPipe(io.FileIO):
+            def readinto(self, buffer):
+                length = super().readinto(buffer)
+                if length is None:
+                    paused.set()
+                return length
+
+        read_fd, write_fd = os.pipe()
+        with FragmentedPipe(read_fd, "rb") as reader, ThreadPoolExecutor(max_workers=1) as peer:
+            with io.FileIO(write_fd, "wb") as writer:
+                writer.write(self.grant["token"].encode() + b"\n" + body[:1])
+                future = peer.submit(self.site.call, "upload", "--grant", self.grant["grant_id"], "--token-stdin",
+                                     stdin=reader)
+                self.assertTrue(paused.wait(5))
+                writer.write(body[1:])
+            self.site.ok(future.result(timeout=5))
+
+        self.assertEqual((self.repo() / "a.txt").read_bytes(), b"from a pipe\n")
+
+    def test_a_pipe_keeps_the_manifest_and_archive_buffered_after_the_token(self):
+        data = b"contents\n"
+        body = manifest([("a.txt", "file", data)]) + contents_tar([data])
+        read_fd, write_fd = os.pipe()
+        with io.FileIO(read_fd, "rb") as reader:
+            with io.FileIO(write_fd, "wb") as writer:
+                writer.write(self.grant["token"].encode() + b"\n" + body)
+            answer = self.site.ok(self.site.call("source-ask", "--grant", self.grant["grant_id"], "--token-stdin",
+                                                 "--publish", stdin=reader))
+        self.assertEqual(answer["action"], "published")
+        self.assertEqual((self.repo() / "a.txt").read_bytes(), data)
+
+    def test_a_transfer_line_respects_its_bound_then_preserves_the_next_bytes(self):
+        data = b"first\nsecond"
+        read_fd, write_fd = os.pipe()
+        with io.open(read_fd, "rb") as pipe, io.BytesIO(data) as memory:
+            with io.FileIO(write_fd, "wb") as writer:
+                writer.write(data)
+            for label, stream in (("pipe", pipe), ("memory", memory)):
+                with self.subTest(stream=label), sourceops.TransferInput(stream, imagestore.never) as transfer:
+                    if label == "pipe":
+                        self.assertFalse(os.get_blocking(pipe.fileno()))
+                    self.assertEqual(transfer.readline(0), b"")
+                    self.assertEqual(transfer.readline(3), b"fir")
+                    self.assertEqual(transfer.readline(), b"st\n")
+                    self.assertEqual(transfer.readline(20), b"second")
+                    self.assertEqual(transfer.readline(), b"")
+            self.assertTrue(os.get_blocking(pipe.fileno()))
+
+    def test_a_transfer_deadline_stops_the_source_store_lock_wait(self):
+        data = b"a\n"
+        entries = [("a.txt", "file", data)]
+        cases = (("source-put", "op_unwritten", sourceops.PUT_SECONDS, "source_store_unavailable"),
+                 ("source-put", "op_writer", sourceops.PUT_SECONDS, "source_store_unavailable"),
+                 ("upload", "fill_begin", runs.UPLOAD_SECONDS, "upload_timeout"))
+        for command, operation, seconds, expected in cases:
+            with self.subTest(command=command, operation=operation):
+                self.setUp()
+                answer = self.asked(entries)
+                original = getattr(sourcestore, operation)
+
+                def expired(*args, **kwargs):
+                    with (self.site.source_store / "lock").open("rb") as holder:
+                        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        self.site.clock.advance(seconds)
+                        return original(*args, **kwargs)
+
+                def unexpected_wait(now):
+                    self.fail("the transfer waited for the source store lock after its deadline")
+
+                self.site.on_sleep = unexpected_wait
+                with mock.patch.object(sourcestore, operation, side_effect=expired) as entering:
+                    if command == "source-put":
+                        code, document, _ = self.put(answer["op"], [data])
+                    else:
+                        code, document, _ = self.upload_tree(entries)
+
+                entering.assert_called_once()
+                self.assertEqual((code, document.get("error", {}).get("code")), (12, expected), document)
+                self.assertIsNone(self.record().get("uploaded"))
 
     def test_an_input_that_began_in_time_is_taken_past_the_old_deadline(self):
         seconds = config.load(self.site.root).activation_seconds
@@ -1513,23 +1716,34 @@ class ReplacementTest(SourceOpsCase):
                 self.assertEqual(self.record()["uploaded"]["via"], "source_store")
                 self.assert_a_published()
 
-    def test_an_upload_deadline_after_the_rename_keeps_the_existing_sources(self):
+    def test_a_transfer_deadline_after_the_rename_keeps_the_existing_sources(self):
         real = os.rename
-        prior = published_tree(self.repo())
-        record = self.record()["uploaded"]
+        cases = (("upload", runs.UPLOAD_SECONDS, "upload_timeout"),
+                 ("source-put", sourceops.PUT_SECONDS, "source_store_unavailable"))
+        for command, seconds, expected in cases:
+            with self.subTest(command=command):
+                self.setUp()
+                prior = published_tree(self.repo())
+                record = self.record()["uploaded"]
+                if command == "source-put":
+                    answer = self.asked(self.B)
+                    data = payloads(self.B)
 
-        def rename(source, target, *args, **kwargs):
-            real(source, target, *args, **kwargs)
-            if Path(source).name.startswith(".upload-") and Path(target) == self.repo():
-                self.site.clock.advance(900)
+                def rename(source, target, *args, **kwargs):
+                    real(source, target, *args, **kwargs)
+                    if Path(target) == self.repo() and not Path(source).name.startswith(".repo-old-"):
+                        self.site.clock.advance(seconds)
 
-        with mock.patch.object(os, "rename", side_effect=rename):
-            code, document, _ = self.upload_tree(self.B)
+                with mock.patch.object(os, "rename", side_effect=rename):
+                    if command == "source-put":
+                        code, document, _ = self.put(answer["op"], [data[digest] for digest in answer["need"]])
+                    else:
+                        code, document, _ = self.upload_tree(self.B)
 
-        self.assertEqual((code, document.get("error", {}).get("code")), (12, "upload_timeout"), document)
-        self.assertEqual(published_tree(self.repo()), prior)
-        self.assertEqual(self.record()["uploaded"], record)
-        self.assertEqual(self.leftovers(), [])
+                self.assertEqual((code, document.get("error", {}).get("code")), (12, expected), document)
+                self.assertEqual(published_tree(self.repo()), prior)
+                self.assertEqual(self.record()["uploaded"], record)
+                self.assertEqual(self.leftovers(), [])
 
     def test_a_process_lost_between_the_renames_is_settled_by_the_next_command(self):
         for command in ("source-ask", "upload", "start"):
@@ -2538,6 +2752,40 @@ class StoreChangedMidPassTest(SourceOpsCase):
 
     def objects_held(self):
         return [name for _, _, names in os.walk(self.site.source_store / "objects") for name in names]
+
+    def test_a_put_stops_while_waiting_for_its_next_write_reservation(self):
+        first, second = b"one\n", b"two\n"
+        answer = self.asked([("one.txt", "file", first), ("two.txt", "file", second)])
+        real_receive = sourcestore.receive
+        bound = imagestore.Store(self.site.image_store, self.site.docker.info["ID"])
+        waits = []
+
+        with contextlib.ExitStack() as blocker:
+            def receive(ctx, name, op, digest, *args, **kwargs):
+                result = real_receive(ctx, name, op, digest, *args, **kwargs)
+                if digest == sha(first):
+                    blocker.enter_context(bound.ledger_lock())
+                return result
+
+            def wait(_):
+                waits.append(True)
+                if len(waits) == 1:
+                    self.site.clock.advance(sourceops.PUT_SECONDS)
+                else:
+                    blocker.close()
+
+            self.site.on_sleep = wait
+            with mock.patch.object(sourceops, "RECEIVE_PORTION_INODES", 1), \
+                    mock.patch.object(sourcestore, "receive", receive):
+                code, document, _ = self.put(answer["op"], [first, second])
+
+        error = document["error"]
+        self.assertEqual((code, error["code"], error["details"]["reason"]),
+                         (12, "source_store_unavailable", "timeout"))
+        self.assertTrue(waits)
+        self.assertTrue(self.obj(sha(first)).exists())
+        self.assertFalse(self.obj(sha(second)).exists())
+        self.assertFalse(self.repo().exists())
 
     def test_a_put_stops_at_the_next_content_once_the_store_changed(self):
         files = [b"one\n", b"two\n", b"three\n"]

@@ -473,6 +473,56 @@ class UploadEntryTest(SourceRoomCase):
     def images(self):
         return sorted(tag for tag in self.site.docker.images if tag.startswith("progon-image:"))
 
+    def test_release_stops_eviction_after_an_archive_write_runs_out_of_space(self):
+        for backing in ("source", "image"):
+            with self.subTest(backing=backing):
+                self.prepare()
+                site = self.site
+                contents = self.contents(site, 1) if backing == "source" else []
+                tags = [self.key(1, MIB)]
+                grant = site.grant(key="mine", disk="2")
+                write, scandir, listdir = os.write, os.scandir, os.listdir
+                refused = stopped = False
+
+                def write_full(fd, data):
+                    nonlocal refused
+                    if not refused and os.readlink("/proc/self/fd/%d" % fd).endswith("/main.py"):
+                        refused = True
+                        raise OSError(errno.ENOSPC, "injected")
+                    return write(fd, data)
+
+                def signal():
+                    nonlocal stopped
+                    stopped = True
+                    store.close_grant(site.root, grant["grant_id"])
+                    site.clock.advance(1)
+
+                def source_entries(read, directory):
+                    if refused and backing == "source" and not isinstance(directory, int) \
+                            and Path(directory).resolve() == self.path / "objects":
+                        signal()
+                    return read(directory)
+
+                def inventory(stop=None):
+                    if refused and backing == "image":
+                        signal()
+                    if stop is not None:
+                        imagestore.check_stop(stop)
+                    return image_usage()
+
+                image_usage = site.docker.image_disk_usage
+                with mock.patch("os.write", write_full), \
+                        mock.patch("os.scandir", lambda path: source_entries(scandir, path)), \
+                        mock.patch("os.listdir", lambda path: source_entries(listdir, path)), \
+                        mock.patch.object(site.docker, "image_disk_usage", inventory):
+                    code, response, _ = self.upload(site, grant)
+
+                self.assertTrue(refused)
+                self.assertTrue(stopped)
+                self.assertEqual((code, response["error"]["code"]), (4, "grant_released"))
+                self.assertEqual(self.present(self.path, contents), contents)
+                self.assertEqual(self.images(), tags)
+
     def test_upload_stops_during_docker_eviction_when_the_call_expires_or_the_grant_closes(self):
         cases = (("deadline", "daemon_info", False), ("deadline", "image_disk_usage", False),
                  ("release", "image_disk_usage", False), ("release", "image_disk_usage", True))
@@ -784,11 +834,18 @@ class PreparationEvictionTest(unittest.TestCase):
         for image_store in ("bound", "absent", "not bound"):
             with self.subTest(image_store=image_store):
                 root, grant, native, docker, path, shas = self.make(image_store)
+                if image_store == "bound":
+                    gid = grant["grant_id"]
+                    store.open_path(root, gid).touch()
+                    ledger = root / "image-store"
+                    diskledger.ensure_directories(ledger)
+                    diskledger.source_claim(ledger, root, gid, os.stat(root).st_dev, 2 * MIB, 0)
                 preparation.pull(root, grant, "alpine:3.20", native=native)
                 self.assertEqual(len(native.pulls), 1)
                 left = [digest for digest in shas if os.path.lexists(path / "objects" / digest[:2] / digest)]
                 self.assertEqual(len(left), 1)  # two of 1 MiB: what was short, no more
                 if image_store == "bound":  # the source store first: the image store's data is kept
+                    self.assertFalse(diskledger.source_claim_path(ledger, root, gid).exists())
                     self.assertEqual([tag for tag in docker.images if tag.startswith("progon-image:")],
                                      [imagestore.image_reference("1" * 64)])
 

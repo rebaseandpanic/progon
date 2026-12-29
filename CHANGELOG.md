@@ -694,6 +694,17 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: archive uploads recognize gzip when its header arrives in separate SSH reads. (progon-876)
+- Fixed: a slow image-store scan no longer consumes the time allowed to verify folder backing against Docker. (progon-809)
+- Fixed: OCI eviction preserves peer claim backing when the Docker image filesystem cannot be verified. (progon-808)
+- Fixed: source transfers stop copying cached files when released or out of time, including on split storage. (progon-854)
+- Fixed: authenticated release signals source transfers while they hold the grant lock. (progon-853)
+- Fixed: source asks can return archive fallback while a busy source store defers cleanup of their unused pins. (progon-852)
+- Fixed: image eviction gets a separate work budget after waiting for the eviction lock. (progon-851)
+- Fixed: source transfers stop on release or deadline expiry while a connected peer pauses its input. (progon-850)
+- Fixed: image eviction rechecks the free-space line when disk reservations change during a step. (progon-846)
+- Fixed: source-store estimate recovery now shares the lock wait budget, keeping a long recount from delaying disk admission on other roots. (progon-841)
+- When older and newer server roots share a Docker daemon, an older root can admit a grant during one image removal and leave its image step short of disk. To reduce the risk during heavy eviction, see [Upgrading server roots that share Docker](server/docs/install.md#7-upgrade). (progon-840)
 - Fixed: deferred image cleanup saves shared image ancestry before untagging so GC can recover it after an interruption. (progon-858)
 - Fixed: slow Docker image eviction leaves the disk ledger available, and an upload stops evicting when its grant is released or its server deadline passes. (progon-838)
 - Fixed: source transfers stop evicting on grant release or expiry of their server deadline. A busy source store no longer blocks the disk ledger while a source request tries to pin cached files. (progon-838)
