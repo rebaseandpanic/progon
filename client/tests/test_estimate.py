@@ -801,6 +801,52 @@ class PlanTest(unittest.TestCase):
 
         self.assertEqual([work["weight"] for work in plan.works], [1, 1])
 
+    def test_stryker_auto_caps_refinement_by_the_number_of_selected_lines(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 6)
+        previous = self.stryker_history("previous", source, ["Killed"] * 6, 900)
+        report = model.read_report(previous / "report.json")
+        for mutant, line in zip(report["mutation"]["mutants"], (2, 3, 4, 4, 4, 4)):
+            mutant["location"] = {"start": {"line": line}, "end": {"line": line}}
+        model.write_report(previous / "report.json", report)
+
+        plan = self.stryker_plan(source, 100, targets=["large.ts:2-4"])
+
+        weights = {part["targets"][0]: work["weight"] for part, work in zip(plan.selections, plan.works)}
+        self.assertEqual(weights, {"large.ts:2-3": 2, "large.ts:4-4": 4})
+
+    def test_stryker_plan_uses_census_without_timing_only_when_split_is_requested(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 10)
+        self.stryker_history("previous", source, ["Pending"] * 4, 0)
+
+        implicit = self.stryker_plan(source, 1800, split=None)
+        self.assertFalse(implicit.grouped)
+        self.assertEqual(implicit.works, [{"weight": 10, "basis": "file-lines"}])
+
+        for split, expected in (("auto", [2, 2]), (3, [1, 1, 2])):
+            with self.subTest(split=split):
+                plan = self.stryker_plan(source, 1800, split=split)
+                self.assertTrue(plan.grouped)
+                self.assertEqual(sorted(work["weight"] for work in plan.works), expected)
+                self.assertTrue(all(work["basis"] == "mutants" for work in plan.works))
+
+    def test_stryker_rejects_a_source_changed_between_planning_and_snapshot(self):
+        source = self.root / "large.ts"
+        source.write_text("x++;\n" * 4)
+        self.stryker_history("previous", source, ["Killed"] * 4, 80)
+        plan = self.stryker_plan(source, 1800, split=2)
+        self.assertTrue(plan.grouped)
+
+        adapter = StrykerJsAdapter()
+        self.profile.options = adapter.validate_options({}, lambda key, message: self.fail(message))
+        unchanged = dict(plan.selections[0])
+        adapter.snapshot_extras(self.profile, unchanged, self.root)
+
+        source.write_text("x--;\n" * 4)
+        with self.assertRaises(UsageError):
+            adapter.snapshot_extras(self.profile, plan.selections[0], self.root)
+
     def test_stryker_auto_requires_a_valid_remaining_budget_and_refusal_cause_for_setup(self):
         source = self.root / "large.ts"
         cases = ((1800, True), (-1, True), (1000, False))
