@@ -1242,6 +1242,34 @@ class StepsTest(DiskCase):
         self.assertEqual(room.take()["count"], 1)
         self.assertIn(backing, imageoci.roots(self.bound))
 
+    def test_preflight_can_use_exactly_enough_local_oci_backing_without_docker(self):
+        self.key(1, 4000, 100)
+        image = Image(self.base, "backing", [b"standalone OCI layer"])
+        imageoci.add(self.bound, image.path, imageoci.root_name("ext", image.digest), sleep=quick)
+        claim = image.full_size()
+        peer, gid = self.roots[1], "b" * 32
+        self.reserve(peer, gid, STORE_FS, claim + 1000)
+        diskledger.claim(self.bound.path, peer, gid, STORE_FS, claim)
+        room = self.room(self.free(STORE_FS)() - 1000)
+
+        with mock.patch.object(self.docker, "daemon_info", side_effect=AssertionError("Docker info was consulted")):
+            room.require("store", self.bound.path, 0, publish=False)
+
+    def test_watch_does_not_count_folder_backing_before_verifying_the_docker_location(self):
+        self.key(1, 4000, 100)
+        self.context(1, 4000, 100)
+        peer, gid = self.roots[1], "b" * 32
+        self.reserve(peer, gid, STORE_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, STORE_FS, 3000)
+        have = self.free(STORE_FS)()
+        room = self.room(have - 1500)
+
+        with mock.patch.object(self.docker, "daemon_info", return_value={}):
+            watch = room.watch(imagestore.never, [("store", self.bound.path)])
+            self.assertEqual(watch(), imagedisk.DISK_FULL)
+
+        self.assertEqual(room.disk_full("app").details["required_bytes"], have + 2500)
+
     def test_preflight_and_watch_protect_another_grants_claim_after_its_backing_is_pinned(self):
         key, image = self.key(1, 3000, 100)
         self.context(1, 4000, 100)  # eligible on the image store's filesystem, not the daemon's
