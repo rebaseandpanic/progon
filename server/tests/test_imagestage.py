@@ -999,17 +999,20 @@ class SessionTest(Case):
         self.assertEqual((answer["stage_id"], answer["state"]), (stage["stage_id"], "running"))
 
     def test_a_lost_poll_heartbeat_cannot_extend_the_session_or_grant_after_a_crash(self):
-        for damaged in (False, True):
-            with self.subTest(damaged=damaged):
+        for damage in ("missing", "truncated", "invalid time"):
+            with self.subTest(damage=damage):
                 grant = self.grant()
                 self.begin(grant, {"app": "FROM scratch\n"}, "app", send=False)
                 self.site.clock.advance(40)
                 self.assertEqual(self.poll(grant)["state"], "running")
                 latest = store.image_heartbeat_path(self.site.root, grant["grant_id"])
-                if damaged:
+                if damage == "missing":
+                    latest.rename(latest.with_suffix(".lost"))
+                elif damage == "truncated":
                     latest.write_bytes(b"[")
                 else:
-                    latest.rename(latest.with_suffix(".lost"))
+                    future_deadline = store.iso(self.site.clock() + 65)
+                    latest.write_text(json.dumps([float("nan"), future_deadline]))
                 self.ticks.clear()
                 spawned = len(self.spawned)
                 self.site.clock.advance(21)

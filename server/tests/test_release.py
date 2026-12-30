@@ -5147,6 +5147,19 @@ class ImageStageCleanupTest(Case):
         self.assertEqual(self.site.docker.image_inspect(imagestore.image_reference(base))["Id"], self.seen["image"])
         self.assertEqual(self.store().read_record(base), self.seen["record"])
 
+    def test_gc_removes_a_poll_heartbeat_left_on_disk_after_release(self):
+        self.begin(self.stage_grant, CHAIN, "app", send=False)
+        self.assertEqual(self.poll(self.stage_grant)["state"], "running")
+        heartbeat = store.image_heartbeat_path(self.site.root, self.gid)
+        saved = heartbeat.read_bytes()
+        self.site.ok(self.site.call("release", *self.site.cred(self.stage_grant)))
+        self.assertFalse(heartbeat.exists())
+        heartbeat.write_bytes(saved)  # a crash may lose the unlink after the release was recorded
+
+        self.site.ok(self.site.call("gc"))
+
+        self.assertFalse(heartbeat.exists())
+
     def test_expiry_by_the_gc_pass_of_an_acquire_gives_the_guarantees_of_release(self):
         def expire():
             activation = store.epoch(self.site.stored(self.stage_grant)["activation_deadline"])
