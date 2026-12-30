@@ -817,6 +817,7 @@ credentials.
   answer comes as soon as something changed (state, `current`, `need`, the log past `N`), else after `S` seconds.
   Polling reads local stage and folder metadata without consulting Docker or acquiring image-store locks. A folder whose
   graph is cached but whose other key inputs are missing is requested when the executor finds it needs them.
+  A poll refuses an expired grant and requests detached cleanup, without renewing the grant or waiting for cleanup.
   `mode`: `resolving` (the keys and the registries), `waiting` (another stage builds the key), `building` (`step` of
   `steps`, `steps` null until known), `evicting` (a step the stage runs for the folder frees disk, of the image store's data or
   the source store's, §4 "Eviction", "Source store room";

@@ -132,9 +132,12 @@ def read_record(root, gid):
 
 # ---- the command --------------------------------------------------------------------------------------------------
 
-def _open_stage_grant(ctx, gid, token):
+def _open_stage_grant(ctx, gid, token, *, local=False):
     try:
-        grants.open_grant(ctx, gid, token)
+        if local:
+            grants.authenticate(ctx, gid, token)
+        else:
+            grants.open_grant(ctx, gid, token)
     except ProgonError as exc:
         if exc.code in ("unknown_grant", "invalid_credential"):
             raise ProgonError("invalid_credential", "invalid image stage credentials") from None
@@ -247,7 +250,7 @@ def poll(ctx, gid, token, seconds, log_offset):
         raise ProgonError("invalid_arguments", "--seconds must be 0..%d" % POLL_LIMIT, {"field": "seconds"})
     if log_offset < 0:
         raise ProgonError("invalid_arguments", "--log-offset must not be negative", {"field": "log_offset"})
-    _open_stage_grant(ctx, gid, token)
+    _open_stage_grant(ctx, gid, token, local=True)
     record = _touch(ctx, gid)
     # Polls keep the session alive even if Docker, or a store lock the executor is waiting for, is busy.
     # Folder graphs are advisory here. The executor asks for any other missing inputs via record["need"].
@@ -409,12 +412,20 @@ def forget(ctx, gid):
 
 
 def _touch(ctx, gid):
-    """The record after a heartbeat of a running stage, and an executor started again when it is gone."""
+    """The stage after a heartbeat, or a refusal of an expired grant without waiting for its Docker cleanup."""
     with grants.locked_grant(ctx, gid) as grant:
-        record = _require_record(ctx, gid)
-        if record["state"] == RUNNING:
-            _renew_session(ctx, grant, record, restart=True)
-    return record
+        if grants.is_terminal(grant):
+            raise grants.terminal_error(grant)
+        reason = grants.deadline_passed(ctx, grant)
+        if reason is None:
+            record = _require_record(ctx, gid)
+            if record["state"] == RUNNING and not store.is_closing(ctx.root, grant):
+                _renew_session(ctx, grant, record, restart=True)
+            return record
+    from . import release  # release waits for image-stage executors
+    (ctx.spawn_gc or release.spawn_gc)(ctx)
+    raise ProgonError("grant_expired", "the %s deadline of the grant passed" % reason,
+                      {"grant_id": gid, "reason": reason})
 
 
 def _session_expired(ctx, record):

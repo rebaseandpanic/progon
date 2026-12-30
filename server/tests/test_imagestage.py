@@ -973,8 +973,8 @@ class SessionTest(Case):
             self.site.clock.advance(30)
             raise ProgonError("docker_unavailable", "Docker did not answer")
 
-        with mock.patch.object(self.site.docker, "daemon_info", stalled), \
-                mock.patch.object(self.site.docker, "inspect_volume", stalled):
+        with mock.patch.multiple(self.site.docker, daemon_info=stalled, inspect_volume=stalled,
+                                 list_containers=stalled, list_networks=stalled, list_volumes=stalled):
             before = self.site.clock()
             answer = self.poll(grant, "--seconds", "1")
 
@@ -983,6 +983,20 @@ class SessionTest(Case):
         self.send(grant, "app")
         self.execute(grant)
         self.assertEqual(self.poll(grant)["state"], "succeeded")
+
+    def test_a_poll_refuses_an_expired_grant_and_dispatches_cleanup(self):
+        grant = self.grant()
+        self.begin(grant, {"app": "FROM scratch\n"}, "app", send=False)
+        heartbeat = self.record(grant)["heartbeat"]
+        self.site.clock.advance(66)
+        self.site.spawned = []
+
+        code, reply, _ = self.command(grant, "--poll")
+
+        self.assertEqual((code, reply["error"]["code"]), (4, "grant_expired"))
+        self.assertEqual(reply["error"]["details"]["reason"], "activation")
+        self.assertEqual(self.record(grant)["heartbeat"], heartbeat)
+        self.assertEqual(self.site.spawned, [self.site.root])
 
     def test_a_poll_answers_when_the_log_grows(self):
         grant = self.grant()
