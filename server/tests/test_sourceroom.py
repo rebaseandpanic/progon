@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import os
+import select
 import shutil
 import tempfile
 import threading
@@ -566,6 +567,50 @@ class UploadEntryTest(SourceRoomCase):
                 for lock in ("evict.lock", "ledger.lock"):
                     with imagestore.attempt(self.bound.path / lock, shared=False) as acquired:
                         self.assertTrue(acquired)
+
+    def test_waiting_archive_is_read_after_repeated_slow_image_eviction(self):
+        self.prepare()
+        site = self.site
+        tags = [self.key(n, MIB) for n in range(1, 10)]
+        for tag in tags:
+            self.fact[tag] = 0  # removing a tag leaves its image blocks shared
+        grant = site.grant(key="uploading", disk="2")
+        self.leave(site, FLOOR + MIB)
+
+        usage = site.docker.image_disk_usage
+        scans = 0
+
+        def delayed_usage(stop=None):
+            nonlocal scans
+            scans += 1
+            if scans % 2 == 0:  # each pass removes a tag before a slow inventory fails
+                site.clock.advance(119 if scans == 2 else 121)  # two failures reach the 240 s budget exactly
+                imagestore.check_stop(stop)
+                raise ProgonError("docker_unavailable", "inventory did not answer")
+            return usage(stop=stop)
+
+        assert_true = self.assertTrue
+
+        class ArchivePipe(io.FileIO):
+            def readinto(self, buffer):
+                with imagestore.attempt(site.image_store / "evict.lock", shared=False) as acquired:
+                    assert_true(acquired)
+                return super().readinto(buffer)
+
+        contents = b"print('archive waiting in stdin')\n"
+        read_fd, write_fd = os.pipe()
+        with ArchivePipe(read_fd, "rb") as reader:
+            with io.FileIO(write_fd, "wb") as writer:
+                writer.write(make_tar([("main.py", "file", contents)]))
+            poller = select.poll()
+            poller.register(reader, select.POLLIN)
+            self.assertEqual(poller.poll(0), [(read_fd, select.POLLIN | select.POLLHUP)])
+            with mock.patch.object(site.docker, "image_disk_usage", side_effect=delayed_usage):
+                answer = site.ok(site.call("upload", *site.cred(grant), stdin=reader))
+
+        self.assertEqual((answer["files"], answer["bytes"]), (1, len(contents)))
+        self.assertEqual((site.root / "runs" / grant["grant_id"] / "repo" / "main.py").read_bytes(), contents)
+        self.assertEqual(self.images(), tags[2:])
 
     def upload_watched(self, grant):
         """`upload` of `grant`, with what was free at the moment its first member is written into the staging
@@ -1131,7 +1176,7 @@ class ImageStepSourceTest(SourceRoomCase):
         self.assertEqual(run([40, 40], [False]), ([("ctx", "g", 7, 60, 0, "/at")], True))
 
     def test_free_up_evicts_the_store_then_the_images_while_short_and_stops_without_progress(self):
-        ctx = object()
+        ctx = SimpleNamespace(monotonic=lambda: 0)
 
         def run(free, source, image, images=True):
             measures, calls = iter(free), []
@@ -1152,6 +1197,13 @@ class ImageStepSourceTest(SourceRoomCase):
         self.assertEqual(run([(50, 10), (50, 10), (100, 10)], False, True),
                          (True, [("source", ctx, "g", 7, 50, 0), ("images", ctx, "g", 7, 100, "proj")]))
         self.assertEqual(run([(50, 10)], False, True, images=False), (False, [("source", ctx, "g", 7, 50, 0)]))
+
+    def test_free_up_reports_space_freed_before_the_image_budget_expired(self):
+        ctx = SimpleNamespace(monotonic=lambda: 0)
+        with (mock.patch.object(sourceroom, "measure", side_effect=[(50, 10), (50, 10), (100, 10)]),
+              mock.patch.object(sourceroom, "_evict_source", return_value=False),
+              mock.patch.object(sourceroom, "_evict_images", side_effect=imagestore.Stopped(imagedisk.EVICTION_TIMEOUT))):
+            self.assertIs(sourceroom.free_up(ctx, "g", 7, 100, 10), True)
 
     def test_an_image_step_short_of_room_evicts_the_store_only_on_its_filesystem_measured_at_its_path(self):
         site = self.make_site()
