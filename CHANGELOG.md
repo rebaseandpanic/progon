@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: the SSH transport sends the entire request even when a slow peer takes more than one reply poll to read it. (progon-899)
 - Fixed: text-only unittest reports retain inline results from an interrupted run after an earlier run in the same process printed its summary. (progon-884)
 - Fixed: text-only unittest reports keep a modern test's bare failure after unrelated output that resembles joined legacy headers. (progon-882)
 - Fixed: StrykerJS split planning can use broader legacy timings when a complete phase's saved coverage is stale. (progon-881)
