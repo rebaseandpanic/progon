@@ -964,6 +964,26 @@ class SessionTest(Case):
             self.assertEqual(self.record(grant)["heartbeat"], now)  # the answer is a heartbeat, not only the entry
         self.assertEqual(self.site.stored(grant)["state"], "offered")
 
+    def test_a_poll_replies_while_docker_is_not_answering(self):
+        grant = self.grant()
+        self.begin(grant, {"app": "FROM scratch\n"}, "app", send=False)
+        _, tree, _ = self.sent["app"]
+
+        def stalled(*_args, **_kwargs):
+            self.site.clock.advance(30)
+            raise ProgonError("docker_unavailable", "Docker did not answer")
+
+        with mock.patch.object(self.site.docker, "daemon_info", stalled), \
+                mock.patch.object(self.site.docker, "inspect_volume", stalled):
+            before = self.site.clock()
+            answer = self.poll(grant, "--seconds", "1")
+
+        self.assertEqual(self.site.clock() - before, 1)
+        self.assertEqual((answer["state"], answer["need"]), ("running", [tree]))
+        self.send(grant, "app")
+        self.execute(grant)
+        self.assertEqual(self.poll(grant)["state"], "succeeded")
+
     def test_a_poll_answers_when_the_log_grows(self):
         grant = self.grant()
         self.begin(grant, CHAIN, "app", send=False)
@@ -1316,6 +1336,36 @@ class StageLogTest(Case):
 
 
 class ProgressTest(Case):
+    def test_materialization_keeps_reporting_while_waiting_for_preparation(self):
+        self.image(ALPINE)
+        grant = self.grant()
+        self.begin(grant, {"app": "FROM alpine:3.20\n"}, "app")
+        started = self.site.clock()
+        offset, updates = 0, []
+
+        with contextlib.ExitStack() as holder:
+            holder.enter_context(imagestore.hold(preparation.lock_path(self.site.root), shared=False))
+
+            def follow(_seconds):
+                nonlocal offset
+                elapsed = self.site.clock() - started
+                reply = self.poll(grant, "--seconds", "0", "--log-offset", str(offset))
+                chunk = base64.b64decode(reply["log"]["data_b64"])
+                if chunk:
+                    offset = reply["log"]["offset"] + len(chunk)
+                    updates.append(elapsed)
+                if elapsed >= 65:
+                    holder.close()
+
+            self.on_sleep = follow
+            self.execute(grant)
+
+        self.assertEqual(self.poll(grant)["state"], "succeeded")
+        self.assertGreaterEqual(self.site.clock() - started, 65)
+        samples = [0, *updates, 65]
+        for before, after in zip(samples, samples[1:]):
+            self.assertLessEqual(after - before, 10)
+
     def test_a_waiter_reads_the_outcome_of_the_attempt_it_observed(self):
         grant = self.grant()
         self.begin(grant, {"app": "FROM scratch\n"}, "app")

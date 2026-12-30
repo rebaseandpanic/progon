@@ -246,22 +246,29 @@ def poll(ctx, gid, token, seconds, log_offset):
         raise ProgonError("invalid_arguments", "--log-offset must not be negative", {"field": "log_offset"})
     _open_stage_grant(ctx, gid, token)
     record = _touch(ctx, gid)
-    bound = _bind(ctx)
+    # Polls keep the session alive even if Docker, or a store lock the executor is waiting for, is busy.
+    # Folder graphs are advisory here. The executor asks for any other missing inputs via record["need"].
+    try:
+        local = imagestore.Store(imagestore.check_files(ctx.config), None)
+    except imagestore.Unusable as exc:
+        raise imageready.refusal(exc.reason, exc.details) from None
     log = Log(logs_dir(ctx.root, gid), None)
     started = ctx.monotonic()
-    seen = (record["state"], json.dumps(record["current"], sort_keys=True), _need(bound, record))
+    seen = (record["state"], json.dumps(record["current"], sort_keys=True), _need(local, record, imagecontext.read_meta))
     while record["state"] == RUNNING and ctx.monotonic() - started < seconds:
         if log.written() > log_offset:
             break
         ctx.sleep(min(POLL_INTERVAL, seconds - (ctx.monotonic() - started)))
         record = _require_record(ctx, gid)
-        if (record["state"], json.dumps(record["current"], sort_keys=True), _need(bound, record)) != seen:
+        if (record["state"], json.dumps(record["current"], sort_keys=True),
+                _need(local, record, imagecontext.read_meta)) != seen:
             break
     record = _touch(ctx, gid)
     offset, data = log.read_stream(log_offset, LOG_CHUNK)
     current = dict(record["current"])
     current["elapsed"] = max(0, int(ctx.now() - current.pop("since")))
-    answer = {"stage_id": record["stage_id"], "state": record["state"], "need": _need(bound, record),
+    answer = {"stage_id": record["stage_id"], "state": record["state"],
+              "need": _need(local, record, imagecontext.read_meta),
               "current": current, "log": {"offset": offset, "data_b64": base64.b64encode(data).decode("ascii")}}
     if record["outcome"] is not None:
         answer["outcome"] = record["outcome"]
@@ -448,10 +455,10 @@ def _require_record(ctx, gid):
     return record
 
 
-def _need(bound, record):
-    """The trees the client sends: folders missing key inputs, and the folders the executor waits for."""
+def _need(bound, record, read_meta=imagecontext.read_build_meta):
+    """The trees the client sends: folders missing metadata, and the folders the executor waits for."""
     trees = list(dict.fromkeys(item["tree"] for item in record["request"]["folders"]))
-    missing = [tree for tree in trees if imagecontext.read_build_meta(bound, tree) is None]
+    missing = [tree for tree in trees if read_meta(bound, tree) is None]
     return list(dict.fromkeys(missing + [tree for tree in record["need"] if tree in trees]))
 
 
@@ -520,14 +527,14 @@ def _current(mode, folder, now, step=None, steps=None):
     return {"mode": mode, "folder": folder, "step": step, "steps": steps, "since": now}
 
 
-def _bind(ctx):
+def _bind(ctx, **wait):
     try:
-        return imagestore.bind(ctx.config, ctx.docker)
+        return imagestore.bind(ctx.config, ctx.docker, **wait)
     except imagestore.Unusable as exc:
         raise imageready.refusal(exc.reason, exc.details) from None
 
 
-def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext, track_evictions=False):
+def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext, track_evictions=False, *, sleep=None):
     """The grant's room for its image steps (imagedisk.Room); `evicting` is held while its eviction runs. Short of
     room, the root's build cache on that filesystem goes first (preparation.reclaim_build_cache, when the
     preparation flock is free within a few seconds), then the source store's contents no pin holds there, before the
@@ -546,7 +553,8 @@ def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext, track
         source(fs, path, required_bytes, evicting)
 
     room = imagedisk.Room(bound, ctx.docker, gid, project, _floor_bytes(ctx), statvfs=ctx.statvfs, device=ctx.device,
-                          stop=stop, sleep=ctx.sleep, monotonic=ctx.monotonic, clock=ctx.now, evicting=evicting,
+                          stop=stop, sleep=sleep or ctx.sleep, monotonic=ctx.monotonic, clock=ctx.now,
+                          evicting=evicting,
                           source=free, lives=sourceroom.lives(ctx),
                           promise=sourceroom.promise_for_image_step(ctx, gid, stop),
                           refused=lambda code, details: diskrefusal.note(ctx.root, code, details, gid, now=ctx.now()),
@@ -680,6 +688,8 @@ class _Executor:
         self.folders = {item["name"]: item["tree"] for item in self.request["folders"]}
         self.logs = {name: Log(logs_dir(ctx.root, gid), name) for name in self.folders}
         self.stream = Log(logs_dir(ctx.root, gid), None)
+        self.report_lock_wait = imagestore.wait_status(ctx.monotonic,
+                                                      lambda: self.stream.write(b"Waiting for an image stage lock\n"))
         self.resolved = {}
         self.needed = set()  # the keys of the chain that are a neighbour of another folder: their images are inputs
         self.images = []
@@ -804,10 +814,11 @@ class _Executor:
 
     def stage(self):
         self.stop_now()
-        bound = _bind(self.ctx)
+        bound = _bind(self.ctx, stop=self.stop, sleep=self.wait_for_lock)
         self.stop_now()
         self.store = bound
-        self.room = _room(self.ctx, self.store, self.gid, self.project, self.stop, self.evicting, track_evictions=True)
+        self.room = _room(self.ctx, self.store, self.gid, self.project, self.stop, self.evicting, track_evictions=True,
+                          sleep=self.wait_for_lock)
         self.protect(trees=True)
         graphs, dockerfile_ignores = self.graphs()
         builder = self.builder_id()
@@ -834,7 +845,8 @@ class _Executor:
     def graphs(self):
         """The graphs and folders with Dockerfile-specific ignores, waiting for any missing key inputs."""
         while True:
-            metadata = {name: imagecontext.read_build_meta(self.store, tree) for name, tree in self.folders.items()}
+            metadata = {name: imagecontext.read_build_meta(self.store, tree, stop=self.stop, sleep=self.wait_for_lock)
+                        for name, tree in self.folders.items()}
             missing = [name for name, entry in metadata.items() if entry is None]
             if not missing:
                 _, unpacked, entries = _remaining_context_limits(self.store, _require_record(self.ctx, self.gid))
@@ -857,7 +869,9 @@ class _Executor:
             if base is None:
                 try:
                     pulled = self.ctx.preparation.pull(self.ctx.root, snapshot, self.ctx.config.buildkit_image,
-                                                       check_seconds=self.ctx.config.image_check_seconds, stop=self.stop)
+                                                       check_seconds=self.ctx.config.image_check_seconds,
+                                                       stop=self.stop, sleep=self.wait_for_lock,
+                                                       monotonic=self.ctx.monotonic)
                 except BrokerError as exc:
                     if exc.code == "insufficient_disk":
                         raise ProgonError("image_insufficient_disk", exc.message, dict(exc.details, fs="root")) from exc
@@ -949,7 +963,7 @@ class _Executor:
 
                 self.at("waiting", item.folder)
                 self.logs[item.folder].write(b"waiting for the build of this image by another run\n")
-                held.enter_context(self.store.key_lock(item.key, stop=stop_waiting, sleep=self.ctx.sleep))
+                held.enter_context(self.store.key_lock(item.key, stop=stop_waiting, sleep=self.wait_for_lock))
                 observed = self.waited[2]
                 self.waited = None
             image_id = self.store.ready_image(item.key, self.ctx.docker)
@@ -998,7 +1012,7 @@ class _Executor:
             self.at("materializing", folder)
             self.stop_now()
             imageexternal.export_neighbour(self.store, self.daemon(), key, image_id, floor_bytes=_floor_bytes(self.ctx),
-                                           stop=self.stop, sleep=self.ctx.sleep, statvfs=self.ctx.statvfs,
+                                           stop=self.stop, sleep=self.wait_for_lock, statvfs=self.ctx.statvfs,
                                            room=self.room)
 
     def ready(self, key, image_id):
@@ -1019,7 +1033,7 @@ class _Executor:
             record = imageexternal.materialize(
                 self.store, self.ctx.root, self.daemon(), resolved.ref,
                 resolved.manifest_digest, config_digest=resolved.config_digest, floor_bytes=_floor_bytes(self.ctx),
-                stop=self.stop, sleep=self.ctx.sleep, statvfs=self.ctx.statvfs, room=self.room,
+                stop=self.stop, sleep=self.wait_for_lock, statvfs=self.ctx.statvfs, room=self.room,
                 pin=lambda digest: self.pin([digest]))
         self.note_use(resolved.manifest_digest)
         self.resolved[resolved.ref] = imageresolve.Resolved(
@@ -1032,7 +1046,7 @@ class _Executor:
         image then."""
         self.at("present", item.folder)
         lock = contextlib.nullcontext() if locked else self.store.key_lock(item.key, stop=self.stop,
-                                                                          sleep=self.ctx.sleep)
+                                                                          sleep=self.wait_for_lock)
         with lock:
             if pin and not self.pin([image_id], lambda: self.ready(item.key, image_id)):
                 return None
@@ -1074,7 +1088,7 @@ class _Executor:
     def hand_out(self, key, image_id):
         """Protect the final image in `uses/` under the eviction lock (shared): true when it is still the key's image
         after its protection was written (DP: check, write, check again)."""
-        with self.store.evict_lock(shared=True, stop=self.stop, sleep=self.ctx.sleep):
+        with self.store.evict_lock(shared=True, stop=self.stop, sleep=self.wait_for_lock):
             if not self.ready(key, image_id):
                 return False
             self.protect(trees=True, image_id=image_id)
@@ -1088,7 +1102,7 @@ class _Executor:
         of any root takes them until the stage ends. With `present`: true when it holds before the pin is written and
         again after (check, write, check again); false, and nothing written, when it does not hold before. Without
         it the pin is written for what is about to be put there."""
-        with self.store.evict_lock(shared=True, stop=self.stop, sleep=self.ctx.sleep):
+        with self.store.evict_lock(shared=True, stop=self.stop, sleep=self.wait_for_lock):
             if present is not None and not present():
                 return False
             self.protect(trees=True, inputs=names)
@@ -1099,7 +1113,7 @@ class _Executor:
         inputs = {digest for item in self.resolved.values() for digest in (item.manifest_digest, item.image_digest)
                   if digest is not None}
         neighbours = {key for item in keyed.values() for key in item.neighbours.values() if key is not None}
-        with self.store.evict_lock(shared=True, stop=self.stop, sleep=self.ctx.sleep):
+        with self.store.evict_lock(shared=True, stop=self.stop, sleep=self.wait_for_lock):
             for key in sorted(neighbours):
                 self.stop_now()
                 image_id = self.store.ready_image(key, self.ctx.docker, stop=self.stop)
@@ -1179,6 +1193,10 @@ class _Executor:
         reason = self.stop()
         if reason:
             raise imagestore.Stopped(reason)
+
+    def wait_for_lock(self, seconds):
+        self.report_lock_wait()
+        self.ctx.sleep(seconds)
 
     def pause(self):
         self.stop_now()

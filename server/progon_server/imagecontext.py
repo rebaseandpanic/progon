@@ -118,7 +118,7 @@ def _graph(document):
         return None
 
 
-def read_build_meta(image_store, tree):
+def read_build_meta(image_store, tree, *, stop=never, sleep=time.sleep):
     """The graph and whether a folder has a Dockerfile-specific ignore file, or None if either is unknown."""
     document = _metadata(image_store, tree)
     graph = _graph(document)
@@ -127,7 +127,7 @@ def read_build_meta(image_store, tree):
     dockerfile_ignore = document.get("dockerfile_ignore")
     if type(dockerfile_ignore) is not bool:
         # Older metadata did not record the file. Eviction removes files one at a time under this lock.
-        with image_store.evict_lock(shared=True):
+        with image_store.evict_lock(shared=True, stop=stop, sleep=sleep):
             folder = content_path(image_store, tree)
             if not (folder / DOCKERFILE).is_file():
                 return None

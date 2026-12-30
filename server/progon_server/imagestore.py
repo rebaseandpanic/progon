@@ -66,6 +66,7 @@ IMAGE_ID_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
 RECORD_LIMIT = 1024 * 1024  # bytes of a record or keymeta file read at most; a longer one is unreadable
 ATTEMPT_PATTERN = re.compile(r"[0-9a-f]{16}")
 WAIT_INTERVAL = 1.0  # seconds between two tries of a held flock: a stop is seen within this
+WAIT_STATUS_INTERVAL = 9  # leave one retry interval before 10 seconds of silence
 
 # The reasons a store cannot serve (protocol §3 `status.image_build.reason`)
 UNUSABLE = "image_store_unusable"
@@ -180,7 +181,7 @@ def image_dir(info, override=None):
     return root if os.path.isdir(root) else docker_root
 
 
-def bind(config, docker, info=None):
+def bind(config, docker, info=None, *, stop=never, sleep=time.sleep):
     """The store of this daemon, bound on first use: its directory made and its format, anchor and volume written.
 
     `info` is the daemon's `GET /info` when the caller already has it. Unusable when the directory is not the server
@@ -188,17 +189,21 @@ def bind(config, docker, info=None):
     directory. Docker's own failures (`docker_unavailable`, `docker_error`) are the caller's: they say nothing about
     the store.
     """
-    path, daemon_id, _, _ = check_binding(config, docker, info)
+    path, daemon_id, _, _ = check_binding(config, docker, info, stop=stop)
     _prepare_directory(path)
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
         _check_directory(path, os.fstat(fd))
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        anchored, volume = _check_path_binding(path, docker, daemon_id)
+        if stop is never:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        else:
+            _wait_for_flock(fd, False, stop, sleep)
+        options = {} if stop is never else {"stop": stop}
+        anchored, volume = _check_path_binding(path, docker, daemon_id, **options)
         if volume is None:
             docker.create_volume(VOLUME, {LABEL_PATH: str(path), LABEL_DAEMON: daemon_id})
             # Binds at different paths contend for this name on the same daemon.
-            _check_volume_labels(docker.inspect_volume(VOLUME), path, daemon_id)
+            _check_volume_labels(docker.inspect_volume(VOLUME, **options), path, daemon_id)
         _check_format(path)
         if not anchored:
             anchor = {"daemon_id": daemon_id, "path": str(path)}
@@ -543,6 +548,20 @@ class Store:
         return self.path / "keys" / (key + ".lock")
 
 
+def wait_status(monotonic, emit):
+    """Report the first lock wait and periodically while it continues; call only when a lock is busy."""
+    next_report = float("-inf")
+
+    def report():
+        nonlocal next_report
+        now = monotonic()
+        if now >= next_report:
+            emit()
+            next_report = now + WAIT_STATUS_INTERVAL
+
+    return report
+
+
 @contextlib.contextmanager
 def hold(path, shared, stop=never, sleep=time.sleep):
     """Hold the flock of `path` (shared or exclusive). Ask `stop()` before waiting and before each retry, while
@@ -550,16 +569,21 @@ def hold(path, shared, stop=never, sleep=time.sleep):
     The flock belongs to this open file: another one, in this process or another, conflicts with it."""
     fd = _open_lock(path)
     try:
-        if not _try_flock(fd, shared):
-            check_stop(stop)
-            while True:
-                sleep(WAIT_INTERVAL)
-                check_stop(stop)
-                if _try_flock(fd, shared):
-                    break
+        _wait_for_flock(fd, shared, stop, sleep)
         yield
     finally:
         os.close(fd)  # closing the only descriptor releases the flock
+
+
+def _wait_for_flock(fd, shared, stop, sleep):
+    if _try_flock(fd, shared):
+        return
+    check_stop(stop)
+    while True:
+        sleep(WAIT_INTERVAL)
+        check_stop(stop)
+        if _try_flock(fd, shared):
+            return
 
 
 @contextlib.contextmanager

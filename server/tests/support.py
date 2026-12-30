@@ -453,7 +453,7 @@ class FakePreparation:
         self.jobs = []
         self.pulls = []
 
-    def pull(self, root, grant, image, record_cache_hit=True, check_seconds=None, stop=None):
+    def pull(self, root, grant, image, record_cache_hit=True, check_seconds=None, stop=None, sleep=None, monotonic=None):
         self.pulls.append((grant["grant_id"], image))
         pulled = image not in self.docker.images
         self.docker.images.setdefault(image, {"Id": "sha256:" + "c" * 64, "Config": {"Env": []}})

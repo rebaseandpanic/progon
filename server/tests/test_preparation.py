@@ -1292,6 +1292,39 @@ class BuildTest(unittest.TestCase):
         self.native = FakeNative()
         self.context = tar_bytes([("Dockerfile", b"FROM scratch\n"), ("app", None), ("app/main.py", b"print(1)\n")])
 
+    def test_a_classic_build_reports_progress_during_a_long_lock_wait_and_then_builds(self):
+        from progon_server import config
+        from tests.support import Site
+
+        peer = Site(self, toml=(self.root / "server.toml").read_text())
+        bound = imagestore.bind(config.load(self.root), peer.docker)
+        self.native.eviction_docker = peer.docker
+        for path in (preparation.lock_path(self.root), bound.path / "builds-admission.lock",
+                     bound.path / "builds.lock"):
+            with self.subTest(lock=path.name), contextlib.ExitStack() as holder:
+                holder.enter_context(imagestore.hold(path, shared=False))
+                elapsed, status = 0.0, []
+
+                def advance(seconds):
+                    nonlocal elapsed
+                    elapsed += seconds
+                    if elapsed >= 65:
+                        holder.close()
+
+                def output(line):
+                    if elapsed < 65 and json.loads(line).get("status"):
+                        status.append(elapsed)
+
+                result = preparation.build(self.root, self.grant, self.context, preparation.parse_build_query({}),
+                                           native=self.native, caps=lambda: (1.0, GIB), network="pg-net",
+                                           on_output=output, monotonic=lambda: elapsed, sleep=advance)
+
+                self.assertIn("image_id", result)
+                self.assertGreaterEqual(elapsed, 65)
+                samples = [0, *status, 65]
+                for before, after in zip(samples, samples[1:]):
+                    self.assertLessEqual(round(after - before, 6), 10)
+
     def test_classic_build_shares_one_wait_budget_between_preparation_and_recovery(self):
         from progon_server import config
         from tests.support import Site

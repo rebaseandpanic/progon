@@ -815,6 +815,8 @@ credentials.
 - `--poll --seconds S` (0..25, default 0) `--log-offset N` → `stage_id, state: running|succeeded|failed, need[tree],
   current{folder, step, steps, mode, elapsed}, log{offset, data_b64}`, and `outcome` once the stage has ended. The
   answer comes as soon as something changed (state, `current`, `need`, the log past `N`), else after `S` seconds.
+  Polling reads local stage and folder metadata without consulting Docker or acquiring image-store locks. A folder whose
+  graph is cached but whose other key inputs are missing is requested when the executor finds it needs them.
   `mode`: `resolving` (the keys and the registries), `waiting` (another stage builds the key), `building` (`step` of
   `steps`, `steps` null until known), `evicting` (a step the stage runs for the folder frees disk, of the image store's data or
   the source store's, §4 "Eviction", "Source store room";
@@ -823,6 +825,7 @@ credentials.
   be built), `present`; `folder` the folder of the chain it is at, `elapsed` the seconds in this mode and folder.
   `log` is the stage's own log from `N`, at most 64 KiB: `offset` is where `data_b64` starts (past a dropped middle
   of a long log, the start of what is kept), the next call asks from `offset` plus its length.
+  The executor adds a status line at least every 10 seconds while waiting for image preparation or image-store locks.
 - `--log --folder F --offset N --max-bytes M` (1..4 MiB) → `folder, offset, size, complete, data_b64`: exactly the
   bytes `[N, N + M)` of the folder's full log (at most 16 MiB: past that its first 8 MiB, a line that says so and its
   end); `complete` once the folder is done or the stage has ended, `size` then final.

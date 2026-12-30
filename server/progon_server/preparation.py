@@ -376,7 +376,6 @@ def preparation_lock(root, grant, wait_seconds=WAIT_SECONDS, stop=lambda: None, 
                     next_check = now + GRANT_CHECK_SECONDS
                 if on_wait is not None:
                     on_wait()
-                    on_wait = None
                 sleep(min(0.1, max(0.0, deadline - now)))
         yield
     finally:
@@ -749,16 +748,13 @@ def _reusing_steps(root, grant, docker, deadline, write, *, monotonic, sleep):
     readers. Take preparation, admission and build locks in that order. Keep the build lock through the terminal
     record. A lock file that cannot be made does not stop a build."""
     from progon_server import imagestore
-    waiting = False
+    report_wait = imagestore.wait_status(monotonic, lambda: write(b'{"status":"Waiting for image collection"}\n'))
 
     def check_wait():
-        nonlocal waiting
         _require_active(root, grant)
         if monotonic() >= deadline:
             raise PreparationError("preparation_busy", "Timed out waiting for image collection", EXIT_CAPACITY)
-        if not waiting:
-            write(b'{"status":"Waiting for image collection"}\n')
-            waiting = True
+        report_wait()
 
     def pause(seconds):
         sleep(min(seconds, max(0.0, deadline - monotonic())))
@@ -1306,7 +1302,7 @@ def _wait_pull(process, timeout, stop=None):
 
 
 def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, record_cache_hit=True,
-         check_seconds=None, now=None, stop=None):
+         check_seconds=None, now=None, stop=None, sleep=time.sleep, monotonic=time.monotonic):
     """Make `image` present in the daemon cache, and, for a floating tag, as new as its registry's (checked at most
     every `check_seconds`, else server.toml's `image_check_seconds`). Returns {"image_id", "pulled", "refreshed",
     "repo_digest", "checked_at"} and `check_failed` (the reason) when the registry could not be asked: the image in
@@ -1347,7 +1343,8 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
             return _reply(_checked_identity(cached["object"]), False, False,
                           _digest_of(cached["object"], reference, pinned, record),
                           None if pinned else record.get("checked_at"))
-    with preparation_lock(root, grant, wait_seconds, stop=check_active, native=native):
+    with preparation_lock(root, grant, wait_seconds, stop=check_active, native=native, sleep=sleep,
+                          monotonic=monotonic):
         check_active()
         _admit(root, grant, native)
         job = _new_job(root, grant, "pull", reference=reference, cache_hit=False)
@@ -1686,9 +1683,9 @@ def build(root, grant, context, options, *, native, caps, network, on_output, wa
     output = _swallowing_output(on_output)
     write = buildcache.StepTap(output)
     deadline = monotonic() + wait_seconds
+    report_wait = imagestore.wait_status(monotonic, lambda: output(b'{"status":"Waiting for image preparation"}\n'))
     with preparation_lock(root, grant, wait_seconds, stop=lambda: monotonic() >= deadline,
-                          native=native, monotonic=monotonic, sleep=sleep,
-                          on_wait=lambda: output(b'{"status":"Waiting for image preparation"}\n')), \
+                          native=native, monotonic=monotonic, sleep=sleep, on_wait=report_wait), \
             contextlib.ExitStack() as stack:
         _admit(root, grant, native)
         _make_record_room(root, native)
