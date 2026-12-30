@@ -1447,7 +1447,10 @@ Before the sources of a grant are written by `upload`, with the source store on 
 the grant on it, what the grant was promised is freed: until the free bytes reach the line without the grant's own
 records plus the unused part of its own budget, and the free inodes the inode floor plus the other grants' claims in
 inodes, the store's unpinned contents (least recently used first) and then the image store's data are evicted. The
-writer of the tree goes on through a full disk: before each file the file's size is freed, a directory, link, file,
+image eviction before reading the archive gets a total of 240 s from the first attempt, including lock waits,
+Docker queries and retries after partial progress. The server releases `evict.lock` before reading archive bytes.
+If the budget runs out, the upload proceeds to the writer, which evicts when short of space. The writer of the tree
+goes on through a full disk: before each file the file's size is freed, a directory, link, file,
 the staging directory, the run directories or the rename that publishes the tree that fails with `ENOSPC` or `EDQUOT`
 evicts and is done again, and the data a write did not take is written after an eviction from where the file is.
 Only once nothing is left to evict does the error stand, as it was. Without the store on the filesystem and without

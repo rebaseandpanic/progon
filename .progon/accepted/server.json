@@ -4277,6 +4277,50 @@
       "run": "server-mutation-20261229-180729-0210-p4"
     },
     {
+      "date": "2026-12-30T04:09:52Z",
+      "digest": "sha256:e5be295a85922ea3c02b8fef3cb1c684a744a092d891a1f4b03fe015809209e4",
+      "fingerprint": {
+        "file": "progon_server/sourceroom.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:ab731d087f14ccb8b2e6371cb1b596077e9f17ff837e2f5586c6ac6ae23b5f0d",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                images = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 25,
+            "whole_lines": true
+          },
+          "replacement": "                images = None",
+          "scope": "progon_server.sourceroom.x_free_up",
+          "tree": "progon_server/sourceroom.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/sourceroom.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "re5be295a85922ea3c02b8fef3cb1c684a744a092d891a1f4b03fe015809209e4",
+      "readable": {
+        "file": "progon_server/sourceroom.py",
+        "line": 376,
+        "mutator": "mutmut",
+        "replacement": "                images = None",
+        "source": "                images = False"
+      },
+      "reason": "After the deadline, images is read only as a boolean, so False and None both disable preflight image eviction.",
+      "run": "server-mutation-20261230-035435-6f83"
+    },
+    {
       "date": "2026-12-29T20:47:33Z",
       "digest": "sha256:67054cc4bbea4e64bf6c47b2f9e191f5f57679fd1a3befc8dddd006916d76a3e",
       "fingerprint": {

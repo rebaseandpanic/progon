@@ -274,12 +274,15 @@ STREAM_CHUNK = 1 << 16
 COPY_END_SECONDS = 5  # how long a killed call waits for its output's copy to end
 
 
-def _feed(prefix, file, fd):
-    """Write `prefix`, then `file`, into the pipe `fd` and close it; a reader that went away ends it quietly."""
+def _feed(source, fd):
+    """Feed bytes or a prefixed file into the pipe and close it, independently of reply polling."""
     try:
         with os.fdopen(fd, "wb") as pipe:
-            pipe.write(prefix)
-            shutil.copyfileobj(file, pipe)
+            if isinstance(source, bytes):
+                pipe.write(source)
+            else:
+                pipe.write(source.prefix)
+                shutil.copyfileobj(source.file, pipe)
     except (OSError, ValueError):  # ValueError: the caller closed the file once the call was over
         pass
 
@@ -293,7 +296,7 @@ class SshTransport:
     def run(self, host, argv, stdin=None, stdout=None, timeout=60, interrupt=None):
         """(exit code, stdout bytes, stderr bytes) of `argv` on `host`.
 
-        `stdin` is bytes, a binary file or a Prefixed one (fed through a pipe); with `stdout` (a binary file) the
+        `stdin` is bytes or a Prefixed file (fed through a pipe), or a binary file; with `stdout` (a binary file) the
         output is copied there (_drain) and the returned stdout is empty; a write into it that fails raises its
         OSError (a full local disk: ENOSPC). `interrupt()`
         returning true kills the call and raises Interrupted. A call past
@@ -302,16 +305,14 @@ class SshTransport:
         deadline = time.monotonic() + timeout
         command = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=%d" % CONNECT_TIMEOUT, host,
                    " ".join(shlex.quote(a) for a in argv)]
-        data = stdin if isinstance(stdin, bytes) else None
         feeder = None
-        if isinstance(stdin, Prefixed):
+        if isinstance(stdin, (bytes, Prefixed)):
             read_end, write_end = os.pipe()
-            feeder = threading.Thread(target=_feed, args=(stdin.prefix, stdin.file, write_end), daemon=True)
+            feeder = threading.Thread(target=_feed, args=(stdin, write_end), daemon=True)
             stdin = read_end
         try:
             try:
-                process = subprocess.Popen(command, env=self.env,
-                                           stdin=subprocess.PIPE if data is not None else (stdin or subprocess.DEVNULL),
+                process = subprocess.Popen(command, env=self.env, stdin=subprocess.DEVNULL if stdin is None else stdin,
                                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             except OSError as exc:
                 if feeder is not None:
@@ -344,9 +345,8 @@ class SshTransport:
                 if left <= 0:
                     raise subprocess.TimeoutExpired(command, timeout)
                 try:
-                    out, err = process.communicate(input=data, timeout=min(1, left))
+                    out, err = process.communicate(timeout=min(1, left))
                 except subprocess.TimeoutExpired:
-                    data = None  # communicate() keeps feeding the input given first
                     if interrupt is not None and interrupt():
                         raise Interrupted() from None
                     continue

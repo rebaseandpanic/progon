@@ -351,7 +351,12 @@ def _evict_images(ctx, gid, fs, target_bytes, project, stop=imagestore.never):
 def free_up(ctx, gid, fs, target_bytes, target_inodes, project=None, images=True, *, stop=imagestore.never):
     """Evict on `fs` until `target_bytes` and `target_inodes` are free: the source store's contents no pin holds,
     then (with `images`) the image store's data, the grant's claim of each pool settled after each step by what it
-    freed as measured. Whether the targets are met."""
+    freed as measured. Image eviction retries share a single lock-wait and work budget. Whether the targets are met."""
+    image_deadline = None
+
+    def stop_images():
+        return stop() or (imagedisk.EVICTION_TIMEOUT if ctx.monotonic() >= image_deadline else None)
+
     while True:
         imagestore.check_stop(stop)
         free_bytes, free_inodes = measure(ctx)
@@ -360,7 +365,16 @@ def free_up(ctx, gid, fs, target_bytes, target_inodes, project=None, images=True
         progressed = _evict_source(ctx, gid, fs, target_bytes - free_bytes, target_inodes - free_inodes, stop=stop)
         imagestore.check_stop(stop)
         if images and measure(ctx)[0] < target_bytes:
-            progressed = _evict_images(ctx, gid, fs, target_bytes, project, stop=stop) or progressed
+            if image_deadline is None:
+                # Partial progress can be followed by a slow inventory failure. Retrying must not renew the budget.
+                image_deadline = ctx.monotonic() + 2 * imagedisk.EVICTION_SECONDS
+            try:
+                progressed = _evict_images(ctx, gid, fs, target_bytes, project, stop=stop_images) or progressed
+            except imagestore.Stopped as exc:
+                if exc.reason != imagedisk.EVICTION_TIMEOUT:
+                    raise
+                images = False
+                continue  # remeasure after the last removal before falling back to writes on demand
         if not progressed:
             return False
 

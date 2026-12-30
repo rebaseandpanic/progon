@@ -962,12 +962,39 @@ class SshTransportTest(unittest.TestCase):
         self.assertEqual(lines[-2:], ["user@h1", "python3 '/srv/a b/x.pyz' status"])
 
     def test_input_reaches_a_call_slower_than_one_poll(self):
-        # The remote command reads its stdin only after more than a second (as `start` does on a busy VM).
+        # A full pipe leaves some bytes unsent when the first reply poll expires.
+        ready = self.directory / "read-stdin"
         slow = self.directory / "ssh"
-        slow.write_text("#!/bin/sh\nsleep 1.5\ncat\n")
-        code, out, _ = SshTransport(self.env).run("user@h1", ["python3", "x.pyz", "start"], stdin=b'{"cpu": 2}',
-                                                  timeout=30)
-        self.assertEqual((code, out), (0, b'{"cpu": 2}'))
+        slow.write_text('#!/bin/sh\nwhile [ ! -e "$PROGON_TEST_READ_READY" ]; do sleep 0.02; done\nexec cat\n')
+        payload = bytes(range(256)) * 8192  # 2 MiB, larger than the pipe buffer
+
+        def allow_read():
+            ready.touch()
+            return False
+
+        transport = SshTransport(dict(self.env, PROGON_TEST_READ_READY=str(ready)))
+        code, out, _ = transport.run("user@h1", ["python3", "x.pyz", "source-ask"], stdin=payload,
+                                     interrupt=allow_read, timeout=10)
+        self.assertEqual((code, out), (0, payload))
+
+    def test_a_call_without_input_does_not_send_the_callers_stdin(self):
+        if not shutil.which("cat"):
+            self.skipTest("cat is not installed")
+        (self.directory / "ssh").write_text("#!/bin/sh\nexec cat\n")
+        popen = subprocess.Popen
+        with tempfile.TemporaryFile() as inherited_input:
+            inherited_input.write(b"from the caller\n")
+            inherited_input.seek(0)
+
+            def inherit_stdin(*args, **kwargs):
+                if kwargs.get("stdin") is None:
+                    kwargs["stdin"] = inherited_input
+                return popen(*args, **kwargs)
+
+            with mock.patch.object(subprocess, "Popen", side_effect=inherit_stdin):
+                code, out, _ = SshTransport(self.env).run("user@h1", ["python3", "x.pyz", "status"])
+
+        self.assertEqual((code, out), (0, b""))
 
     def test_an_interrupt_during_a_call_that_answered_is_raised_all_the_same(self):
         with self.assertRaises(server.Interrupted):
@@ -1030,9 +1057,11 @@ class SshTransportTest(unittest.TestCase):
 
     def test_without_ssh_or_scp_on_path_the_call_is_a_configuration_error(self):
         bare = dict(self.env, PATH=str(self.directory / "empty"))
-        with self.assertRaises(ProgonError) as caught:
-            SshTransport(bare).run("user@h1", ["python3", "x.pyz", "status"])
-        self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", EXIT_USAGE))
+        for request in (None, b"a request with a body"):
+            with self.subTest(stdin=request):
+                with self.assertRaises(ProgonError) as caught:
+                    SshTransport(bare).run("user@h1", ["python3", "x.pyz", "status"], stdin=request)
+                self.assertEqual((caught.exception.stage, caught.exception.exit_code), ("config", EXIT_USAGE))
         problem = SshTransport(bare).copy_from("user@h1", "/srv/x", self.directory / "copy")
         self.assertTrue(problem.startswith("cannot run scp"), problem)
 

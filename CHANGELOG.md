@@ -8,6 +8,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ### Unreleased
 
+- Fixed: the SSH transport sends the entire request even when a slow peer takes more than one reply poll to read it. (progon-899)
 - Fixed: text-only unittest reports retain inline results from an interrupted run after an earlier run in the same process printed its summary. (progon-884)
 - Fixed: text-only unittest reports keep a modern test's bare failure after unrelated output that resembles joined legacy headers. (progon-882)
 - Fixed: StrykerJS split planning can use broader legacy timings when a complete phase's saved coverage is stale. (progon-881)
@@ -701,6 +702,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: repeated slow Docker inventory cannot consume the archive upload's entire deadline before it reads stdin. (progon-898)
 - Fixed: periodic garbage collection waits up to two minutes for a pass on the same root to finish and identifies the root if the lock is still busy. Scheduled recovery of finished grants' dangling image steps gives active classic builds time to finish while new classic builds wait to enter the shared cache. (progon-895)
 - Fixed: deferred cleanup can untag a shared image within its time budget after a previous pass saved the same ancestry. (progon-867)
 - Fixed: deferred image cleanup continues with independent tags if the daemon's shared image ancestry cannot be saved. (progon-866)
