@@ -3167,6 +3167,34 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(document["removed"], [{"grant_id": self.gid, "action": "cleaned"}])
         self.assertEqual(self.site.stored(self.grant)["state"], "released")
 
+    def test_gc_skips_locked_legacy_adoption_and_can_adopt_with_a_shared_cleanup_holder(self):
+        root = self.site.root
+        grant = self.site.stored(self.grant)
+        del grant["open_file"]
+        store.write_grant(root, grant)
+        marker = store.open_path(root, self.gid)
+        marker.unlink()
+
+        history_started = threading.Event()
+        sync_history = history.sync
+
+        def signal_history(*args, **kwargs):
+            history_started.set()
+            return sync_history(*args, **kwargs)
+
+        with store.cleanup_lock(root, self.gid, shared=True):
+            with mock.patch.object(history, "sync", side_effect=signal_history):
+                with store.grant_lock(root, self.gid):
+                    collecting = self.site.call_in_thread("gc")
+                    self.addCleanup(collecting.join, 5)
+                    self.assertTrue(history_started.wait(5))
+                    self.assertFalse(marker.exists())
+                self.site.ok(collecting.result(5))
+            self.site.ok(self.site.call("gc"))
+
+        self.assertTrue(marker.exists())
+        self.assertTrue(self.site.stored(self.grant)["open_file"])
+
     def no_new_state_files(self):
         """A full disk that refuses every new file under state/ (inodes exhausted), the grant's own included."""
         real_open = os.open

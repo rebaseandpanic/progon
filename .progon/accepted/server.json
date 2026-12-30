@@ -2781,6 +2781,50 @@
       "run": "server-mutation-20261228-163738-c747-p2"
     },
     {
+      "date": "2026-12-30T00:08:20Z",
+      "digest": "sha256:b3e893e10d24213f73d7bd62415428a8344f73ccc9c7e7b0a00ae4327cca7d42",
+      "fingerprint": {
+        "file": "progon_server/release.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:b8bcf1551cd6f2120f48b7826f06da6f381295738eeb735650943cd07d20951a",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "        cleanup_owned = False",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 12,
+            "whole_lines": true
+          },
+          "replacement": "        cleanup_owned = None",
+          "scope": "progon_server.release.x_operator_release",
+          "tree": "progon_server/release.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/release.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rb3e893e10d24213f73d7bd62415428a8344f73ccc9c7e7b0a00ae4327cca7d42",
+      "readable": {
+        "file": "progon_server/release.py",
+        "line": 141,
+        "mutator": "mutmut",
+        "replacement": "        cleanup_owned = None",
+        "source": "        cleanup_owned = False"
+      },
+      "reason": "cleanup_owned is only used as a truth value, so initializing it to None behaves identically to False until assigned True.",
+      "run": "server-mutation-20261229-220605-0949-p6"
+    },
+    {
       "date": "2026-12-29T04:55:14Z",
       "digest": "sha256:5e43277b81505ad1f613b9df53f85f78d929171c7438b77cdee41e09eac59724",
       "fingerprint": {
@@ -3747,6 +3791,50 @@
       },
       "reason": "Equivalent: a deferred inspect exhausts the monotonic GC deadline. The next turn checks the same deadline before starting, so this counter is incremented at most once per pass.",
       "run": "server-mutation-20261229-032117-82ab-p1"
+    },
+    {
+      "date": "2026-12-30T00:08:28Z",
+      "digest": "sha256:f0ed6c1eadf82f8df4d0f702d416263fad6ac3deb871232c88b950e60ba54e68",
+      "fingerprint": {
+        "file": "progon_server/release.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:4d1cffa265753636fd6d22e0da2ea06453bf6a52a733fbdc4f11c80f2d0e3f22",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "            with store.grant_lock(ctx.root, gid, wait=False) as locked:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 6,
+            "whole_lines": true
+          },
+          "replacement": "            with store.grant_lock(ctx.root, gid, wait=None) as locked:",
+          "scope": "progon_server.release.x__adopt_open_marker",
+          "tree": "progon_server/release.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/release.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rf0ed6c1eadf82f8df4d0f702d416263fad6ac3deb871232c88b950e60ba54e68",
+      "readable": {
+        "file": "progon_server/release.py",
+        "line": 1914,
+        "mutator": "mutmut",
+        "replacement": "            with store.grant_lock(ctx.root, gid, wait=None) as locked:",
+        "source": "            with store.grant_lock(ctx.root, gid, wait=False) as locked:"
+      },
+      "reason": "The grant lock checks wait only for truthiness. Passing None selects the same nonblocking adoption path as wait=False.",
+      "run": "server-mutation-20261229-220605-0949-p5"
     },
     {
       "date": "2026-12-25T11:12:06Z",
