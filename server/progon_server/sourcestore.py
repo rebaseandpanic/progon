@@ -659,10 +659,10 @@ def op_active(path, name, op):
         _check_op(path, name, op)
 
 
-def op_tombstone(ctx, name):
+def op_tombstone(ctx, name, *, stop=imagestore.never):
     """Mark operation `name` a tombstone: no change of the store goes through for it any more."""
     path = usable(ctx)
-    with _guard(path), _locked(ctx, path):
+    with _guard(path), _locked(ctx, path, stop=stop):
         _tombstone(path, name)
 
 
@@ -688,10 +688,10 @@ def abandon_ask(ctx, name, stop):
             os.unlink(_op_path(path, name))
 
 
-def op_remove(ctx, name):
+def op_remove(ctx, name, *, stop=imagestore.never):
     """Remove the record of operation `name`, once everything of it (incoming, pins) is gone."""
     path = usable(ctx)
-    with _guard(path), _locked(ctx, path):
+    with _guard(path), _locked(ctx, path, stop=stop):
         with contextlib.suppress(FileNotFoundError):
             os.unlink(_op_path(path, name))
 
@@ -705,18 +705,19 @@ def incoming_begin(ctx, name, op, *, stop=imagestore.never):
         store.make_private_dir(path / "incoming" / name, exist_ok=True)
 
 
-def incoming_remove(ctx, name):
+def incoming_remove(ctx, name, *, stop=imagestore.never):
     """Remove `incoming/<name>/`: a file left there that was linked into `objects/` leaves the content unpinned."""
     path = usable(ctx)
     _require_name(name)
     directory = path / "incoming" / name
-    with _guard(path), _locked(ctx, path):
+    with _guard(path), _locked(ctx, path, stop=stop):
         if not os.path.lexists(directory):
             return
         with _changing(path):
             freed_bytes = freed_inodes = 0
             recount = False
             for entry in _names(directory):
+                imagestore.check_stop(stop)
                 sha = entry.split(".", 1)[0]
                 left = _lstat(directory / entry)
                 try:
@@ -790,15 +791,19 @@ def _dead(ctx, record):
             and record.get("op") != getattr(_taken, "op", None):
         return True
     if record.get("kind") == "ask":
+        asker = record.get("asker_pid")
+        # A successful ask publishes under the grant lock, independently of this scan's store lock.
+        asker_gone = asker is not None and not writer_may_live(ctx, asker, record.get("asker_start_ticks"))
         grant_path = record.get("grant_path")
         grant = imagestore.read_json(grant_path) if isinstance(grant_path, str) else None
         if isinstance(grant, dict):
             if _grant_over(ctx, grant):
                 return True
-            asker = record.get("asker_pid")
             current = grant.get("source_op")
             published = isinstance(current, dict) and current.get("id") == record["op"]
-            if asker is not None and not published and not writer_may_live(ctx, asker, record.get("asker_start_ticks")):
+            if published and current.get("state") == "cancelled":
+                return True
+            if asker_gone and not published:
                 return True
     return False
 
@@ -999,11 +1004,11 @@ def pin(ctx, name, op, shas, keep=None, *, stop=imagestore.never):
     return missing
 
 
-def unpin(ctx, name):
+def unpin(ctx, name, *, stop=imagestore.never):
     """Remove the pins of operation `name`: what no other pin holds may be evicted again."""
     path = usable(ctx)
-    with _guard(path), _locked(ctx, path):
-        _unpin(ctx, path, name)
+    with _guard(path), _locked(ctx, path, stop=stop):
+        _unpin(ctx, path, name, lambda: imagestore.check_stop(stop))
 
 
 def _unpin(ctx, path, name, checkpoint=imagestore.never):
@@ -1057,10 +1062,11 @@ def _pinned_by(pin_dir, sha, info):
 
 # ---- the estimate --------------------------------------------------------------------------------------------------
 
-def estimate(ctx, fs):
+def estimate(ctx, fs, *, finish_recovery=False):
     """What eviction of the store may free on filesystem `fs`: Estimate(bytes, inodes) of the contents no pin holds,
     after the pins of dead operations are removed. 0 for another filesystem, an absent or unusable store, or an
-    estimate that cannot be completed within ESTIMATE_WAIT_SECONDS."""
+    estimate that cannot be completed within ESTIMATE_WAIT_SECONDS. An admission preflight with neither admission
+    lock held can set `finish_recovery` to finish a recount after acquiring the store lock within that budget."""
     deadline = ctx.monotonic() + ESTIMATE_WAIT_SECONDS
 
     def checkpoint():
@@ -1075,10 +1081,11 @@ def estimate(ctx, fs):
             return NOTHING
         with _locked(ctx, found, timeout=max(0, deadline - ctx.monotonic()), recover=False):
             checkpoint()
-            _recover_busy(ctx, found, checkpoint)
-            _drop_dead_pins(ctx, found, checkpoint)
-            value = _current(ctx, found, checkpoint)
-            checkpoint()
+            scan = imagestore.never if finish_recovery else checkpoint
+            _recover_busy(ctx, found, scan)
+            _drop_dead_pins(ctx, found, scan)
+            value = _current(ctx, found, scan)
+            scan()
             return value
     except (_Timeout, _Gone, OSError, ProgonError):
         return NOTHING

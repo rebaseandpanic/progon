@@ -188,24 +188,28 @@ def ensure_layout(root):
 # ---- locks ----------------------------------------------------------------
 
 @contextlib.contextmanager
-def _flock(path):
+def _flock(path, *, wait=True):
     key = str(path)
     held_locks = _held_locks()
     held = held_locks.get(key)
     if held is not None:
         held[1] += 1
         try:
-            yield
+            yield True
         finally:
             held[1] -= 1
         return
     make_private_dirs(path.parent)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        if wait:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        elif not try_flock(fd):
+            yield False
+            return
         held_locks[key] = [fd, 1]
         try:
-            yield
+            yield True
         finally:
             del held_locks[key]
             fcntl.flock(fd, fcntl.LOCK_UN)
@@ -258,9 +262,9 @@ def try_flock(fd):
     return True
 
 
-def grant_lock(root, gid):
+def grant_lock(root, gid, *, wait=True):
     _require_grant_id(gid)
-    return _flock(grants_dir(root) / (gid + ".lock"))
+    return _flock(grants_dir(root) / (gid + ".lock"), wait=wait)
 
 
 def _cleanup_lock_path(root, gid):
@@ -314,7 +318,7 @@ def is_closing(root, grant):
 
 
 @contextlib.contextmanager
-def cleanup_lock(root, gid):
+def cleanup_lock(root, gid, *, shared=False):
     """Hold the grant's cleanup flock, without waiting: a second cleanup of the grant is refused.
 
     A release and a gc, or a release retried while the first one still runs, would otherwise remove
@@ -331,13 +335,28 @@ def cleanup_lock(root, gid):
                           {"grant_id": gid, "cause": "cleanup_lock_unavailable"}) from None
     try:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
         except BlockingIOError:
             raise ProgonError("cleanup_pending", "another cleanup of the grant is running",
                               {"grant_id": gid, "cause": "cleanup_running"}) from None
         yield
     finally:
         os.close(fd)  # closing the only descriptor releases the flock
+
+
+def cleanup_active(root, gid):
+    """Whether an exclusive cleanup already owns the fence of a legacy grant without an open marker."""
+    try:
+        fd = os.open(_cleanup_lock_path(root, gid), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
 
 
 def read_marker(path):

@@ -54,6 +54,7 @@ TERM_SECONDS = 5.0  # how long the writer of an ended operation has after SIGTER
 STOP_SECONDS = 10.0  # how long its end is waited for in all
 POLL_SECONDS = 0.1
 ASK_CLEANUP_SECONDS = 2.0
+ASK_STORE_TIMEOUT = "source_ask_store_timeout"
 ASKED, PUBLISHING, PUBLISHED, CANCELLED = "asked", "publishing", "published", "cancelled"
 VIA_STORE, VIA_ARCHIVE = "source_store", "archive"
 DISABLED = "source_store_disabled"
@@ -217,7 +218,8 @@ def transfer_guard(ctx, grant, deadline, timeout_code):
             closed = not store.marker_may_be_there(marker)
         else:
             current = store.read_grant(ctx.root, gid)  # legacy grant without an open marker
-            closed = current is None or grants.is_terminal(current) or store.is_closing(ctx.root, current)
+            closed = (current is None or grants.is_terminal(current) or store.is_closing(ctx.root, current)
+                      or store.cleanup_active(ctx.root, gid))
         if closed:
             return "grant_released"
         return "transfer_timeout" if ctx.monotonic() >= deadline else None
@@ -340,7 +342,12 @@ def _source_ask(ctx, gid, manifest, stop):
         grants.require_state(grant, "offered")
         runs._require_open(ctx, grant)
         imagestore.check_stop(stop)
-        recover(ctx, grant)
+        store_deadline = ctx.monotonic() + sourceroom.PIN_SECONDS
+
+        def stop_setup():
+            return stop() or (ASK_STORE_TIMEOUT if ctx.monotonic() >= store_deadline else None)
+
+        recover(ctx, grant, stop=stop_setup)
         grants.refresh_activation(ctx, grant)
         current = grant.get("source_op") or {}
         uploaded = grant.get("uploaded") or {}
@@ -350,8 +357,14 @@ def _source_ask(ctx, gid, manifest, stop):
             return _answer(ctx, grant, op=current["id"], action="published", files=uploaded["files"],
                            bytes=uploaded["bytes"], sent_files=uploaded.get("sent_files", 0),
                            sent_bytes=uploaded.get("sent_bytes", 0))
-        finish_op(ctx, grant)
-        store.write_grant(ctx.root, grant)  # the previous operation is over, whatever the outcome of this one
+        try:
+            finish_op(ctx, grant, stop=stop, store_deadline=store_deadline)
+        except imagestore.Stopped as exc:
+            if exc.reason != ASK_STORE_TIMEOUT:
+                raise
+            return _answer(ctx, grant, action="archive", reason=sourceroom.LEDGER)
+        finally:
+            store.write_grant(ctx.root, grant)  # the previous operation is over whatever cleanup could finish
         sizes = None if manifest is None else _contents(manifest.entries)
         if sizes is None:
             return _answer(ctx, grant, action="archive", reason="manifest")
@@ -396,8 +409,18 @@ def _ask(ctx, grant, manifest, sizes, files, size, stop):
         pins_bytes, _ = sourceroom.pins_need(len(present))
         with sourceroom.reserve_write(ctx, gid, op, RECORD_BYTES + sourceroom.BLOCK + pins_bytes, 2, stop=stop):
             begun = True
-            sourcestore.op_begin(ctx, ctx.root, gid, op, "ask", store.open_path(ctx.root, gid),
-                                 store.grant_path(ctx.root, gid), provisional=True, stop=stop)
+            deadline = ctx.monotonic() + sourceroom.PIN_SECONDS
+
+            def stop_setup():
+                return stop() or (ASK_STORE_TIMEOUT if ctx.monotonic() >= deadline else None)
+
+            try:
+                sourcestore.op_begin(ctx, ctx.root, gid, op, "ask", store.open_path(ctx.root, gid),
+                                     store.grant_path(ctx.root, gid), provisional=True, stop=stop_setup)
+            except imagestore.Stopped as exc:
+                if exc.reason != ASK_STORE_TIMEOUT:
+                    raise
+                raise sourceroom.Refused(sourceroom.LEDGER, {"why": exc.reason}) from None
             try:
                 lost = sourceroom.pin_promised(ctx, gid, name, op, present, stop=stop)
             except sourcestore.Promised:
@@ -930,7 +953,7 @@ class Fill:
 
 # ---- the operation's end and its publication's recovery --------------------------------------------------------------
 
-def recover(ctx, grant):
+def recover(ctx, grant, *, stop=imagestore.never):
     """Under the grant lock: a replacement of `repo/` that did not reach the record is settled first
     (repotree.reconcile); then an operation whose publication was begun is `published` when `repo/` is the tree it
     renamed (its inode), with the upload recorded; else `cancelled`."""
@@ -947,7 +970,7 @@ def recover(ctx, grant):
         grants.record(ctx, grant, "uploaded", "%d files, %d bytes" % (current["files"], current["bytes"]))
         if isinstance(current.get("id"), str):  # what the cut put did not end: as after its publication
             _end_quietly(ctx, grant["grant_id"], sourcestore.op_name(ctx.root, grant["grant_id"], current["id"]),
-                         current["id"])
+                         current["id"], stop=stop)
     else:
         current["state"] = CANCELLED
     # written at once: the command that recovered it may refuse next (a stale `source-put`) and write nothing
@@ -955,13 +978,17 @@ def recover(ctx, grant):
         store.write_grant(ctx.root, grant)  # a record not written now is recovered again by the next command
 
 
-def finish_op(ctx, grant, stop_seconds=STOP_SECONDS, fills=False):
+def finish_op(ctx, grant, stop_seconds=STOP_SECONDS, fills=False, *, stop=imagestore.never, store_deadline=None):
     """End every operation of the grant's own (`ask`) that is not over: under the grant lock (or at its cleanup), the
     grant's `source_op` cancelled unless published, then for each its record a tombstone, its writer stopped (SIGTERM,
     SIGKILL after TERM_SECONDS, waited for at most `stop_seconds`), its tree, incoming files and pins removed, and its
     record last. What fails is left to the next end, estimate or gc pass; the caller goes on. With `fills` (the
     cleanup of the grant), the fills of its uploads are ended too, so no copy one still makes is stored; the process
     of the upload is left to end by itself, refused by the closed grant."""
+    def stop_store():
+        return stop() or (ASK_STORE_TIMEOUT if store_deadline is not None and ctx.monotonic() >= store_deadline
+                          else None)
+
     gid = grant["grant_id"]
     current = grant.get("source_op")
     if isinstance(current, dict) and current.get("state") in (ASKED, PUBLISHING):
@@ -982,21 +1009,26 @@ def finish_op(ctx, grant, stop_seconds=STOP_SECONDS, fills=False):
             continue  # an upload's own, which ends with it
         op = name[len(prefix):]
         # The writer and its tree do not wait for the store: one that cannot be written now leaves neither behind.
-        with contextlib.suppress(OSError, ProgonError):
-            sourcestore.op_tombstone(ctx, name)
-        if record is not None:
-            _stop_writer(ctx, record.get("pid"), record.get("start_ticks"), stop_seconds)
-        with contextlib.suppress(OSError, ProgonError):
-            _remove_staging(ctx, gid, op)
+        try:
+            with contextlib.suppress(OSError, ProgonError):
+                sourcestore.op_tombstone(ctx, name, stop=stop_store)
+        finally:
+            if record is not None:
+                stopping = ctx.monotonic()
+                _stop_writer(ctx, record.get("pid"), record.get("start_ticks"), stop_seconds)
+                if store_deadline is not None:
+                    store_deadline += ctx.monotonic() - stopping
+            with contextlib.suppress(OSError, ProgonError):
+                _remove_staging(ctx, gid, op)
         cleaned = True
         for remove in (sourcestore.incoming_remove, sourcestore.unpin):
             try:
-                remove(ctx, name)
+                remove(ctx, name, stop=stop_store)
             except (OSError, ProgonError):
                 cleaned = False
         if cleaned:
             with contextlib.suppress(OSError, ProgonError):  # the next end or gc pass removes it
-                sourcestore.op_remove(ctx, name)
+                sourcestore.op_remove(ctx, name, stop=stop_store)
     for staging in _stagings(ctx, gid):  # the trees of operations the store has nothing of
         if staging.name[len("source-"):] not in {name[len(prefix):] for name, _ in operations}:
             tree.remove(staging)
@@ -1051,13 +1083,13 @@ def _abandon(ctx, gid, name, op, stop):
         sourcestore.abandon_ask(ctx, name, cancelled)
 
 
-def _end_quietly(ctx, gid, name, op):
+def _end_quietly(ctx, gid, name, op, *, stop=imagestore.never):
     """After a publication: the operation's pins, incoming files, record and the rest of its directory go."""
     try:
-        sourcestore.unpin(ctx, name)
-        sourcestore.incoming_remove(ctx, name)
-        sourcestore.op_remove(ctx, name)
-    except (OSError, ProgonError):
+        sourcestore.unpin(ctx, name, stop=stop)
+        sourcestore.incoming_remove(ctx, name, stop=stop)
+        sourcestore.op_remove(ctx, name, stop=stop)
+    except (OSError, ProgonError, imagestore.Stopped):
         pass  # a dead operation's pins hold nothing; gc removes what is left
     try:
         _remove_staging(ctx, gid, op)

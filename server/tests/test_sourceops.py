@@ -698,6 +698,62 @@ class AskAndPutTest(SourceOpsCase):
         self.nothing_begun()
         self.assertEqual(self.links(self.site.source_store, sha(b"kept\n")), 1)
 
+    def test_a_busy_store_falls_back_while_beginning_or_replacing_an_ask(self):
+        data = b"kept\n"
+        entries = [("kept.txt", "file", data)]
+        for replace in (False, True):
+            with self.subTest(replace=replace):
+                self.setUp()
+                self.warm(entries)
+                previous = self.asked(entries) if replace else None
+                self.site.control_time()
+                elapsed = FakeClock(0.0)
+                self.site.elapsed = elapsed
+                with (self.site.source_store / "lock").open("rb") as held:
+                    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+                    def release_on_overrun(now):
+                        if elapsed() >= 6.0:
+                            held.close()
+                        else:
+                            elapsed.advance(2.0)
+
+                    self.site.on_sleep = release_on_overrun
+                    result = self.asked(entries)
+                    self.assertEqual((result["action"], result.get("reason")), ("archive", "ledger"))
+                    self.assertFalse(held.closed)
+                    self.assertEqual(elapsed(), 2.0 if replace else 4.0)
+                    self.assertNotIn("op", result)
+                    if previous is not None:
+                        _, denied, _ = self.put(previous["op"], [])
+                        self.assertEqual(denied["error"]["code"], "source_stale")
+
+                self.site.ok(self.site.call("gc"))
+                self.assertEqual(self.links(self.site.source_store, sha(data)), 1)
+                self.nothing_begun()
+
+    def test_an_ask_recovers_its_published_tree_even_when_the_store_is_busy(self):
+        entries = [("kept.txt", "file", b"kept\n")]
+        self.send(entries)
+        grant = self.record()
+        grant["source_op"]["state"] = "publishing"
+        store.write_grant(self.site.root, grant)
+        self.site.control_time()
+        limit = self.site.clock.now + 10
+        with (self.site.source_store / "lock").open("rb") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+            def release_on_overrun(now):
+                if now >= limit:
+                    held.close()
+
+            self.site.on_sleep = release_on_overrun
+            result = self.asked(entries)
+            self.assertFalse(held.closed)
+
+        self.assertEqual((result["action"], result["op"]), ("published", grant["source_op"]["id"]))
+        self.assertEqual(published_tree(self.repo()), published(entries))
+
     def test_a_content_of_need_that_was_not_sent_is_missing_with_its_hash(self):
         first, second = b"sent\n", b"not sent\n"
         answer = self.asked([("one.txt", "file", first), ("two.txt", "file", second)])
@@ -942,11 +998,11 @@ class EndOfOperationTest(SourceOpsCase):
                 self.assertTrue(staging.is_dir() and incoming.is_dir() and pin.is_dir() and record.is_file())
                 seen, real_remove = [], sourcestore.op_remove
 
-                def remove(ctx, removed):
+                def remove(ctx, removed, **kwargs):
                     if removed == name:
                         seen.append((staging.exists(), incoming.exists(), pin.exists(), process.poll() is not None,
                                      json.loads(record.read_text())["state"]))
-                    return real_remove(ctx, removed)
+                    return real_remove(ctx, removed, **kwargs)
                 signals, killing = self.watch(process)
                 begun = self.site.clock()
                 with killing, mock.patch.object(sourcestore, "op_remove", remove):
@@ -1004,11 +1060,11 @@ class EndOfOperationTest(SourceOpsCase):
         answer, name, process = self.begin_writer(ignore_term=False)
         calls, real_unpin = [], sourcestore.unpin
 
-        def unpin(ctx, removed):
+        def unpin(ctx, removed, **kwargs):
             if not calls:
                 calls.append(removed)
                 raise OSError(errno.EIO, "injected")
-            return real_unpin(ctx, removed)
+            return real_unpin(ctx, removed, **kwargs)
         record = self.site.source_store / "ops" / (name + ".json")
         with reap_writer(process, terminating_signal=signal.SIGTERM), mock.patch.object(sourcestore, "unpin", unpin):
             self.trigger("source-ask")
@@ -1401,6 +1457,64 @@ class ActivationTest(SourceOpsCase):
                 self.assertEqual((code, (document.get("error") or {}).get("code")), (4, "grant_released"))
                 self.assertEqual(self.site.ok(release.result(timeout=5))["state"], "released")
         self.nothing_begun()
+
+    def test_forced_release_and_legacy_release_signal_a_grant_locked_ask(self):
+        entries = [("a.txt", "file", b"a\n")]
+        for force, legacy in ((True, False), (False, True), (True, True)):
+            with self.subTest(force=force, legacy=legacy):
+                self.setUp()
+                gid = self.grant["grant_id"]
+                marker = store.open_path(self.site.root, gid)
+                if legacy:
+                    grant = self.record()
+                    grant.pop("open_file")
+                    store.write_grant(self.site.root, grant)
+                    marker.unlink()
+                asking, release_waiting = Event(), Event()
+                reserve = sourceroom.reserve_write
+                grant_lock = store.grant_lock
+                credentials = ("--grant", gid, "--force", "--reason", "verified by operator") if force \
+                    else self.site.cred(self.grant)
+
+                def reserve_after_release(*args, **kwargs):
+                    asking.set()
+                    self.assertTrue(release_waiting.wait(5))
+                    return reserve(*args, **kwargs)
+
+                def release_lock(*args, **kwargs):
+                    release_waiting.set()
+                    return grant_lock(*args, **kwargs)
+
+                no_marker_room = failing_open(lambda path: Path(path) == marker, errno.ENOSPC) if legacy \
+                    else contextlib.nullcontext()
+                with no_marker_room, mock.patch.object(sourceroom, "reserve_write", side_effect=reserve_after_release), \
+                        ThreadPoolExecutor(max_workers=2) as commands:
+                    ask = commands.submit(self.ask, entries)
+                    self.assertTrue(asking.wait(5))
+                    with mock.patch.object(store, "grant_lock", side_effect=release_lock):
+                        release = commands.submit(self.site.call, "release", *credentials)
+                        code, document, _ = ask.result(timeout=5)
+                        answer = self.site.ok(release.result(timeout=5))
+
+                self.assertEqual((code, (document.get("error") or {}).get("code")), (4, "grant_released"))
+                self.assertEqual(answer["state"], "released")
+                if force:
+                    self.assertEqual(answer["audit"], "recorded")
+                    audit = [event for event in self.record()["events"] if event["kind"] == "operator_release"]
+                    self.assertEqual(len(audit), 1)
+                self.nothing_begun()
+
+    def test_a_legacy_grant_with_no_cleanup_file_can_start_a_source_ask(self):
+        grant = self.record()
+        grant.pop("open_file")
+        store.write_grant(self.site.root, grant)
+        gid = grant["grant_id"]
+        store.open_path(self.site.root, gid).unlink()
+        (store.grants_dir(self.site.root) / (gid + ".cleanup")).unlink()
+
+        data = b"not cached"
+        answer = self.asked([("a.txt", "file", data)])
+        self.assertEqual((answer["action"], answer["need"]), ("need", [sha(data)]))
 
     def test_a_paused_pipe_stops_before_the_peer_closes_it(self):
         body = manifest([("a.txt", "file", b"a\n")])

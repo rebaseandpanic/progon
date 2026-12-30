@@ -114,14 +114,16 @@ REASON_LIMIT = 200
 
 def release(ctx, gid, token):
     grant = grants.authenticate(ctx, gid, token)
-    if grant.get("open_file") and not grants.is_terminal(grant):
-        # A transfer holding the grant lock must be able to see the release before yielding that lock.
-        store.close_grant(ctx.root, gid)
-    with store.grant_lock(ctx.root, gid):
-        grant = grants.authenticate(ctx, gid, token)
-        grants.reconcile(ctx, grant)
-        _write(ctx, grant)
-    return _released(ctx, gid, grant)
+    cleanup_owned = not grants.is_terminal(grant)
+    with store.cleanup_lock(ctx.root, gid) if cleanup_owned else contextlib.nullcontext():
+        if cleanup_owned and grant.get("open_file"):
+            # A transfer holding the grant lock sees the signal first. GC sees it too, so own cleanup already.
+            store.close_grant(ctx.root, gid)
+        with store.grant_lock(ctx.root, gid):
+            grant = grants.authenticate(ctx, gid, token)
+            grants.reconcile(ctx, grant)
+            _write(ctx, grant)
+        return _released(ctx, gid, grant, cleanup_owned=cleanup_owned)
 
 
 def operator_release(ctx, gid, reason):
@@ -132,29 +134,44 @@ def operator_release(ctx, gid, reason):
     grants.validate_text("reason", reason, REASON_LIMIT)
     if not store.valid_grant_id(gid):
         raise ProgonError("invalid_arguments", "malformed grant id", {"grant_id": gid})
-    with store.grant_lock(ctx.root, gid):
-        grant = store.read_grant(ctx.root, gid)
-        if grant is None:
-            raise ProgonError("unknown_grant", "no such grant", {"grant_id": gid})
-        # the request is on record before anything of Docker is asked (a reconcile that fails leaves it there)
-        store.add_event(grant, store.make_event(ctx.now(), "operator_release", None, None, reason))
-        recorded = _write(ctx, grant)
+    grant = store.read_grant(ctx.root, gid)
+    if grant is None:
+        raise ProgonError("unknown_grant", "no such grant", {"grant_id": gid})
+    with contextlib.ExitStack() as locks:
+        cleanup_owned = False
+        if not grants.is_terminal(grant):
+            try:
+                locks.enter_context(store.cleanup_lock(ctx.root, gid))
+            except ProgonError:
+                pass  # still record the operator's request even when cleanup cannot start yet
+            else:
+                cleanup_owned = True
+                if grant.get("open_file"):
+                    store.close_grant(ctx.root, gid)
+        with store.grant_lock(ctx.root, gid):
+            grant = store.read_grant(ctx.root, gid)
+            if grant is None:
+                raise ProgonError("unknown_grant", "no such grant", {"grant_id": gid})
+            # the request is on record before anything of Docker is asked (a reconcile that fails leaves it there)
+            store.add_event(grant, store.make_event(ctx.now(), "operator_release", None, None, reason))
+            recorded = _write(ctx, grant)
+            try:
+                grants.reconcile(ctx, grant)
+            finally:
+                recorded = _write(ctx, grant) or recorded  # the event is on record when either write took it
+        audit = "recorded" if recorded else "not_recorded"
         try:
-            grants.reconcile(ctx, grant)
-        finally:
-            recorded = _write(ctx, grant) or recorded  # the event is on record when either write took it
-    audit = "recorded" if recorded else "not_recorded"
-    try:
-        return dict(_released(ctx, gid, grant), audit=audit)
-    except ProgonError as exc:
-        exc.details = dict(exc.details or {}, audit=audit)  # a cleanup left pending: the request is on record or not
-        raise
+            return dict(_released(ctx, gid, grant, cleanup_owned=cleanup_owned), audit=audit)
+        except ProgonError as exc:
+            exc.details = dict(exc.details or {}, audit=audit)  # a cleanup left pending: the request is on record or not
+            raise
 
 
-def _released(ctx, gid, grant):
+def _released(ctx, gid, grant, *, cleanup_owned=False):
     if grants.is_terminal(grant) and not grant.get("cleanup_pending") and not os.path.lexists(grant["workdir"]):
         return {"state": grant["state"]}
-    state = cleanup(ctx, gid, "released")
+    clean = _cleanup_locked if cleanup_owned else cleanup
+    state = clean(ctx, gid, "released")
     return {"state": state}
 
 
@@ -167,30 +184,34 @@ def cleanup(ctx, gid, final_state):
     preparation flock. Docker and workdir cleanup follow.
     """
     with store.cleanup_lock(ctx.root, gid):
-        with store.grant_lock(ctx.root, gid):
-            snapshot = store.read_grant(ctx.root, gid)
-            if snapshot is None:
-                raise ProgonError("unknown_grant", "no such grant", {"grant_id": gid})
-            store.close_grant(ctx.root, gid)  # the fence that holds when the record below cannot be written
-            if not grants.is_terminal(snapshot) and not snapshot.get("closing"):
-                snapshot["closing"] = final_state
-                _write(ctx, snapshot)
-        with contextlib.ExitStack() as stage:
-            try:
-                # the image stage's executor ended, and none of the grant runs until the cleanup is done
-                stage.enter_context(imagestage.executor_stopped(ctx, gid))
-            except Exception as exc:
-                with store.grant_lock(ctx.root, gid):
-                    raise _cleanup_failed(ctx, store.read_grant(ctx.root, gid), final_state, _as_error(exc))
-            try:
-                preparation.cleanup_fence(ctx.root, gid)
-            except preparation.PreparationError as exc:
-                refusal = from_component(exc)
-                with store.grant_lock(ctx.root, gid):
-                    pending = _cleanup_failed(ctx, store.read_grant(ctx.root, gid), final_state, refusal)
-                # An expiring grant is closed now; gc retries the cleanup.
-                raise pending if final_state == "expired" else refusal
-            return _clean(ctx, gid, final_state, snapshot)
+        return _cleanup_locked(ctx, gid, final_state)
+
+
+def _cleanup_locked(ctx, gid, final_state):
+    with store.grant_lock(ctx.root, gid):
+        snapshot = store.read_grant(ctx.root, gid)
+        if snapshot is None:
+            raise ProgonError("unknown_grant", "no such grant", {"grant_id": gid})
+        store.close_grant(ctx.root, gid)  # the fence that holds when the record below cannot be written
+        if not grants.is_terminal(snapshot) and not snapshot.get("closing"):
+            snapshot["closing"] = final_state
+            _write(ctx, snapshot)
+    with contextlib.ExitStack() as stage:
+        try:
+            # the image stage's executor ended, and none of the grant runs until the cleanup is done
+            stage.enter_context(imagestage.executor_stopped(ctx, gid))
+        except Exception as exc:
+            with store.grant_lock(ctx.root, gid):
+                raise _cleanup_failed(ctx, store.read_grant(ctx.root, gid), final_state, _as_error(exc))
+        try:
+            preparation.cleanup_fence(ctx.root, gid)
+        except preparation.PreparationError as exc:
+            refusal = from_component(exc)
+            with store.grant_lock(ctx.root, gid):
+                pending = _cleanup_failed(ctx, store.read_grant(ctx.root, gid), final_state, refusal)
+            # An expiring grant is closed now; gc retries the cleanup.
+            raise pending if final_state == "expired" else refusal
+        return _clean(ctx, gid, final_state, snapshot)
 
 
 def _clean(ctx, gid, final_state, snapshot):
@@ -753,6 +774,8 @@ def _take_left(ctx, gid, enough):
 
 def _retry_images(ctx, grant, left, enough, protected, peer_tags):
     """Resume the recorded topology scan while checking names only within the current turn."""
+    durable = grant["images_left"]
+    ancestry = ("tag_plan", "parents", "images", "peer_wait")
     if "discovery" in left:
         _discover_deferred_images(ctx, grant, left, enough, protected)
     retry = left["retry"] = dict(left.get("retry") or {})
@@ -819,6 +842,8 @@ def _retry_images(ctx, grant, left, enough, protected, peer_tags):
                 children = descendants.get(image_id, ())
                 named_elsewhere = lambda child: _outside_namespace(child, prefix)
                 try:
+                    if image_id in protected:
+                        recent.clear()  # a shared tag may go only after current name checks
                     info = inspect_live(tag)
                     if info is not None and info.get("Id") != image_id:
                         retry.clear()  # a tag moved; make a plan for its current image first
@@ -835,14 +860,20 @@ def _retry_images(ctx, grant, left, enough, protected, peer_tags):
                             parents[image_id] = parent
                             images = left["images"] = {i: p for i, p in images.items() if i != image_id}
                         left["parents"] = parents
-                        if not _write(ctx, {**grant, "images_left": left}):
-                            return False
-                        recent.clear()
-                        info = inspect_live(tag)
-                        if not _other_reference(info, tag, image_id):
-                            retry.clear()
-                            return False
-                        named_above = _named_descendant(image_id, children, inspect_live, named_elsewhere)
+                        if any(left.get(field) != durable.get(field) for field in ancestry):
+                            if not _write(ctx, {**grant, "images_left": left}):
+                                # Leave the affected family pending and continue with unrelated tags.
+                                waiting_for.update([image_id, *ancestors])
+                                retry["blocked"] = sorted(waiting_for)
+                                retry["next_tag"] = index + 1
+                                continue
+                            durable = {**left, "parents": dict(parents)}
+                            recent.clear()
+                            info = inspect_live(tag)
+                            if not _other_reference(info, tag, image_id):
+                                retry.clear()
+                                return False
+                            named_above = _named_descendant(image_id, children, inspect_live, named_elsewhere)
                 except _ImageInspectBudget:
                     blocked = waiting_for.union(ancestors)
                     later = order[index + 1:]
@@ -1879,8 +1910,10 @@ def _adopt_open_marker(ctx, gid):
     it on a full disk is closed to preparation and found again by gc like one of a new grant. Skipped while a cleanup
     of the grant runs, and when the files or the record cannot be written (the next pass tries again)."""
     try:
-        with store.cleanup_lock(ctx.root, gid):
-            with store.grant_lock(ctx.root, gid):
+        with store.cleanup_lock(ctx.root, gid, shared=True):
+            with store.grant_lock(ctx.root, gid, wait=False) as locked:
+                if not locked:
+                    return
                 grant = store.read_grant(ctx.root, gid)
                 if grant is None or grant.get("open_file") or grant.get("closing") or grant.get("cleanup_pending") \
                         or grants.is_terminal(grant):

@@ -748,10 +748,10 @@ Rebuilding a tree from cached contents checks the same stop signal between entri
 including on a root whose source store is on a separate filesystem.
 When a source ask falls back to the archive, cleanup of its unannounced operation has at most 2 s within the
 call deadline. If the store is still busy, its pins and record can be reclaimed after the request process exits.
-A release with the grant's token authenticates and closes its open marker before waiting for the grant lock.
-An in-flight transfer can see the closure while it holds that lock and stop before recording a publication.
-Cleanup still waits for the grant lock. Forced release and legacy grants without an open marker signal closure
-when cleanup holds that lock.
+A release with the grant's token and a forced release take ownership of cleanup before waiting for the grant lock.
+They close the open marker if the grant has one. A transfer on a legacy grant without a marker checks whether
+its cleanup lock is held for exclusive use. An in-flight transfer can see the closure while it holds the grant
+lock and stop before recording a publication. Cleanup and the forced-release audit still wait for the grant lock.
 
 The fill: on a root that enables the store, `upload` takes the sha256 of each regular file of the archive as it
 writes it; once the file is written whole, a content the store holds is used (nothing written) and one it lacks is
@@ -1379,7 +1379,9 @@ src_ev − src_cl − max(0, others_unused − max(0, img_ev − img_cl))))` and
 src_ev_i − src_cl_i))`, the free space itself must hold: it is taken off `free` and `ifree`, so each write counts
 once. Disk room in `status` and admission adds `img_net + src_net` less those uncovered writes (so it may fall below
 what the free space alone gives); admission takes `ifree + src_net_i` less the uncovered inodes for the free inodes
-it checks against its floor of 1000. These are read at the call itself, never walking `objects/`. While a directory of
+it checks against its floor of 1000. Admission can rebuild a missing or invalid source estimate before taking
+the root and ledger locks, if it takes the source-store lock within 2 s. The recheck under the ledger and the
+status estimate budget at most 2 s each for both the lock wait and recovery. While a directory of
 the ledger cannot be read, nothing evictable is counted. Measured free bytes and inodes are reduced by the
 live writes in the readable records. If `source-writes/` itself is unreadable, writes reserved there may be
 undercounted, and admission uses the measured space. If the required reserve cannot be published, no grant is made.
@@ -1425,6 +1427,8 @@ store lacks when the portion is reserved.
 Pinning cached contents against other grants' promises has a 2 s budget for the ledger and source-store locks
 and for checking and pinning the contents. If it cannot finish in that budget, `source-ask` releases the ledger
 and falls back to the archive with `reason: ledger`.
+Starting an ask and cleaning up its previous operation each have a separate 2 s budget for source-store work.
+If cleanup is deferred, the previous operation is cancelled on the grant record before the archive answer.
 A retried `source-put` can record its new writer early if the reservation fits without eviction. Otherwise it
 makes the grant's promised room free first, settling its claims, and then reserves the writer's record.
 

@@ -313,6 +313,25 @@ def _pinned_roots(bound, guard):
             if name in images or (name.startswith("ext:") and name[len("ext:"):] in images)]
 
 
+class _EvictionInventory:
+    """Share completed daemon reads across the space checks and selection for a single removal."""
+
+    def __init__(self, docker):
+        self.docker = docker
+        self.info = None
+        self.usage = None
+
+    def daemon_info(self, **options):
+        if self.info is None:
+            self.info = self.docker.daemon_info(**options)
+        return self.info
+
+    def image_disk_usage(self, **options):
+        if self.usage is None:
+            self.usage = self.docker.image_disk_usage(**options)
+        return self.usage
+
+
 def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestore.never, sleep=time.sleep,
           info=None, *, report=None, image_directory=None, gid=None, check_space=None, monotonic=time.monotonic):
     """Free the filesystem `fs` until `free()` (its free bytes now) reaches `target_bytes`, or nothing is left to
@@ -327,12 +346,12 @@ def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestor
         return stop() or (EVICTION_TIMEOUT if monotonic() >= until else None)
 
     @contextlib.contextmanager
-    def space():
+    def space(inventory):
         if check_space is None:
             with bound.ledger_lock(stop=cancelled, sleep=sleep):
                 yield free(), target_bytes
         else:
-            with check_space(cancelled) as measured:
+            with check_space(cancelled, inventory) as measured:
                 yield measured
 
     imagestore.check_stop(cancelled)
@@ -342,16 +361,17 @@ def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestor
         try:
             while True:
                 imagestore.check_stop(cancelled)
-                with space() as (have, required):
+                inventory = _EvictionInventory(docker)
+                with space(inventory) as (have, required):
                     if have >= required:
                         report["enough"] = True
                         break
                     keep = diskledger.other_image_claims(bound.path, fs, gid)
                 guard = protected(bound.path, cancelled)
-                options = _eviction_options(bound, docker, device, fs, info, cancelled, sleep, image_directory,
+                options = _eviction_options(bound, inventory, device, fs, info, cancelled, sleep, image_directory,
                                             tried, guard, keep)
                 if not options:
-                    with space() as (have, required):
+                    with space(inventory) as (have, required):
                         if have < required and diskledger.other_image_claims(bound.path, fs, gid) < keep:
                             continue
                         report["enough"] = have >= required
@@ -360,7 +380,7 @@ def evict(bound, docker, device, fs, free, target_bytes, project, stop=imagestor
                 imagestore.check_stop(cancelled)
                 with contextlib.ExitStack() as held:
                     # A server on the previous version can add a claim without holding evict.lock.
-                    with space() as (before, required):
+                    with space(inventory) as (before, required):
                         if before >= required:
                             report["enough"] = True
                             break
@@ -510,10 +530,10 @@ class Room:
         if not discount or have >= required + discount:
             return required
 
-        backing = self._measure_backing(fs, claims, stop)
+        backing = self._measure_backing(fs, claims, stop, self.docker)
         return required + min(discount, max(0, claims - backing))
 
-    def _measure_backing(self, fs, claims, stop):
+    def _measure_backing(self, fs, claims, stop, inventory):
         """Check local backing first and retry one transient failure if more backing must be measured."""
         for attempt in range(2):
             if stop():
@@ -528,7 +548,7 @@ class Room:
                 deadline = self.monotonic() + WATCH_SECONDS
 
             try:
-                backing = evictable(self.bound, self.docker, self.device, fs, stop=stop_inventory, sleep=self.sleep,
+                backing = evictable(self.bound, inventory, self.device, fs, stop=stop_inventory, sleep=self.sleep,
                                     image_directory=self.image_directory, allow_unresolved_docker=attempt == 1,
                                     require_docker_location=True, enough_local_bytes=claims, start_docker=start_docker)
                 # The local deadline bounds an unfinished inventory. Keep a complete result unless externally stopped.
@@ -575,7 +595,8 @@ class Room:
                 with self.evicting():
                     evict(self.bound, self.docker, self.device, fs, free, extra, self.project,
                           stop=self.stop, sleep=self.sleep, report=report, image_directory=self.image_directory,
-                          gid=self.gid, check_space=lambda stop: self._checked_space(fs, free, extra, eviction_stop=stop),
+                          gid=self.gid, check_space=lambda stop, inventory: self._checked_space(
+                              fs, free, extra, eviction=(stop, inventory)),
                           monotonic=self.monotonic)
             except imagestore.Stopped as exc:
                 if exc.reason != EVICTION_TIMEOUT:
@@ -600,9 +621,9 @@ class Room:
             return space
 
     @contextlib.contextmanager
-    def _checked_space(self, fs, free, extra, *, eviction_stop=None):
+    def _checked_space(self, fs, free, extra, *, eviction=None):
         """Check the line and let a writer reserve room under the ledger. Measure image backing outside it."""
-        stop = self.stop if eviction_stop is None else eviction_stop
+        stop, inventory = (self.stop, self.docker) if eviction is None else eviction
         with self.bound.ledger_lock(stop=stop, sleep=self.sleep):
             imagestore.check_stop(stop)
             have = free()
@@ -613,10 +634,10 @@ class Room:
                 return
         # A writer contending with an eviction can use the full reserve line. It needs the eviction lock
         # only if it cannot meet that line and needs to make space itself.
-        lock = imagestore.attempt(self.bound.path / "evict.lock", shared=True) if eviction_stop is None \
+        lock = imagestore.attempt(self.bound.path / "evict.lock", shared=True) if eviction is None \
             else contextlib.nullcontext(True)  # eviction already holds the exclusive lock
         with lock as stable:
-            backing = self._measure_backing(fs, claims, stop) if stable else 0
+            backing = self._measure_backing(fs, claims, stop, inventory) if stable else 0
             with self.bound.ledger_lock(stop=stop, sleep=self.sleep):
                 imagestore.check_stop(stop)
                 line, discount, claims = diskledger.image_step_line(self.bound.path, fs, self.gid, self.floor_bytes,

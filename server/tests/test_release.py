@@ -2626,6 +2626,100 @@ class ReleaseTest(unittest.TestCase):
                 for ref in (peer_tag, child_id, step, base["Id"]):
                     self.assertIsNone(docker.image_inspect(ref), ref)
 
+    def deferred_shared_stack(self, *, independent=False, another_shared=False):
+        tags, step = self.stacked_builds()
+        site = self.site
+        docker = site.docker
+        child = docker.images[tags[1]]
+        child_id = child["Id"]
+        write_job(site.root, "b" * 24, self.gid, state="succeeded", kind="build", seq=2,
+                  image_id=child_id, grant_steps=[step], grant_steps_complete=False)
+        if independent:
+            tags.append("pg-%s/load:1" % self.gid[:12])
+            docker.images[tags[-1]] = {"Id": "sha256:" + "4" * 64, "Config": {}}
+        peer = Site(self, toml=site.toml)
+        peer.docker = docker
+        offer = peer.grant()
+        peer_id = offer["grant_id"]
+        docker.images["pg-%s/load:1" % peer_id[:12]] = child
+        peer_images = [{"id": child_id}]
+        if another_shared:
+            tags.append("pg-%s/load:2" % self.gid[:12])
+            another = {"Id": "sha256:" + "5" * 64, "Config": {"Labels": dict(self.labels)}}
+            docker.images[tags[-1]] = docker.images["pg-%s/load:2" % peer_id[:12]] = another
+            peer_images.append({"id": another["Id"]})
+        write_job(peer.root, "c" * 24, peer_id, state="succeeded", kind="load", images=peer_images)
+        with imagestore.hold(site.image_store / "builds.lock", shared=True):
+            site.ok(site.call("release", *self.cred))
+        return tags, step, child_id
+
+    def test_deferred_gc_reclaims_an_independent_tag_when_saving_shared_ancestry_fails(self):
+        tags, step, child_id = self.deferred_shared_stack(independent=True)
+        docker = self.site.docker
+        write_grant = store.write_grant
+        refused = []
+
+        def refuse_shared_write(root, grant):
+            if grant["grant_id"] == self.gid and child_id in (grant.get("images_left") or {}).get("peer_wait", {}):
+                refused.append(True)
+                raise OSError(errno.ENOSPC, "cannot save shared ancestry")
+            return write_grant(root, grant)
+
+        with mock.patch.object(store, "write_grant", side_effect=refuse_shared_write):
+            self.site.ok(self.site.call("gc"))
+        self.assertTrue(refused)
+        self.assertIsNone(docker.image_inspect(tags[-1]))
+        for ref in (*tags[:2], step):
+            self.assertIsNotNone(docker.image_inspect(ref), ref)
+
+        self.site.ok(self.site.call("gc"))
+        self.assertIsNone(docker.image_inspect(tags[1]))
+        self.assertIsNotNone(docker.image_inspect(step))
+
+    def test_deferred_gc_can_finish_with_ancestry_saved_in_a_previous_turn(self):
+        tags, step, child_id = self.deferred_shared_stack()
+        site = self.site
+        docker = site.docker
+        write_grant, inspect = store.write_grant, docker.image_inspect
+        saved = False
+
+        def finish_write(root, grant):
+            nonlocal saved
+            write_grant(root, grant)
+            if not saved and grant["grant_id"] == self.gid \
+                    and child_id in (grant.get("images_left") or {}).get("peer_wait", {}):
+                saved = True
+                site.clock.advance(buildcache.GC_SECONDS * 0.6)
+
+        def slow_shared_tag(ref, stop=None):
+            if saved and ref == tags[1]:
+                site.clock.advance(buildcache.GC_SECONDS * 0.6)
+            return inspect(ref, stop=stop)
+
+        with mock.patch.object(store, "write_grant", side_effect=finish_write), \
+                mock.patch.object(docker, "image_inspect", side_effect=slow_shared_tag):
+            site.ok(site.call("gc"))
+            self.assertTrue(saved)
+            self.assertIn(tags[1], docker.images)
+            self.assertEqual(site.stored(self.grant)["images_left"]["peer_wait"][child_id], step)
+            site.ok(site.call("gc"))
+
+        self.assertIsNone(docker.image_inspect(tags[1]))
+        for ref in (child_id, tags[0], step):
+            self.assertIsNotNone(docker.image_inspect(ref), ref)
+
+    def test_deferred_gc_saves_each_shared_family_before_removing_its_tag(self):
+        tags, step, child_id = self.deferred_shared_stack(another_shared=True)
+        docker = self.site.docker
+        other_id = docker.images[tags[-1]]["Id"]
+        report = self.site.ok(self.site.call("gc"))
+        self.assertNotIn("error", report["build_cache"])
+        self.assertIsNone(docker.image_inspect(tags[1]))
+        self.assertIsNone(docker.image_inspect(tags[-1]))
+        pending = self.site.stored(self.grant)["images_left"]
+        self.assertEqual(pending["peer_wait"], {child_id: step, other_id: None})
+        self.assertIsNotNone(docker.image_inspect(step))
+
     def test_deferred_gc_preserves_shared_ancestry_across_an_interrupted_untag(self):
         for interruption, external in (("after_untag", False), ("after_untag", True), ("legacy_after_untag", False),
                                        ("write", False), ("write_once", False), ("peer_tag_lost", False),
@@ -3073,6 +3167,34 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(document["removed"], [{"grant_id": self.gid, "action": "cleaned"}])
         self.assertEqual(self.site.stored(self.grant)["state"], "released")
 
+    def test_gc_skips_locked_legacy_adoption_and_can_adopt_with_a_shared_cleanup_holder(self):
+        root = self.site.root
+        grant = self.site.stored(self.grant)
+        del grant["open_file"]
+        store.write_grant(root, grant)
+        marker = store.open_path(root, self.gid)
+        marker.unlink()
+
+        history_started = threading.Event()
+        sync_history = history.sync
+
+        def signal_history(*args, **kwargs):
+            history_started.set()
+            return sync_history(*args, **kwargs)
+
+        with store.cleanup_lock(root, self.gid, shared=True):
+            with mock.patch.object(history, "sync", side_effect=signal_history):
+                with store.grant_lock(root, self.gid):
+                    collecting = self.site.call_in_thread("gc")
+                    self.addCleanup(collecting.join, 5)
+                    self.assertTrue(history_started.wait(5))
+                    self.assertFalse(marker.exists())
+                self.site.ok(collecting.result(5))
+            self.site.ok(self.site.call("gc"))
+
+        self.assertTrue(marker.exists())
+        self.assertTrue(self.site.stored(self.grant)["open_file"])
+
     def no_new_state_files(self):
         """A full disk that refuses every new file under state/ (inodes exhausted), the grant's own included."""
         real_open = os.open
@@ -3369,6 +3491,56 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(seen[1], [{"grant_id": self.gid, "code": "cleanup_pending"}])
         self.assertEqual(self.site.broker.cleaned, [self.gid])
         self.assertEqual(self.site.stored(self.grant)["state"], "released")
+
+    def test_release_owns_cleanup_when_gc_observes_its_closed_marker(self):
+        closed = store.close_grant
+        observed = []
+        probed = False
+
+        def closed_then_gc(root, gid):
+            nonlocal probed
+            closed(root, gid)
+            if not probed:
+                probed = True
+                observed.append(self.site.ok(self.site.call("gc")))
+
+        with mock.patch.object(store, "close_grant", side_effect=closed_then_gc):
+            answer = self.site.ok(self.site.call("release", *self.cred))
+        [gc] = observed
+        self.assertEqual(gc["pending"], [{"grant_id": self.gid, "code": "cleanup_pending"}])
+        self.assertEqual(gc["removed"], [])
+        self.assertEqual(answer["state"], "released")
+        self.assertEqual(self.site.broker.cleaned, [self.gid])
+
+    def test_forced_release_reports_an_unknown_grant_if_its_record_is_absent_or_disappears(self):
+        unknown = "f" * 32
+        args = ("--force", "--reason", "operator request")
+        for gid, disappears in ((unknown, False), (self.gid, True)):
+            with self.subTest(disappears=disappears):
+                record = store.grant_path(self.site.root, gid)
+                grant_lock = store.grant_lock
+
+                def vanish_before_lock(root, target):
+                    if record.exists():
+                        record.rename(record.with_suffix(".gone"))
+                    return grant_lock(root, target)
+
+                interleaving = mock.patch.object(store, "grant_lock", side_effect=vanish_before_lock) \
+                    if disappears else contextlib.nullcontext()
+                with interleaving:
+                    _, response, _ = self.site.call("release", "--grant", gid, *args)
+                self.assertEqual(response["error"]["code"], "unknown_grant")
+                self.assertEqual(response["error"]["details"]["grant_id"], gid)
+
+    def test_forced_release_preserves_the_cleanup_refusal_and_its_audit(self):
+        with store.cleanup_lock(self.site.root, self.gid):
+            _, response, _ = self.site.call("release", "--grant", self.gid, "--force", "--reason", "operator request")
+        self.assertEqual(response["error"]["code"], "cleanup_pending")
+        details = response["error"]["details"]
+        self.assertEqual((details["grant_id"], details["cause"], details["audit"]),
+                         (self.gid, "cleanup_running", "recorded"))
+        self.assertIn("operator_release", [event["kind"] for event in self.site.stored(self.grant)["events"]])
+        self.assertEqual(self.site.broker.cleaned, [])
 
     def test_gc_finishes_a_release_refused_by_a_pending_preparation_of_the_grant(self):
         own = os.getpid()

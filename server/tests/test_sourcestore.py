@@ -524,6 +524,34 @@ class VerifiedReadTest(StoreTest):
         with self.assertRaises(OSError):
             os.fstat(fd)
 
+    def test_verifying_a_changed_content_stops_while_waiting_to_quarantine_it(self):
+        os.chmod(self.target, 0o600)
+        changed = b"THE BYTES OF A FILE"
+        self.target.write_bytes(changed)
+        waits = 0
+        self.site.control_time()
+
+        with (self.path / "lock").open("rb") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+            def wait(_):
+                nonlocal waits
+                waits += 1
+                if waits == 2:
+                    held.close()  # a missing cancellation check must still let the assertion run
+
+            def stop():
+                return "grant_released" if waits else None
+
+            self.site.on_sleep = wait
+            with sourcestore.reader(self.ctx, self.name, sha(self.data), len(self.data), stop=stop) as reader:
+                self.assertEqual(reader.read(len(changed)), changed)
+                with self.assertRaises(imagestore.Stopped) as caught:
+                    reader.verify()
+            self.assertEqual(caught.exception.reason, "grant_released")
+            self.assertFalse(held.closed)
+        self.assertTrue(self.target.exists())
+
     def test_reader_and_has_answer_for_a_content_as_its_read_does(self):
         digest, size, target = sha(self.data), len(self.data), str(self.target)
         absent = sha(b"never stored")
@@ -1135,6 +1163,76 @@ class DeadOperationTest(StoreTest):
                 self.assertEqual(sourcestore.estimate(self.ctx, self.fs()).inodes, 0 if expected else 1)
                 self.assertEqual(pinned.exists(), expected)
 
+    def test_pins_survive_an_ask_that_publishes_as_its_process_exits(self):
+        self.make()
+        pid = os.getpid()
+        self.site.ticks[pid] = "41"
+        marker, grant_path = self.grant(GID_A)
+        name = sourcestore.op_begin(self.ctx, self.site.root, GID_A, "op1", "ask",
+                                    marker, grant_path, provisional=True)
+        data = b"content available to the answered ask"
+        self.put(name, "op1", data)
+        self.assertEqual(sourcestore.pin(self.ctx, name, "op1", [sha(data)]), [])
+
+        def finish_ask(_pid):
+            grant = json.loads(grant_path.read_text())
+            grant["source_op"] = {"id": "op1", "state": "asked"}
+            store.write_json(grant_path, grant)
+            return None
+
+        with mock.patch.object(self.ctx, "process_ticks", side_effect=finish_ask):
+            self.assertEqual(sourcestore.estimate(self.ctx, self.fs()), sourcestore.Estimate(0, 0))
+        self.assertTrue((self.path / "pins" / name / sha(data)).exists())
+
+    def test_beginning_an_ask_observes_cancellation_during_dead_pin_cleanup(self):
+        self.make()
+        name = self.op(GID_A, "old")
+        payloads = (b"one pin", b"another pin")
+        for data in payloads:
+            self.put(name, "old", data)
+        self.assertEqual(sourcestore.pin(self.ctx, name, "old", [sha(data) for data in payloads]), [])
+        store.close_grant(self.site.root, GID_A)
+        root = self.site.root
+        marker, record = self.grant(GID_B)
+        pins = self.path / "pins" / name
+        unlink = os.unlink
+        stopped = False
+
+        def release_after_one_pin(path, *args, **kwargs):
+            nonlocal stopped
+            unlink(path, *args, **kwargs)
+            if Path(path).parent == pins:
+                stopped = True
+
+        def stop():
+            return "grant_released" if stopped else None
+
+        with mock.patch("os.unlink", side_effect=release_after_one_pin), self.assertRaises(imagestore.Stopped) as caught:
+            sourcestore.op_begin(self.ctx, root, GID_B, "new", "ask", marker, record, provisional=True, stop=stop)
+        self.assertEqual(caught.exception.reason, "grant_released")
+        self.assertEqual(len(list(pins.iterdir())), 1)
+        self.assertEqual(sourcestore.grant_ops(self.ctx, root, GID_B), [])
+
+    def test_explicit_unpin_observes_cancellation_after_removing_a_link(self):
+        self.arrange()
+        pins = self.path / "pins" / self.a
+        unlink = os.unlink
+        released = False
+
+        def release_after_one_pin(path, *args, **kwargs):
+            nonlocal released
+            unlink(path, *args, **kwargs)
+            if Path(path).parent == pins:
+                released = True
+
+        def stop():
+            return "grant_released" if released else None
+
+        with mock.patch("os.unlink", side_effect=release_after_one_pin), self.assertRaises(imagestore.Stopped) as caught:
+            sourcestore.unpin(self.ctx, self.a, stop=stop)
+        self.assertEqual(caught.exception.reason, "grant_released")
+        self.assertEqual(len(list(pins.iterdir())), 1)
+
 
     def test_a_marker_that_cannot_be_looked_at_or_a_writer_without_its_start_keeps_the_pins(self):
         def unreadable():
@@ -1344,6 +1442,20 @@ class LockWaitTest(StoreTest):
             sourcestore.op_writer(self.ctx, self.name, "op1", 4321, "1", stop=lambda: "grant_released")
         self.assertEqual(caught.exception.reason, "grant_released")
         self.assertEqual(record.read_bytes(), before)
+
+    def test_operation_cleanup_observes_cancellation_before_waiting_for_the_lock(self):
+        incoming = self.path / "incoming" / self.name
+        self.assertTrue(incoming.is_dir())
+
+        def unexpected_wait(now):
+            self.fail("operation cleanup waited on the lock after cancellation")
+
+        self.site.on_sleep = unexpected_wait
+        for cleanup in (sourcestore.incoming_remove, sourcestore.unpin, sourcestore.op_remove):
+            with self.subTest(cleanup=cleanup.__name__), self.assertRaises(imagestore.Stopped) as caught:
+                cleanup(self.ctx, self.name, stop=lambda: "grant_released")
+            self.assertEqual(caught.exception.reason, "grant_released")
+        self.assertTrue(incoming.is_dir())
 
     def test_a_recount_at_its_deadline_counts_no_space_and_can_be_retried(self):
         self.release()
