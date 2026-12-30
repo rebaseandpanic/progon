@@ -700,6 +700,10 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
+### Unreleased
+
+- Fixed: routine image-stage polls no longer wait for their heartbeat to reach disk, avoiding client timeouts during slow journal commits. (progon-901)
+
 ### 0.26.0 - 2026-12-30
 
 - Fixed: image stages and classic builds report progress during long waits for image locks, and image-stage polls read the grant and image store without querying Docker. (progon-900)

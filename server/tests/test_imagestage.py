@@ -984,6 +984,50 @@ class SessionTest(Case):
         self.execute(grant)
         self.assertEqual(self.poll(grant)["state"], "succeeded")
 
+    def test_a_poll_replies_before_the_client_times_out_during_slow_fsync(self):
+        grant = self.grant()
+        stage = self.begin(grant, {"app": "FROM scratch\n"}, "app", send=False)
+
+        def stalled(_fd):
+            self.site.clock.advance(8)
+
+        before = self.site.clock()
+        with mock.patch.object(os, "fsync", stalled):
+            answer = self.poll(grant, "--seconds", "25")
+
+        self.assertEqual(self.site.clock() - before, 25)
+        self.assertEqual((answer["stage_id"], answer["state"]), (stage["stage_id"], "running"))
+
+    def test_a_lost_poll_heartbeat_cannot_extend_the_session_or_grant_after_a_crash(self):
+        for damage in ("missing", "truncated", "invalid time"):
+            with self.subTest(damage=damage):
+                grant = self.grant()
+                self.begin(grant, {"app": "FROM scratch\n"}, "app", send=False)
+                self.site.clock.advance(40)
+                self.assertEqual(self.poll(grant)["state"], "running")
+                latest = store.image_heartbeat_path(self.site.root, grant["grant_id"])
+                if damage == "missing":
+                    latest.rename(latest.with_suffix(".lost"))
+                elif damage == "truncated":
+                    latest.write_bytes(b"[")
+                else:
+                    future_deadline = store.iso(self.site.clock() + 65)
+                    latest.write_text(json.dumps([float("nan"), future_deadline]))
+                self.ticks.clear()
+                spawned = len(self.spawned)
+                self.site.clock.advance(21)
+
+                late = self.poll(grant)
+                self.assertEqual(late["state"], "failed")
+                self.assertEqual(late["outcome"]["error"]["details"]["reason"], "session_lost")
+                self.assertEqual(len(self.spawned), spawned)
+
+                self.site.clock.advance(5)
+                self.site.spawned = []
+                code, reply, _ = self.command(grant, "--poll")
+                self.assertEqual((code, reply["error"]["code"]), (4, "grant_expired"))
+                self.assertEqual(reply["error"]["details"]["reason"], "activation")
+
     def test_a_poll_refuses_an_expired_grant_and_dispatches_cleanup(self):
         grant = self.grant()
         self.begin(grant, {"app": "FROM scratch\n"}, "app", send=False)
