@@ -964,6 +964,40 @@ class SessionTest(Case):
             self.assertEqual(self.record(grant)["heartbeat"], now)  # the answer is a heartbeat, not only the entry
         self.assertEqual(self.site.stored(grant)["state"], "offered")
 
+    def test_a_poll_replies_while_docker_is_not_answering(self):
+        grant = self.grant()
+        self.begin(grant, {"app": "FROM scratch\n"}, "app", send=False)
+        _, tree, _ = self.sent["app"]
+
+        def stalled(*_args, **_kwargs):
+            self.site.clock.advance(30)
+            raise ProgonError("docker_unavailable", "Docker did not answer")
+
+        with mock.patch.multiple(self.site.docker, daemon_info=stalled, inspect_volume=stalled,
+                                 list_containers=stalled, list_networks=stalled, list_volumes=stalled):
+            before = self.site.clock()
+            answer = self.poll(grant, "--seconds", "1")
+
+        self.assertEqual(self.site.clock() - before, 1)
+        self.assertEqual((answer["state"], answer["need"]), ("running", [tree]))
+        self.send(grant, "app")
+        self.execute(grant)
+        self.assertEqual(self.poll(grant)["state"], "succeeded")
+
+    def test_a_poll_refuses_an_expired_grant_and_dispatches_cleanup(self):
+        grant = self.grant()
+        self.begin(grant, {"app": "FROM scratch\n"}, "app", send=False)
+        heartbeat = self.record(grant)["heartbeat"]
+        self.site.clock.advance(66)
+        self.site.spawned = []
+
+        code, reply, _ = self.command(grant, "--poll")
+
+        self.assertEqual((code, reply["error"]["code"]), (4, "grant_expired"))
+        self.assertEqual(reply["error"]["details"]["reason"], "activation")
+        self.assertEqual(self.record(grant)["heartbeat"], heartbeat)
+        self.assertEqual(self.site.spawned, [self.site.root])
+
     def test_a_poll_answers_when_the_log_grows(self):
         grant = self.grant()
         self.begin(grant, CHAIN, "app", send=False)
@@ -1316,6 +1350,36 @@ class StageLogTest(Case):
 
 
 class ProgressTest(Case):
+    def test_materialization_keeps_reporting_while_waiting_for_preparation(self):
+        self.image(ALPINE)
+        grant = self.grant()
+        self.begin(grant, {"app": "FROM alpine:3.20\n"}, "app")
+        started = self.site.clock()
+        offset, updates = 0, []
+
+        with contextlib.ExitStack() as holder:
+            holder.enter_context(imagestore.hold(preparation.lock_path(self.site.root), shared=False))
+
+            def follow(_seconds):
+                nonlocal offset
+                elapsed = self.site.clock() - started
+                reply = self.poll(grant, "--seconds", "0", "--log-offset", str(offset))
+                chunk = base64.b64decode(reply["log"]["data_b64"])
+                if chunk:
+                    offset = reply["log"]["offset"] + len(chunk)
+                    updates.append(elapsed)
+                if elapsed >= 65:
+                    holder.close()
+
+            self.on_sleep = follow
+            self.execute(grant)
+
+        self.assertEqual(self.poll(grant)["state"], "succeeded")
+        self.assertGreaterEqual(self.site.clock() - started, 65)
+        samples = [0, *updates, 65]
+        for before, after in zip(samples, samples[1:]):
+            self.assertLessEqual(after - before, 10)
+
     def test_a_waiter_reads_the_outcome_of_the_attempt_it_observed(self):
         grant = self.grant()
         self.begin(grant, {"app": "FROM scratch\n"}, "app")
@@ -1698,6 +1762,35 @@ class SumLimitTest(Case):
         shutil.rmtree(imagecontext.content_path(self.store(), tree))
         third = self.grant()
         self.assertEqual(self.begin(third, folders, "app", send=False, extras=extras)["need"], [])
+
+    def test_poll_requests_legacy_context_evicted_between_begin_and_execution(self):
+        folders = {"app": "FROM scratch\n"}
+        extras = {"app": {"Dockerfile.dockerignore": b"excluded\n"}}
+        first = self.run_stage(self.grant(), folders, "app", extras=extras)
+        _, tree, _ = self.sent["app"]
+        bound = self.store()
+        graph = imagecontext.read_meta(bound, tree)
+        path = imagecontext.meta_path(bound, tree)
+        store.write_json(path, {"tree": tree, "graph": graph.document()})
+        imagedisk.touch(path, self.site.clock())
+
+        grant = self.grant()
+        self.assertEqual(self.begin(grant, folders, "app", send=False, extras=extras)["need"], [])
+        shutil.rmtree(imagecontext.content_path(bound, tree))
+
+        def upload(_seconds):
+            self.on_sleep = None
+            reply = self.poll(grant)
+            self.assertEqual(reply["current"]["mode"], "awaiting_context")
+            self.assertEqual(reply["need"], [tree])
+            self.send(grant, "app")
+            self.assertEqual(self.poll(grant)["need"], [])
+
+        self.on_sleep = upload
+        self.execute(grant)
+        result = self.poll(grant)
+        self.assertEqual((result["need"], result["state"]), ([], "succeeded"))
+        self.assertEqual(result["outcome"]["image_id"], first["outcome"]["image_id"])
 
     def test_two_folder_names_with_one_tree_offer_one_upload_at_the_limit(self):
         data, tree, entries = folder_archive("FROM scratch\n", {})
