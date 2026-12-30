@@ -56,11 +56,16 @@ See [profiles.md](profiles.md#running-several-profiles-or-kinds-together).
 
 `root = ".."` makes the repository the snapshot (tracked and untracked, not
 ignored files; `.git`, `.netrc` and submodule contents are not taken, symlinks are taken as links when they point inside the tree, refused (exit 64) otherwise: see "`[[source]]`" in
-`progon help profiles`). The VM pulls the image when it does not have it yet, and an image given by a tag (`rust:latest`) is checked with its registry at most every `image_check_seconds` of the VM's `server.toml` (server/docs/install.md) and pulled again when the registry has a newer one; one pinned by digest (`name@sha256:...`) never;
+`progon help profiles`). The VM pulls a registry image when it does not have it yet, and an image given by a tag (`rust:latest`) is checked with its registry at most every `image_check_seconds` of the VM's `server.toml` (server/docs/install.md) and pulled again when the registry has a newer one; one pinned by digest (`name@sha256:...`) never;
 the run starts from the image the VM answered, named in the summary's `image:` line (when the
 registry cannot be asked, the image the VM has, and the line says `registry not checked`)
 (`prepare_image = false` only for an image put on the VMs by hand that is in no registry);
 `network = "grant"` is needed for anything that downloads packages.
+
+A bare `sha256:<64 hex>` image ID only works on a VM that already has the image.
+Use `name:tag` or `name@sha256:<manifest digest>` for a pullable runner image.
+For a service image without a registry, include an OCI image tar in the snapshot, set
+`broker = true`, and load it with `prepare = ["docker load -i test-image.tar"]` from the runner.
 
 A runner image no registry has: `image_build = "<name>"` in place of `image` builds the folder
 `.progon/images/<name>/` (a Dockerfile, its last stage, linux/amd64) on the VM before the run

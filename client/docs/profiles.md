@@ -201,7 +201,7 @@ that are not sources of their own do not contribute to the mark.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `adapter` | string | required | stack adapters `go`, `dotnet`, `python`, `robot`, `js`, `shell`; mutation adapters `gomutants`, `stryker-js`, `stryker-net`, `mutmut`, `cosmic-ray` (below) |
-| `image` | string | required unless `image_build` | runner image; the VM pulls it when it does not have it yet, and checks a tag with its registry at most every `image_check_seconds` of its `server.toml` (a digest reference never; `prepare_image`) |
+| `image` | string | required unless `image_build` | runner image; the VM pulls a registry reference when it does not have it yet, and checks a tag with its registry at most every `image_check_seconds` of its `server.toml` (a digest reference never; `prepare_image`). A bare `sha256:<64 hex>` image ID is local to the selected VM |
 | `image_build` | string | — | instead of `image`: the name of a folder `.progon/images/<name>/` whose Dockerfile builds the runner image on the VM ("Building the runner image" below); one path component that is also a component of a Docker reference, `[a-z0-9]+([._-][a-z0-9]+)*`, 1 to 64 characters. A kind has `image` or `image_build`; a kind's own one replaces the other inherited from `[defaults]` |
 | `image_build_timeout_seconds` | integer | 5400 | only with `image_build`: the longest the whole image stage may take, sending the folders, waiting for another run's build of the same image and the builds of the chain included, 60 to 86400; inherited only with the `image_build` it is set with |
 | `prepare_image` | bool | true | progon-server pulls the runner image before start when the VM does not have it, or when its tag was not checked with the registry within `image_check_seconds` (`image`; without `image_setup` a cached image checked within that time, or pinned by digest, is answered at once, without waiting for another run's image preparation; a check waits for it). The run starts from the image id the VM answered; when the registry cannot be asked, the image the VM has is used and the summary says `registry not checked`. `false`: no pull, the image must already be on every VM, else `start` is refused with `image_missing`; only for an image built or loaded on the VMs by hand that is in no registry the VMs can pull from |
@@ -248,6 +248,12 @@ or a build through the broker that does not fit what is left of it
 (`budget_exceeded`, `build_budget_exceeded`); the runner and the fixtures use
 their full share, so a run that builds images or starts its own containers
 declares that room.
+
+A bare image ID can only resolve to an image already in the selected VM's daemon. Use
+`name:tag` or `name@sha256:<manifest digest>` to let any VM with registry access pull it.
+For a service or test image without a registry, ship an OCI image tar in the snapshot.
+Use a runner that can start on the VM, set `broker = true`, and load the archive with
+`prepare = ["docker load -i test-image.tar"]` before starting the service or tests.
 
 ### Building the runner image
 

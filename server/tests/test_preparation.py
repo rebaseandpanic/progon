@@ -529,6 +529,32 @@ class PullTest(unittest.TestCase):
         self.assertEqual(ids(result), {"image_id": daemon_id, "pulled": False})
         self.assertEqual(native.pulls, [])
 
+    def test_a_missing_bare_image_id_fails_without_a_registry_pull(self):
+        reference = image_id("6")
+        self.native.pull_exit = 1
+        self.native.pull_stderr = b"pull access denied for sha256, repository does not exist"
+
+        with mock.patch("socket.gethostname", return_value="test-vm"):
+            with self.assertRaises(BrokerError) as caught:
+                preparation.pull(self.root, self.grant, reference, native=self.native, record_cache_hit=False)
+
+        error = caught.exception
+        self.assertEqual(error.code, "image_pull_failed")
+        self.assertEqual(error.exit_code, 12)
+        self.assertEqual(error.details["reason"], "local_image_missing")
+        self.assertEqual(error.message, f"image {reference} is not present on test-vm; a bare image ID cannot be pulled"
+                         " — refer to it as name@sha256:<manifest digest> or name:tag")
+        self.assertEqual(self.native.pulls, [])
+        jobs = preparation.list_jobs(self.root)
+        self.assertEqual([(job["state"], job["error_code"], job["reason"]) for job in jobs],
+                         [("failed", "image_pull_failed", "local_image_missing")])
+
+    def test_a_registry_reference_whose_name_and_tag_look_like_a_bare_id_is_pullable(self):
+        reference = f"example.org/team/{image_id('6')}"
+        result = preparation.pull(self.root, self.grant, reference, native=self.native, record_cache_hit=False)
+        self.assertTrue(result["pulled"])
+        self.assertEqual(self.native.pulls, [(reference, "linux/amd64")])
+
     def test_a_missing_image_without_a_record_still_waits_for_the_flock(self):
         self.hold_flock()
         with self.assertRaises(BrokerError) as caught:

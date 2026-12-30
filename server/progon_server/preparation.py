@@ -45,6 +45,7 @@ import os
 import posixpath
 import re
 import secrets
+import socket
 import subprocess
 import tarfile
 import time
@@ -1368,6 +1369,14 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
                 imageownership.note_use(cache, image_object, clock())
                 return _reply(image_id, False, False, _digest_of(image_object, reference, pinned, record),
                               None if pinned else record.get("checked_at"))
+            if _DIGEST.fullmatch(image):
+                reason = "local_image_missing"
+                job.update(state="failed", error_code="image_pull_failed", reason=reason)
+                raise PreparationError("image_pull_failed",
+                                       f"image {image} is not present on {socket.gethostname()}; "
+                                       "a bare image ID cannot be pulled — "
+                                       "refer to it as name@sha256:<manifest digest> or name:tag",
+                                       EXIT_INFRASTRUCTURE, details={"reason": reason})
             previous_ids = imageownership.before_pull(native.store_docker(), cache, stop)
             process = native.spawn_pull(reference, PLATFORM)
             job.update(pid=process.pid, pid_start_ticks=process_start_ticks(process.pid))
