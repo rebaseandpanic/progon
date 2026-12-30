@@ -4013,6 +4013,182 @@
       "run": "server-mutation-20261225-095022-f0de-p2"
     },
     {
+      "date": "2026-12-30T00:08:37Z",
+      "digest": "sha256:23d81d589f3ddb1e28546a51dde37555e92a62c7948f74d950f0249dc62dfc57",
+      "fingerprint": {
+        "file": "progon_server/sourceops.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:a739d28d2cdb45f84c5f41de4fcfca582c2ae1e8c1157f7068c02e34f06be0e1",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                raise sourceroom.Refused(sourceroom.LEDGER, {\"why\": exc.reason}) from None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 40,
+            "whole_lines": true
+          },
+          "replacement": "                raise sourceroom.Refused(sourceroom.LEDGER, {\"WHY\": exc.reason}) from None",
+          "scope": "progon_server.sourceops.x__ask",
+          "tree": "progon_server/sourceops.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/sourceops.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r23d81d589f3ddb1e28546a51dde37555e92a62c7948f74d950f0249dc62dfc57",
+      "readable": {
+        "file": "progon_server/sourceops.py",
+        "line": 423,
+        "mutator": "mutmut",
+        "replacement": "                raise sourceroom.Refused(sourceroom.LEDGER, {\"WHY\": exc.reason}) from None",
+        "source": "                raise sourceroom.Refused(sourceroom.LEDGER, {\"why\": exc.reason}) from None"
+      },
+      "reason": "This refusal is caught within the same ask. Its cleanup and archive answer depend on the unchanged refusal reason; the private exception details are never read.",
+      "run": "server-mutation-20261229-220605-0949-p2"
+    },
+    {
+      "date": "2026-12-30T00:08:37Z",
+      "digest": "sha256:2b077bd45f1ec6637e3d93f90e4e99865f095011aa9759475d1ec1bcaa725de8",
+      "fingerprint": {
+        "file": "progon_server/sourceops.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:a739d28d2cdb45f84c5f41de4fcfca582c2ae1e8c1157f7068c02e34f06be0e1",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                raise sourceroom.Refused(sourceroom.LEDGER, {\"why\": exc.reason}) from None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 40,
+            "whole_lines": true
+          },
+          "replacement": "                raise sourceroom.Refused(sourceroom.LEDGER, None) from None",
+          "scope": "progon_server.sourceops.x__ask",
+          "tree": "progon_server/sourceops.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/sourceops.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r2b077bd45f1ec6637e3d93f90e4e99865f095011aa9759475d1ec1bcaa725de8",
+      "readable": {
+        "file": "progon_server/sourceops.py",
+        "line": 423,
+        "mutator": "mutmut",
+        "replacement": "                raise sourceroom.Refused(sourceroom.LEDGER, None) from None",
+        "source": "                raise sourceroom.Refused(sourceroom.LEDGER, {\"why\": exc.reason}) from None"
+      },
+      "reason": "This refusal is caught within the same ask. Its cleanup and archive answer depend on the unchanged refusal reason; the private exception details are never read.",
+      "run": "server-mutation-20261229-220605-0949-p2"
+    },
+    {
+      "date": "2026-12-30T00:08:37Z",
+      "digest": "sha256:4ea77f514743975a110cbc1560e67d01863b4bf3c6415c0942552b0d7dcff36d",
+      "fingerprint": {
+        "file": "progon_server/sourceops.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:a739d28d2cdb45f84c5f41de4fcfca582c2ae1e8c1157f7068c02e34f06be0e1",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                raise sourceroom.Refused(sourceroom.LEDGER, {\"why\": exc.reason}) from None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 40,
+            "whole_lines": true
+          },
+          "replacement": "                raise sourceroom.Refused(sourceroom.LEDGER, ) from None",
+          "scope": "progon_server.sourceops.x__ask",
+          "tree": "progon_server/sourceops.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/sourceops.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r4ea77f514743975a110cbc1560e67d01863b4bf3c6415c0942552b0d7dcff36d",
+      "readable": {
+        "file": "progon_server/sourceops.py",
+        "line": 423,
+        "mutator": "mutmut",
+        "replacement": "                raise sourceroom.Refused(sourceroom.LEDGER, ) from None",
+        "source": "                raise sourceroom.Refused(sourceroom.LEDGER, {\"why\": exc.reason}) from None"
+      },
+      "reason": "This refusal is caught within the same ask. Its cleanup and archive answer depend on the unchanged refusal reason; the private exception details are never read.",
+      "run": "server-mutation-20261229-220605-0949-p2"
+    },
+    {
+      "date": "2026-12-30T00:08:37Z",
+      "digest": "sha256:c065423f9151356fbc5eef18723405fa7781a6cd10a0c117d88b8e1de3acea9b",
+      "fingerprint": {
+        "file": "progon_server/sourceops.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:a739d28d2cdb45f84c5f41de4fcfca582c2ae1e8c1157f7068c02e34f06be0e1",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                raise sourceroom.Refused(sourceroom.LEDGER, {\"why\": exc.reason}) from None",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 40,
+            "whole_lines": true
+          },
+          "replacement": "                raise sourceroom.Refused(sourceroom.LEDGER, {\"XXwhyXX\": exc.reason}) from None",
+          "scope": "progon_server.sourceops.x__ask",
+          "tree": "progon_server/sourceops.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/sourceops.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rc065423f9151356fbc5eef18723405fa7781a6cd10a0c117d88b8e1de3acea9b",
+      "readable": {
+        "file": "progon_server/sourceops.py",
+        "line": 423,
+        "mutator": "mutmut",
+        "replacement": "                raise sourceroom.Refused(sourceroom.LEDGER, {\"XXwhyXX\": exc.reason}) from None",
+        "source": "                raise sourceroom.Refused(sourceroom.LEDGER, {\"why\": exc.reason}) from None"
+      },
+      "reason": "This refusal is caught within the same ask. Its cleanup and archive answer depend on the unchanged refusal reason; the private exception details are never read.",
+      "run": "server-mutation-20261229-220605-0949-p2"
+    },
+    {
       "date": "2026-12-29T20:47:37Z",
       "digest": "sha256:2ad44189e7c0718be2f7c82569563456f61e79e6ad0f8cb34826f8a03b845070",
       "fingerprint": {
