@@ -995,7 +995,7 @@ class SessionTest(Case):
         with mock.patch.object(os, "fsync", stalled):
             answer = self.poll(grant, "--seconds", "25")
 
-        self.assertLess(self.site.clock() - before, 50)
+        self.assertEqual(self.site.clock() - before, 25)
         self.assertEqual((answer["stage_id"], answer["state"]), (stage["stage_id"], "running"))
 
     def test_a_lost_poll_heartbeat_cannot_extend_the_session_or_grant_after_a_crash(self):

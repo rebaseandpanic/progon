@@ -93,7 +93,9 @@ A grant acquired with `--image-build` builds its project images before `start` w
 the stage (`state/image-stages/<gid>.json`) and starts its executor in a session of its own (`image-stage`), so a
 broken connection does not stop it; the client sends the folders the server lacks (`--context`), follows the stage
 with short `--poll` calls (each a heartbeat: 60 s without one stops it), reads the full logs (`--log`) and may
-`--cancel`. A final key whose image is ready is present at once; what the stage's builds read (external bases,
+`--cancel`. While the executor lives, polls put the latest heartbeat and activation deadline in
+`state/image-stages/<gid>.heartbeat`, which may be lost in a VM crash. A final key whose image is ready is present at
+once; what the stage's builds read (external bases,
 neighbours' images) is pinned in the image store's `uses/` while the stage runs, the final image until release, and the stage's record, logs and outcome stay until then (protocol §3 "Image stage").
 Release and expiry wait for the executor to end (within 30 s, else `cleanup_pending`) and then remove the builder's
 container and network, the stage's records and the grant's `uses/`, `reserves/`, `claims/`, `source-claims/` and `source-writes/` lines; key images stay,
