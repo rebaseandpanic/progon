@@ -49,6 +49,7 @@ import os
 import secrets
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from . import buildkit, dockerfile, grants, imagecontext, imageexternal, imagekey, imageoci, imageready, imageresolve
@@ -219,6 +220,8 @@ def _receive_context(ctx, gid, tree, stdin, stop):
             raise imagestore.Stopped(reason)
         record = _require_record(ctx, gid)
         record["received"][tree] = counts  # a folder sent again replaces its own count
+        if tree in record["need"]:
+            record["need"].remove(tree)
         if record["state"] == RUNNING:
             _beat(ctx, grant, record)
         store.write_json(record_path(ctx.root, gid), record)
@@ -540,6 +543,9 @@ def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext, track
     preparation flock is free within a few seconds), then the source store's contents no pin holds there, before the
     image store's data; a step that writes below its line gets the build cache there back before it is stopped."""
     from . import diskrefusal, preparation, sourceroom  # sourceroom imports the image modules
+    if sleep is not None:
+        # Source-store and ledger waits also use the room's wait reporter.
+        ctx = replace(ctx, sleep=sleep)
     source = sourceroom.free_for_image_step(ctx, gid, stop)
 
     def cache(fs, path, required_bytes, evicting, stop=stop):  # under the flock a materialization holds, or taking it now
@@ -553,8 +559,7 @@ def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext, track
         source(fs, path, required_bytes, evicting)
 
     room = imagedisk.Room(bound, ctx.docker, gid, project, _floor_bytes(ctx), statvfs=ctx.statvfs, device=ctx.device,
-                          stop=stop, sleep=sleep or ctx.sleep, monotonic=ctx.monotonic, clock=ctx.now,
-                          evicting=evicting,
+                          stop=stop, sleep=ctx.sleep, monotonic=ctx.monotonic, clock=ctx.now, evicting=evicting,
                           source=free, lives=sourceroom.lives(ctx),
                           promise=sourceroom.promise_for_image_step(ctx, gid, stop),
                           refused=lambda code, details: diskrefusal.note(ctx.root, code, details, gid, now=ctx.now()),
@@ -858,11 +863,11 @@ class _Executor:
                     imagedisk.touch(imagecontext.meta_path(self.store, tree), self.ctx.now())
                 return ({name: graph for name, (graph, _) in metadata.items()},
                         {name for name, (_, dockerfile_ignore) in metadata.items() if dockerfile_ignore})
-            self.at("awaiting_context", missing[0])
+            self.at("awaiting_context", missing[0], need=list(dict.fromkeys(self.folders[name] for name in missing)))
             self.pause()
 
     def builder_id(self):
-        self.at("resolving", self.request["final"])
+        self.at("resolving", self.request["final"], need=[])
         snapshot = dict(store.read_grant(self.ctx.root, self.gid), events=[])  # what it records is kept below
         try:
             base = self.ctx.docker.image_inspect(self.ctx.config.buildkit_image, stop=self.stop)

@@ -1749,6 +1749,35 @@ class SumLimitTest(Case):
         third = self.grant()
         self.assertEqual(self.begin(third, folders, "app", send=False, extras=extras)["need"], [])
 
+    def test_poll_requests_legacy_context_evicted_between_begin_and_execution(self):
+        folders = {"app": "FROM scratch\n"}
+        extras = {"app": {"Dockerfile.dockerignore": b"excluded\n"}}
+        first = self.run_stage(self.grant(), folders, "app", extras=extras)
+        _, tree, _ = self.sent["app"]
+        bound = self.store()
+        graph = imagecontext.read_meta(bound, tree)
+        path = imagecontext.meta_path(bound, tree)
+        store.write_json(path, {"tree": tree, "graph": graph.document()})
+        imagedisk.touch(path, self.site.clock())
+
+        grant = self.grant()
+        self.assertEqual(self.begin(grant, folders, "app", send=False, extras=extras)["need"], [])
+        shutil.rmtree(imagecontext.content_path(bound, tree))
+
+        def upload(_seconds):
+            self.on_sleep = None
+            reply = self.poll(grant)
+            self.assertEqual(reply["current"]["mode"], "awaiting_context")
+            self.assertEqual(reply["need"], [tree])
+            self.send(grant, "app")
+            self.assertEqual(self.poll(grant)["need"], [])
+
+        self.on_sleep = upload
+        self.execute(grant)
+        result = self.poll(grant)
+        self.assertEqual((result["need"], result["state"]), ([], "succeeded"))
+        self.assertEqual(result["outcome"]["image_id"], first["outcome"]["image_id"])
+
     def test_two_folder_names_with_one_tree_offer_one_upload_at_the_limit(self):
         data, tree, entries = folder_archive("FROM scratch\n", {})
         folders = [{"name": name, "tree": tree, "bytes": len(data), "entries": entries} for name in ("a", "b")]
