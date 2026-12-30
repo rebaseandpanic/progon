@@ -965,7 +965,8 @@ class NameFilterTest(PolicyCase):
 
     def test_quoted_text_is_sent_as_it_is_and_closed(self):
         # Go has quoted text, which the fake daemon's regular expressions do not have.
-        for pattern, sent in ((r"^\Qa^b\E$", r"(?:\b)\Qa^b\E$"), (r"^\Qa^b", r"(?:\b)\Qa^b\E")):
+        for pattern, sent in ((r"^\Qa^b\E$", r"(?:\b)\Qa^b\E$"), (r"^\Qa^b", r"(?:\b)\Qa^b\E"),
+                              (r"^a\Qb", r"(?:\b)a\Qb\E"), (r"^a\Qb\E", r"(?:\b)a\Qb\E")):
             with self.subTest(pattern):
                 self.listed("volumes", [pattern])
                 query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.docker.requests[-1][1]).query)
