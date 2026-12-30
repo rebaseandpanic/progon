@@ -45,6 +45,7 @@ import os
 import posixpath
 import re
 import secrets
+import socket
 import subprocess
 import tarfile
 import time
@@ -1131,10 +1132,6 @@ def reference_from_query(query):
 DEFAULT_CHECK_SECONDS = 3600
 
 
-def is_pinned(reference):
-    return "@sha256:" in reference or imageid.is_digest_ref(reference)
-
-
 _HUB_PREFIXES = ("docker.io/", "index.docker.io/", "registry-1.docker.io/")
 
 
@@ -1325,6 +1322,8 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
     root = Path(root)
     grant = _as_grant(grant)
     reference = normalize_reference(image)
+    local_id = imageid.is_digest_ref(reference)
+    pinned = local_id or "@sha256:" in reference
     native = native or Native()
     clock = now if now is not None else time.time
 
@@ -1333,11 +1332,10 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
             imagestore.check_stop(stop)
 
     check_active()
-    if imageid.is_digest_ref(reference) and getattr(native, "docker", None) is not None:
+    if local_id and getattr(native, "docker", None) is not None:
         # An image given by its config digest: the daemon may call it by another id (containerd image store).
         # Looked up before the flock: reading images for it can take a while, and others wait on the flock.
         reference = imageid.resolve(root, native.docker, reference) or reference
-    pinned = is_pinned(image)
     interval = 0 if pinned else _check_seconds(root, check_seconds)
     cache = imageownership.cache_path(root)
     if not record_cache_hit:
@@ -1368,6 +1366,15 @@ def pull(root, grant, image, *, native=None, wait_seconds=REQUEST_WAIT_SECONDS, 
                 imageownership.note_use(cache, image_object, clock())
                 return _reply(image_id, False, False, _digest_of(image_object, reference, pinned, record),
                               None if pinned else record.get("checked_at"))
+            if local_id:
+                reason = "local_image_missing"
+                bare_id = image.rsplit("/", 1)[-1]
+                job.update(state="failed", error_code="image_pull_failed", reason=reason)
+                raise PreparationError("image_pull_failed",
+                                       f"image {bare_id} is not present on {socket.gethostname()}; "
+                                       "a bare image ID cannot be pulled — "
+                                       "refer to it as name@sha256:<manifest digest> or name:tag",
+                                       EXIT_INFRASTRUCTURE, details={"reason": reason})
             previous_ids = imageownership.before_pull(native.store_docker(), cache, stop)
             process = native.spawn_pull(reference, PLATFORM)
             job.update(pid=process.pid, pid_start_ticks=process_start_ticks(process.pid))

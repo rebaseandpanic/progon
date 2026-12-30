@@ -1525,6 +1525,21 @@ class ImageEndpointsTest(PolicyCase):
         self.assertEqual(refusal["details"], {"reason": "registry_auth_denied", "exit_code": 1,
                                               "cause": "error from registry: access forbidden"})
 
+    def test_a_missing_image_id_in_docker_cli_form_does_not_reach_the_registry(self):
+        digest_hex = "4" * 64
+        self.native.pull_exit = 1
+        self.native.pull_stderr = b"pull access denied for sha256, repository does not exist"
+        with mock.patch("socket.gethostname", return_value="test-vm"):
+            lines = self.stream("/images/create?fromImage=docker.io%2Flibrary%2Fsha256&tag=" + digest_hex)
+
+        self.assertIn(f"image sha256:{digest_hex} is not present on test-vm", lines[-1]["error"])
+        events = json.loads((self.root / "state" / "grants" / f"{GID}.json").read_text())["events"]
+        refusal = events[-1]
+        self.assertEqual((refusal["kind"], refusal["code"], refusal["http_status"]),
+                         ("broker_refusal", "image_pull_failed", 503))
+        self.assertEqual(refusal["details"]["reason"], "local_image_missing")
+        self.assertEqual(self.native.pulls, [])
+
     def test_a_failed_build_streams_the_daemon_error_and_is_recorded_in_the_diagnostics_without_secrets(self):
         # The classic builder's stream of a failing RUN step (Docker 29), a secret in the command.
         self.native.build_error = ("The command '/bin/sh -c curl -H \"Authorization: Bearer abcdef123456\" "

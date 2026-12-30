@@ -1548,7 +1548,13 @@ is its graph's time (every stage that uses the folder sets it), an external imag
   checked with its registry at most every `image_check_seconds` (§2), by the `image` command and a
   broker pull alike: a `docker pull` under the flock (it compares the manifest digest with the
   registry's and downloads only what changed). A reference pinned by digest (`name@sha256:<64>`,
-  a config digest `sha256:<64>`) is never checked. The last check of each reference is
+  a bare image ID `sha256:<64>`) is never checked. A bare image ID is local to the selected VM.
+  The broker also recognizes Docker's normalized spelling `docker.io/library/sha256:<64>` as an ID.
+  When neither that ID nor the matching config digest can be resolved in the VM's daemon,
+  preparation fails without a registry pull with `image_pull_failed` (exit 12),
+  `details.reason = "local_image_missing"`. The message names the VM and recommends
+  `name@sha256:<manifest digest>` or `name:tag` for a pullable reference.
+  The last check of each floating reference is
   `state/image-checks/<sha256 of the reference as Docker names it>.json` (`rust`, `rust:latest`,
   `docker.io/library/rust:latest` share one: Docker Hub's prefixes and `library/` off, `:latest` for a
   bare name; `reference, image_id, checked_at, checked_epoch, repo_digest`, and `failed_at, failed_epoch,
