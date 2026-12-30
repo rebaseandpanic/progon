@@ -934,6 +934,9 @@ class NameFilterTest(PolicyCase):
             (["^my|^cache$"], ["cache", "my-cache"]),
             ([r"\Acache$"], ["cache"]),
             (["^absent$"], []),
+            (["cac^he"], []),
+            ([r"cac\Ahe"], []),
+            (["cac^he|^my"], ["my-cache"]),
         ])
 
     def test_text_of_the_prefix_is_not_found_in_a_name(self):
@@ -953,7 +956,8 @@ class NameFilterTest(PolicyCase):
 
     def test_a_containers_name_is_matched_with_its_slash_too(self):
         self.check([(["^/cache$"], ["cache"]), (["/cache"], ["cache", "cache-old"]), (["^/?cache$"], ["cache"]),
-                    ([r"^\/my"], ["my-cache"]), (["/old"], [])], kinds=("containers",))
+                    ([r"^\/my"], ["my-cache"]), (["/old"], []), (["cac/he"], []),
+                    ([r"cac\/he"], [])], kinds=("containers",))
         self.check([(["/cache"], []), (["^/cache$"], [])], kinds=("networks", "volumes"))
 
     def test_a_malformed_pattern_finds_nothing(self):
@@ -961,7 +965,7 @@ class NameFilterTest(PolicyCase):
 
     def test_quoted_text_is_sent_as_it_is_and_closed(self):
         # Go has quoted text, which the fake daemon's regular expressions do not have.
-        for pattern, sent in ((r"^\Qa^b\E$", r"(?:)\Qa^b\E$"), (r"^\Qa^b", r"(?:)\Qa^b\E")):
+        for pattern, sent in ((r"^\Qa^b\E$", r"(?:\b)\Qa^b\E$"), (r"^\Qa^b", r"(?:\b)\Qa^b\E")):
             with self.subTest(pattern):
                 self.listed("volumes", [pattern])
                 query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.docker.requests[-1][1]).query)

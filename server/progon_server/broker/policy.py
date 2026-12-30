@@ -1843,8 +1843,9 @@ def _parse_filters(query):
 
 # The parts of a Go regular expression that matter to a start anchor: quoted text, an escape, a character class (closed
 # or not, so that a scan never goes back) and any other character.
-_PATTERN_TOKEN = re.compile(r"\\Q.*?(?:\\E|\Z)|\\.|\[\^?\]?(?:\[:\^?\w+:\]|\\.|[^\]\\])*(?:\]|\Z)|.", re.DOTALL)
-_EMPTY, _NEVER = "(?:)", r"[^\s\S]"
+_PATTERN_TOKEN = re.compile(r"\\Q.*?(?:\\E|\Z)|\\.|\[\^?\]?(?:\[:\^?\w+:\]|\\(?:.|\Z)|[^\]\\])*(?:\]|\Z)|.",
+                            re.DOTALL)
+_START, _NEVER = r"(?:\b)", r"[^\s\S]"
 
 
 def _daemon_name_patterns(pattern, prefix, slashed):
@@ -1853,8 +1854,11 @@ def _daemon_name_patterns(pattern, prefix, slashed):
     Docker takes a `name` filter as a Go regular expression that may match anywhere in the name, and an object is
     listed when any of the patterns matches. The first pattern returned matches from the start of the caller's name,
     where a start anchor holds; the second one further on, where it never does. So neither an anchor nor plain text
-    meets the prefix. The daemon matches a container as `/name` too (`slashed`): a slash is in no name, so there it
-    stands for the start. A pattern that has the prefix is of a daemon's name, which the broker takes too, and stays.
+    meets the prefix. In the first one an anchor is a word boundary: the prefix ends in a hyphen and a name starts with
+    a letter or a digit, so it holds at the start and not inside a word (`a^b` finds no `ab`). Its limit: an anchor
+    after other text and next to a hyphen or a dot (`a-^b`), which can match nothing, is taken as absent.
+    The daemon matches a container as `/name` too (`slashed`): a slash is in no name, so a slash of the pattern stands
+    for the start. A pattern that has the prefix is of a daemon's name, which the broker takes too, and stays.
     """
     if prefix in pattern:
         return [pattern]
@@ -1863,7 +1867,7 @@ def _daemon_name_patterns(pattern, prefix, slashed):
     if tokens and tokens[-1].startswith(r"\Q") and not tokens[-1].endswith(r"\E"):
         tokens[-1] += r"\E"  # quoted to the end of the pattern: what is put after it is not
     at_start, further = ("".join(anchor if token in anchors else token for token in tokens)
-                         for anchor in (_EMPTY, _NEVER))
+                         for anchor in (_START, _NEVER))
     return [f"^{prefix}(?:{at_start})", f"^{prefix}.+(?:{further})"]
 
 

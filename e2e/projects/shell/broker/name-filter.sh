@@ -14,7 +14,7 @@ found() { # name expected command...
     else
         echo "not ok $number - $title"
         echo "# expected: $expected"
-        echo "# got: $got"
+        printf '# got: %s\n' "$got"
     fi
 }
 
