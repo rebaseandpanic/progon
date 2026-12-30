@@ -677,33 +677,42 @@ def reclaim_build_cache(root, gid, docker, fs, free, required, *, locked=False, 
     while a build of another root on the daemon runs, which may be about to reuse a step (no_build_reuses_steps). With
     `seconds`, no removal starts that much later than the call (by `monotonic`). Once `stop()` gives a reason (a
     cancelled step) the wait ends and Docker is asked nothing more: at most the call under way is waited for. A daemon
-    that does not answer leaves the cache as it is."""
+    that does not answer leaves the cache as it is. Returns what kept it from freeing enough (imagedisk.LIMIT_*), None
+    when there is enough or `stop()` ended it."""
+    from progon_server import imagedisk
     from progon_server.errors import ProgonError
     def fits():
         return free() >= required and not short()
-    if docker is None or fits() or stop():
-        return
+    if fits() or stop():
+        return None
+    if docker is None:
+        return imagedisk.LIMIT_UNAVAILABLE
     until = None if seconds is None else monotonic() + seconds
 
     def enough():
         return bool(stop()) or fits() or (until is not None and monotonic() >= until)
     try:
         if buildcache.device(docker.daemon_info(), image_directory) != fs:
-            return
+            return imagedisk.LIMIT_NO_CANDIDATES
         before = free()
         with contextlib.nullcontext() if locked else preparation_lock(root, None, wait_seconds, stop):
             if not buildcache.read(root):
-                return
+                return imagedisk.LIMIT_NO_CANDIDATES
             with no_build_reuses_steps(root, docker) as free_of_builds, evicting():
                 if not free_of_builds:
-                    return
+                    return imagedisk.LIMIT_BUSY
                 report = buildcache.reclaim(root, docker, enough=enough)
-    except (PreparationError, ProgonError, DockerError, OSError, ValueError):
-        return
+    except PreparationError as exc:
+        return imagedisk.LIMIT_BUSY if exc.code == "preparation_busy" else imagedisk.LIMIT_UNAVAILABLE
+    except (ProgonError, DockerError, OSError, ValueError):
+        return imagedisk.LIMIT_UNAVAILABLE
     if report["removed"] and gid is not None:
         record_event(root, gid, "build_cache_evicted", None, None,
                      "removed %d images of the build cache" % report["removed"],
                      details=dict(report, freed_bytes=max(0, free() - before)))
+    if fits() or stop():
+        return None
+    return imagedisk.LIMIT_TIMEOUT if until is not None and monotonic() >= until else imagedisk.LIMIT_NO_CANDIDATES
 
 
 def _make_record_room(root, native):

@@ -2095,6 +2095,63 @@ class StepsTest(DiskCase):
         self.assertEqual(details["available_bytes"], self.frees[STORE_FS]())
         self.assertEqual(details["evictable_bytes"], 0)
 
+    @contextlib.contextmanager
+    def during_the_snapshot(self, happens):
+        """`happens()` once, while a slow Docker inventory for the snapshot of a step is under way."""
+        write_json, pending = store.write_json, [happens]
+
+        def written(path, document):
+            if path == self.bound.path / imagedisk.INVENTORY_FILE and pending:
+                self.clock[0] += 60
+                pending.pop()()
+            write_json(path, document)
+
+        with mock.patch.object(store, "write_json", side_effect=written):
+            yield
+        self.assertEqual(pending, [])
+
+    def test_a_step_is_not_refused_on_the_reserve_of_a_grant_that_ended_during_a_slow_inventory(self):
+        peer, gid = self.roots[1], "b" * 32
+        self.reserve(peer, gid, DOCKER_FS, 5000)
+        room = self.room(self.frees[DOCKER_FS]() - 1000)  # 4000 short while the peer lives, nothing to evict
+
+        with self.during_the_snapshot(store.open_path(peer, gid).unlink):
+            room.require("docker", self.docker.info["DockerRootDir"])
+
+    def test_a_step_evicts_when_its_room_goes_during_a_slow_inventory(self):
+        self.key(1, 4000, 100)
+        room = self.room(self.frees[DOCKER_FS]())
+        used = self.docker.used
+
+        def written_by_another():
+            self.frees[DOCKER_FS] = lambda: CAPACITY - used() - 3000
+
+        with self.during_the_snapshot(written_by_another):
+            room.require("docker", self.docker.info["DockerRootDir"])
+
+        self.assertEqual(self.keys_left(), [])
+        self.assertEqual(room.take()["count"], 1)
+
+    def test_a_refusal_names_what_limited_eviction(self):
+        path, peer, gid = self.docker.info["DockerRootDir"], self.roots[1], "b" * 32
+
+        def refused(sleep=quick):
+            with self.assertRaises(ProgonError) as caught:
+                self.room(self.frees[DOCKER_FS]() + 1, sleep=sleep).require("docker", path, 0)
+            return caught.exception.details["eviction_limit"], caught.exception.details["evictable_bytes"]
+
+        self.assertEqual(refused(), ("no_candidates", 0))
+        self.key(1, 4000, 100)
+        self.reserve(peer, gid, DOCKER_FS, 4000)
+        diskledger.claim(self.bound.path, peer, gid, DOCKER_FS, 4000)
+        self.assertEqual(refused(), ("claimed", 4000))
+
+        def wait(_):
+            self.clock[0] += imagedisk.EVICTION_SECONDS
+
+        with self.bound.evict_lock(shared=False):
+            self.assertEqual(refused(sleep=wait), ("timeout", 4000))
+
     def test_refusal_reports_only_backing_on_the_configured_docker_filesystem(self):
         image_directory = str(self.roots[0] / "docker-images")
         self.frees[ROOT_FS] = self.free(DOCKER_FS)
@@ -2215,6 +2272,43 @@ class StepsTest(DiskCase):
         freeing[0], self.clock[0] = False, 2.0
         self.assertEqual(watched(), imagedisk.DISK_FULL)
         self.assertEqual(len(calls), 2)
+
+    def test_the_watch_lets_a_step_go_on_when_a_grant_ended_while_the_build_cache_went(self):
+        peer, gid = self.roots[1], "b" * 32
+
+        def cache(*_):
+            store.open_path(peer, gid).unlink()
+            return "no_candidates"
+
+        room = self.room(0, cache=cache)
+        watched = room.watch(lambda: None, [("image_store", self.bound.path)])
+        self.reserve(peer, gid, STORE_FS, 2 * CAPACITY)
+        self.assertIsNone(watched())
+        self.assertIsNone(room.shortage)
+
+    def test_the_watch_answers_a_cancel_that_arrives_while_it_reads_the_line_again(self):
+        reason = []
+        room = self.room(0, cache=lambda *_: "busy")
+        watched = room.watch(lambda: reason[0] if reason else None, [("image_store", self.bound.path)])
+        self.reserve(self.roots[1], "b" * 32, STORE_FS, 2 * CAPACITY)
+        required, lines = room._required, []
+
+        def reading(*arguments):
+            lines.append(required(*arguments))
+            if len(lines) == 2:
+                reason.append("cancelled")
+            return lines[-1]
+
+        with mock.patch.object(room, "_required", side_effect=reading):
+            self.assertEqual(watched(), "cancelled")
+        self.assertIsNone(room.shortage)
+
+    def test_a_step_the_watch_stopped_names_what_kept_the_build_cache(self):
+        room = self.room(0, cache=lambda *_: "busy")
+        watched = room.watch(lambda: None, [("image_store", self.bound.path)])
+        self.reserve(self.roots[1], "b" * 32, STORE_FS, 2 * CAPACITY)
+        self.assertEqual(watched(), imagedisk.DISK_FULL)
+        self.assertEqual(room.disk_full("app").details["eviction_limit"], "busy")
 
     def executor(self, room):
         executor = object.__new__(imagestage._Executor)
