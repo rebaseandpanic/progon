@@ -70,6 +70,7 @@ DISK_FULL = "disk_full"  # the stop reason of a step whose filesystem fell below
 # What kept eviction from making the room a refused step needs (`details.eviction_limit`, protocol §4)
 LIMIT_NO_CANDIDATES = "no_candidates"  # nothing that may go is left
 LIMIT_CLAIMED = "claimed"  # what is left backs other grants' claims, or could not be removed
+LIMIT_ROOM_TAKEN = "room_taken"  # eviction made the room and other writers took it, twice
 LIMIT_TIMEOUT = "timeout"  # the time for eviction ran out
 LIMIT_BUSY = "busy"  # another preparation or build holds the build cache
 LIMIT_UNAVAILABLE = "unavailable"  # the daemon did not answer
@@ -492,7 +493,7 @@ class Room:
     `eviction_limit` when `cache` said why it freed no more.
     `evicting()` is a context manager held while an eviction of either pool runs (a stage reports it as its mode);
     `evicted` counts the image store's data only. `source`, when given, is called as source(fs, path, required_bytes,
-    evicting) before the image store's data is evicted: what the source
+    evicting) before the image store's data is evicted, and returns what kept the build cache or None: what the source
     store keeps there that no pin holds goes first (sourceroom.free_for_image_step). `promise`, when given, is called
     as promise(fs, path, line_bytes, evicting) before a step that names no size of its own (`extra` absent: a build, a pull, an
     import, which then write under the watch): what the grant was promised from the source store there is made free
@@ -576,7 +577,8 @@ class Room:
         """Have the line plus `extra` bytes free on the filesystem of `path`, evicting there when short (the source
         store's contents no pin holds first, then the image store's data); else `code` with details {fs,
         available_bytes, required_bytes, evictable_bytes, eviction_limit}. A refusal is decided on the line and the
-        free space read together after everything slow. The snapshot is written after an eviction and, with
+        free space read together after everything slow, and room that another writer took meanwhile is evicted for
+        once more. The snapshot is written after an eviction and, with
         `publish`, in any case: a step that checks its room many times (a folder, file by file) passes
         `publish=False` and calls `publish()` once at its end."""
         fs = self.device(path)
@@ -592,29 +594,44 @@ class Room:
             have = free()
         else:
             have, required = self._preflight(fs, free, extra)
+        limit = None  # what kept the build cache, when it did not give enough
         if have < required and self.source is not None and not self.stop():
-            self.source(fs, path, required, self.evicting)
+            limit = self.source(fs, path, required, self.evicting)
             needs_check = True
         if needs_check:
             have, required = self._preflight(fs, free, extra)
         short = have < required
-        timed_out = False
+        reached, timed_out = True, False
         if short:
-            timed_out = self._evict_images(fs, free, extra)
+            reached, timed_out = self._evict_images(fs, free, extra)
             _, required = self._preflight(fs, free, extra)
         if publish or short:
             self.publish()
         if free() >= required:
             return
-        if not short:  # the room went while the snapshot was measured: nothing was evicted for this step yet
-            timed_out = self._evict_images(fs, free, extra)
         # The inventories take as long as a loaded daemon needs, and other grants end meanwhile. Read the line again
         # after them, so that a step is never refused on reserves that are gone.
+        have, required = self._preflight(fs, free, extra)
+        if have < required and reached:  # there was room, and another writer took it
+            if self.source is not None and not self.stop():
+                limit = self.source(fs, path, required, self.evicting)
+                have, required = self._preflight(fs, free, extra)
+            if have < required:
+                reached, timed_out = self._evict_images(fs, free, extra)
+                self.publish()
+                have, required = self._preflight(fs, free, extra)
+        if have >= required:
+            return
         left = evictable(self.bound, self.docker, self.device, fs, stop=self.stop, sleep=self.sleep,
                          image_directory=self.image_directory)
         have, required = self._preflight(fs, free, extra)
         if have < required:
-            limit = LIMIT_TIMEOUT if timed_out else LIMIT_CLAIMED if left else LIMIT_NO_CANDIDATES
+            if timed_out:
+                limit = LIMIT_TIMEOUT
+            elif left:
+                limit = LIMIT_ROOM_TAKEN if reached else LIMIT_CLAIMED
+            else:
+                limit = limit or LIMIT_NO_CANDIDATES
             raise self.refusal(ProgonError(
                 code, "the %s filesystem has %d bytes free and the step needs %d (eviction: %s)" % (
                     fs_name, have, required, limit),
@@ -622,7 +639,7 @@ class Room:
                  "eviction_limit": limit}))
 
     def _evict_images(self, fs, free, extra):
-        """Evict the image store's data on `fs` up to the line plus `extra`; whether the time for it ran out."""
+        """Evict the image store's data on `fs` up to the line plus `extra`; (it got there, its time ran out)."""
         report = empty_report()
         try:
             with self.evicting():
@@ -634,12 +651,12 @@ class Room:
         except imagestore.Stopped as exc:
             if exc.reason != EVICTION_TIMEOUT:
                 raise
-            return True
+            return False, True
         finally:
             add_eviction(self.evicted, report)
             if report["count"] and self.on_evict is not None:
                 self.on_evict(report)
-        return False
+        return report["enough"], False
 
     def _preflight(self, fs, free, extra):
         with self._checked_space(fs, free, extra) as space:
@@ -749,11 +766,11 @@ class Room:
                     if reason:
                         return reason
                     # Removals can take minutes on a loaded daemon: the line of the grants that live now decides.
-                    have = available(self.statvfs, path)
-                    line = self._required(self.device(path), have, 0, cancelled)
+                    line = self._required(self.device(path), available(self.statvfs, path), 0, cancelled)
                     reason = cancelled()
                     if reason:
                         return reason
+                    have = available(self.statvfs, path)
                 if have < line:
                     self.shortage = {"fs": fs_name, "available_bytes": have, "required_bytes": line}
                     if limit is not None:

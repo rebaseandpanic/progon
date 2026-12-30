@@ -282,6 +282,14 @@ class RoomReclaimTest(Case):
             self.assertEqual(self.watched(), "cancelled")
         self.assertEqual(self.left(), self.steps[1:])
 
+    def test_a_step_refused_while_another_preparation_holds_the_cache_says_so(self):
+        with preparation.preparation_lock(self.site.root, None, 0), \
+                mock.patch.object(preparation, "RECLAIM_WAIT_SECONDS", 0.1), \
+                self.assertRaises(ProgonError) as caught:
+            self.room.require("docker", self.site.root, 0)
+        self.assertEqual(caught.exception.details["eviction_limit"], "busy")
+        self.assertEqual(self.left(), self.steps)
+
     def test_a_cancel_ends_the_wait_for_the_flock(self):
         self.cancelled = None
         asked = []

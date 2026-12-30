@@ -1347,12 +1347,13 @@ the claims and recalculates its candidate if new claims need backing. A root run
 deletion because its admission does not take the shared eviction lock. An indivisible candidate can leave the step short
 even when the total estimate looks large enough. Before it refuses, the server reads the line and the free space
 again: the inventories take as long as a loaded daemon needs, and a grant that ended meanwhile holds nothing. Room
-that went during the inventory of a step that had enough is evicted for before the refusal too. An image step still
+that another writer took during an inventory is evicted for once more, in the same order. An image step still
 short returns `image_insufficient_disk`
 with `details{fs: docker|image_store, available_bytes, required_bytes, evictable_bytes, eviction_limit}`.
-`eviction_limit` (absent from an older server) says what limited eviction: `no_candidates` (nothing that may go is
-left), `claimed` (what is left backs other grants' claims, or could not be removed) or `timeout` (its
-120 s ran out). Only once that check
+`eviction_limit` (it may be absent) says what limited eviction: `no_candidates` (nothing that may go is
+left), `busy` (nothing but build cache may be left, and another preparation or build holds it), `unavailable` (the
+same, and the daemon did not answer), `claimed` (what is left backs other grants' claims, or could not be removed),
+`room_taken` (eviction made the room and other writers took it again) or `timeout` (its 120 s ran out). Only once that check
 passed is the step watched: the pull, the export, the copy into `oci/` (at each chunk), the build and the import have
 the filesystems they write measured every 2 s (the first time when they start; the waits for locks before the check
 ask only for a cancel, a closing grant, a lost session or the time limit). An OCI copy checks the disk watch before
@@ -1360,8 +1361,8 @@ retrying a contended lock so a backing measurement can take the inventory lock i
 build cache there back (§2 "Build cache"; the watch evicts nothing else; a cancel meanwhile ends that after the
 Docker call under way and stops the step) and is measured again, its line too; still below, it stops the step with
 `image_disk_full`, `details{fs, available_bytes, required_bytes, eviction_limit}` of that filesystem as measured,
-`eviction_limit` (absent from an older server) being what kept the build cache from freeing enough: `no_candidates`,
-`busy` (another preparation or build holds it) or `unavailable` (the daemon did not answer), its partial result
+`eviction_limit` (it may be absent) being what kept the build cache from freeing enough: `no_candidates`, `busy` or
+`unavailable`, its partial result
 removed and nothing published (between two measures a step may briefly go below the line). Before a copy into `oci/`
 publishes its root, the image store's filesystem must be at the line, and after the import both filesystems of the
 build, evicting when short; otherwise nothing is published (the new image goes, no record is written under the key)

@@ -3,6 +3,7 @@
 hand-out, and what an event may name."""
 
 import contextlib
+import json
 import os
 import shutil
 import tempfile
@@ -2131,6 +2132,46 @@ class StepsTest(DiskCase):
 
         self.assertEqual(self.keys_left(), [])
         self.assertEqual(room.take()["count"], 1)
+        snapshot = json.loads((self.bound.path / imagedisk.INVENTORY_FILE).read_text())
+        self.assertEqual(sum(entry["evictable_bytes"] for entry in snapshot["filesystems"]), 0)
+
+    def test_room_that_goes_during_a_slow_inventory_comes_from_the_source_pools_before_the_images(self):
+        key, _ = self.key(1, 4000, 100)
+        free = self.frees[DOCKER_FS]()
+        room = self.room(free, source=lambda *_: self.frees.update({DOCKER_FS: lambda: free}))
+
+        with self.during_the_snapshot(lambda: self.frees.update({DOCKER_FS: lambda: free - 3000})):
+            room.require("docker", self.docker.info["DockerRootDir"])
+
+        self.assertEqual(self.keys_left(), [key])
+
+    def test_a_step_that_evicted_evicts_again_when_another_writer_takes_that_room(self):
+        self.key(1, 4000, 100)
+        self.key(2, 4000, 200)
+        room = self.room(self.frees[DOCKER_FS]() + 1000)
+        used = self.docker.used
+
+        with self.during_the_snapshot(
+                lambda: self.frees.update({DOCKER_FS: lambda: CAPACITY - used() - 3500})):
+            room.require("docker", self.docker.info["DockerRootDir"])
+
+        self.assertEqual(self.keys_left(), [])
+        self.assertEqual(room.take()["count"], 2)
+
+    def test_a_refusal_says_that_other_writers_took_the_evicted_room(self):
+        for n in (1, 2, 3):
+            self.key(n, 4000, 100 * n)
+        room = self.room(self.frees[DOCKER_FS]() + 1000)
+        used, taken = self.docker.used, []
+        self.frees[DOCKER_FS] = lambda: CAPACITY - used() - 4000 * len(taken)
+
+        with mock.patch.object(room, "publish", side_effect=lambda: taken.append(1)), \
+                self.assertRaises(ProgonError) as caught:
+            room.require("docker", self.docker.info["DockerRootDir"])
+
+        self.assertEqual((caught.exception.details["eviction_limit"], caught.exception.details["evictable_bytes"]),
+                         ("room_taken", 4000))
+        self.assertEqual(len(taken), 2)
 
     def test_a_refusal_names_what_limited_eviction(self):
         path, peer, gid = self.docker.info["DockerRootDir"], self.roots[1], "b" * 32

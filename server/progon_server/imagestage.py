@@ -566,8 +566,9 @@ def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext, track
             image_directory=ctx.config.docker_image_dir)
 
     def free(fs, path, required_bytes, evicting):
-        cache(fs, path, required_bytes, evicting)
+        limit = cache(fs, path, required_bytes, evicting)
         source(fs, path, required_bytes, evicting)
+        return limit
 
     room = imagedisk.Room(bound, ctx.docker, gid, project, _floor_bytes(ctx), statvfs=ctx.statvfs, device=ctx.device,
                           stop=stop, sleep=ctx.sleep, monotonic=ctx.monotonic, clock=ctx.now, evicting=evicting,
