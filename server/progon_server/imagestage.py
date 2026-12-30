@@ -574,14 +574,15 @@ def _room(ctx, bound, gid, project, stop, evicting=contextlib.nullcontext, track
     source = sourceroom.free_for_image_step(ctx, gid, stop)
 
     def cache(fs, path, required_bytes, evicting, stop=stop):  # under the flock a materialization holds, or taking it now
-        preparation.reclaim_build_cache(ctx.root, gid, ctx.docker, fs, lambda: imagedisk.available(ctx.statvfs, path),
-                                        required_bytes, locked=room.preparation_held, evicting=evicting,
-                                        wait_seconds=preparation.RECLAIM_WAIT_SECONDS, stop=stop,
-                                        image_directory=ctx.config.docker_image_dir)
+        return preparation.reclaim_build_cache(
+            ctx.root, gid, ctx.docker, fs, lambda: imagedisk.available(ctx.statvfs, path), required_bytes,
+            locked=room.preparation_held, evicting=evicting, wait_seconds=preparation.RECLAIM_WAIT_SECONDS, stop=stop,
+            image_directory=ctx.config.docker_image_dir)
 
     def free(fs, path, required_bytes, evicting):
-        cache(fs, path, required_bytes, evicting)
+        limit = cache(fs, path, required_bytes, evicting)
         source(fs, path, required_bytes, evicting)
+        return limit
 
     room = imagedisk.Room(bound, ctx.docker, gid, project, _floor_bytes(ctx), statvfs=ctx.statvfs, device=ctx.device,
                           stop=stop, sleep=ctx.sleep, monotonic=ctx.monotonic, clock=ctx.now, evicting=evicting,

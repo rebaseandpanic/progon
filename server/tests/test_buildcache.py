@@ -614,6 +614,28 @@ class AdmissionTest(unittest.TestCase):
         self.assertEqual(sorted(buildcache.read(self.root)), [image_id("7"), image_id("8")])
 
 
+    def test_a_reclaim_says_what_kept_it_from_freeing_enough(self):
+        def reclaim(required=self.required, docker=self.docker, **options):
+            return preparation.reclaim_build_cache(self.root, None, docker, os.stat(self.root).st_dev,
+                                                   lambda: self.native.free_bytes, required, **options)
+
+        self.assertIsNone(reclaim(required=0))
+        self.assertIsNone(reclaim(stop=lambda: "cancelled"))
+        self.assertEqual(reclaim(docker=None), "unavailable")
+        with preparation.preparation_lock(self.root, None, 0):
+            self.assertEqual(reclaim(), "busy")
+        with mock.patch.object(preparation, "no_build_reuses_steps", lambda *_: contextlib.nullcontext(False)):
+            self.assertEqual(reclaim(), "busy")
+        with mock.patch.object(self.docker, "daemon_info", side_effect=ProgonError("docker_unavailable", "down")):
+            self.assertEqual(reclaim(), "unavailable")
+        ticks = iter([0, 6, 7, 8, 9])
+        self.assertEqual(reclaim(seconds=5, monotonic=lambda: next(ticks)), "timeout")
+        self.assertEqual(len(buildcache.read(self.root)), 3)
+        self.assertIsNone(reclaim())  # it freed enough
+        self.assertEqual(reclaim(required=10 ** 18), "no_candidates")  # the rest went, still short
+        self.assertEqual(reclaim(required=10 ** 18), "no_candidates")  # an empty cache
+
+
 class OtherRootTest(unittest.TestCase):
     """Two roots on one daemon share the image store's `builds.lock`: while a build of one runs, which may have found a
     step of the other in the layer cache, the other removes none."""
