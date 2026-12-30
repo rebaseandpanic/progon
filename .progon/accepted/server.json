@@ -2781,6 +2781,182 @@
       "run": "server-mutation-20261228-163738-c747-p2"
     },
     {
+      "date": "2026-12-30T01:44:53Z",
+      "digest": "sha256:8c1dd06db233d8db868b583d004004b53123e5034e6efec5216a26289f9954b1",
+      "fingerprint": {
+        "file": "progon_server/preparation.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:3c469a096b6158b121bea2b78a40cb413b1fbcd375baecb16646931790c7b4e7",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "    if local_id and getattr(native, \"docker\", None) is not None:",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 27,
+            "whole_lines": true
+          },
+          "replacement": "    if local_id and getattr(native, \"docker\", ) is not None:",
+          "scope": "progon_server.preparation.x_pull",
+          "tree": "progon_server/preparation.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/preparation.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r8c1dd06db233d8db868b583d004004b53123e5034e6efec5216a26289f9954b1",
+      "readable": {
+        "file": "progon_server/preparation.py",
+        "line": 1335,
+        "mutator": "mutmut",
+        "replacement": "    if local_id and getattr(native, \"docker\", ) is not None:",
+        "source": "    if local_id and getattr(native, \"docker\", None) is not None:"
+      },
+      "reason": "All production pull callers use Native, directly or through the broker, and its constructor always sets docker. Omitting the getattr default has no effect on those callers.",
+      "run": "server-mutation-20261230-012522-5938"
+    },
+    {
+      "date": "2026-12-30T01:44:43Z",
+      "digest": "sha256:cffdc9246f224288e3aaf0ffc59b7c41a04d4637a545256ba37392ab0ab5d0f0",
+      "fingerprint": {
+        "file": "progon_server/preparation.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:3c469a096b6158b121bea2b78a40cb413b1fbcd375baecb16646931790c7b4e7",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                bare_id = image.rsplit(\"/\", 1)[-1]",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 63,
+            "whole_lines": true
+          },
+          "replacement": "                bare_id = image.rsplit(\"/\", 2)[-1]",
+          "scope": "progon_server.preparation.x_pull",
+          "tree": "progon_server/preparation.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/preparation.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rcffdc9246f224288e3aaf0ffc59b7c41a04d4637a545256ba37392ab0ab5d0f0",
+      "readable": {
+        "file": "progon_server/preparation.py",
+        "line": 1371,
+        "mutator": "mutmut",
+        "replacement": "                bare_id = image.rsplit(\"/\", 2)[-1]",
+        "source": "                bare_id = image.rsplit(\"/\", 1)[-1]"
+      },
+      "reason": "Selecting the last component after a slash split gives the same component independently of any positive split limit or an unlimited split.",
+      "run": "server-mutation-20261230-012522-5938"
+    },
+    {
+      "date": "2026-12-30T01:44:43Z",
+      "digest": "sha256:f3bb46c22103cb2bf5dd121d5390a5ed3506a201042e8a1d6b7b957352ab780e",
+      "fingerprint": {
+        "file": "progon_server/preparation.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:3c469a096b6158b121bea2b78a40cb413b1fbcd375baecb16646931790c7b4e7",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                bare_id = image.rsplit(\"/\", 1)[-1]",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 63,
+            "whole_lines": true
+          },
+          "replacement": "                bare_id = image.rsplit(\"/\", )[-1]",
+          "scope": "progon_server.preparation.x_pull",
+          "tree": "progon_server/preparation.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/preparation.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "rf3bb46c22103cb2bf5dd121d5390a5ed3506a201042e8a1d6b7b957352ab780e",
+      "readable": {
+        "file": "progon_server/preparation.py",
+        "line": 1371,
+        "mutator": "mutmut",
+        "replacement": "                bare_id = image.rsplit(\"/\", )[-1]",
+        "source": "                bare_id = image.rsplit(\"/\", 1)[-1]"
+      },
+      "reason": "Selecting the last component after a slash split gives the same component independently of any positive split limit or an unlimited split.",
+      "run": "server-mutation-20261230-012522-5938"
+    },
+    {
+      "date": "2026-12-30T01:44:49Z",
+      "digest": "sha256:1ea5d5c58bc0b10da0c9ef376342a27203abc3ddefee19a7a1c2c16531b313b4",
+      "fingerprint": {
+        "file": "progon_server/preparation.py",
+        "format": 1,
+        "kind": "mutation",
+        "place": {
+          "area": {
+            "digest": "sha256:3c469a096b6158b121bea2b78a40cb413b1fbcd375baecb16646931790c7b4e7",
+            "kind": "function",
+            "path": []
+          },
+          "format": 1,
+          "fragment": "                job.update(state=\"failed\", error_code=\"image_pull_failed\", reason=reason)",
+          "gaps": [],
+          "mutator": "mutmut",
+          "position": {
+            "line": 64,
+            "whole_lines": true
+          },
+          "replacement": "                job.update(error_code=\"image_pull_failed\", reason=reason)",
+          "scope": "progon_server.preparation.x_pull",
+          "tree": "progon_server/preparation.py"
+        },
+        "source": {
+          "dest": ".",
+          "name": "progon_server/preparation.py",
+          "repo": "../server"
+        },
+        "tool": "mutmut",
+        "workdir": "."
+      },
+      "id": "r1ea5d5c58bc0b10da0c9ef376342a27203abc3ddefee19a7a1c2c16531b313b4",
+      "readable": {
+        "file": "progon_server/preparation.py",
+        "line": 1372,
+        "mutator": "mutmut",
+        "replacement": "                job.update(error_code=\"image_pull_failed\", reason=reason)",
+        "source": "                job.update(state=\"failed\", error_code=\"image_pull_failed\", reason=reason)"
+      },
+      "reason": "Without setting failed here, the PreparationError handler changes the running job to failed with the same error code before the terminal job record is written.",
+      "run": "server-mutation-20261230-012522-5938"
+    },
+    {
       "date": "2026-12-30T00:08:20Z",
       "digest": "sha256:b3e893e10d24213f73d7bd62415428a8344f73ccc9c7e7b0a00ae4327cca7d42",
       "fingerprint": {
