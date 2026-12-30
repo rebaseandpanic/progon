@@ -1,6 +1,6 @@
 """progon: one-command test runs on shared test VMs through progon-server."""
 
-VERSION = "0.38.0"
+VERSION = "0.38.1"
 
 # scripts/build-pyz.sh writes progon/_build.py into the pyz: the short commit and the build date.
 try:

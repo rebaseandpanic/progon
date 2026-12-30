@@ -6,7 +6,7 @@ The id at the end of an entry, such as `(progon-24)`, is the task in [Skein](htt
 
 ## Client
 
-### Unreleased
+### 0.38.1 - 2026-12-30
 
 - Fixed: the SSH transport sends the entire request even when a slow peer takes more than one reply poll to read it. (progon-899)
 - Fixed: text-only unittest reports retain inline results from an interrupted run after an earlier run in the same process printed its summary. (progon-884)
@@ -700,7 +700,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ## Server
 
-### Unreleased
+### 0.26.0 - 2026-12-30
 
 - Fixed: image stages and classic builds report progress during long waits for image locks, and image-stage polls read the grant and image store without querying Docker. (progon-900)
 - Fixed: a bare runner image ID missing from the selected VM fails preparation with the VM name and instructions for using a registry reference. (progon-897)
