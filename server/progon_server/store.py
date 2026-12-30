@@ -10,6 +10,7 @@ Layout (protocol §2):
   state/grants/<gid>.open    present while the grant is open: a cleanup removes it first, which needs no room on
                              the disk, so the grant is closed to image preparation and its cleanup is found again
                              even when the record cannot be written (grants that carry `open_file`)
+  state/image-stages/<gid>.heartbeat  latest poll heartbeat and activation deadline (may be lost in a crash)
   state/history/lock         flock of every write of the run history (progon_server/history.py)
 
 Lock order is global, then cleanup, then per-grant, then history; nothing takes the global lock while
@@ -392,6 +393,24 @@ RECORD_FIELDS = {"grant_id": str, "owner": str, "state": str, "created_at": str,
 RECORD_STATES = ("offered", "running", "exited") + TERMINAL_STATES
 
 
+def image_heartbeat_path(root, gid):
+    return state_dir(root) / "image-stages" / (gid + ".heartbeat")
+
+
+def read_image_heartbeat(root, gid):
+    """The latest poll's (heartbeat time, activation deadline), or None to use the durable records."""
+    try:
+        with image_heartbeat_path(root, gid).open("rb") as handle:
+            heartbeat, activation = json.loads(handle.read(128))
+        if type(heartbeat) not in (int, float) or not math.isfinite(heartbeat):
+            return None
+        if epoch(activation) < heartbeat:
+            return None
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    return heartbeat, activation
+
+
 def read_grant(root, gid):
     """The grant, or None when no file exists.
 
@@ -427,6 +446,10 @@ def read_grant(root, gid):
         raise _corrupt(gid, path, "created_at is not a time")
     if "activation_deadline" not in grant:
         raise _corrupt(gid, path, "field activation_deadline is missing")
+    if grant["state"] == "offered" and grant.get("image_build"):
+        beat = read_image_heartbeat(root, gid)
+        if beat is not None and epoch(beat[1]) > epoch(grant["activation_deadline"]):
+            grant["activation_deadline"] = beat[1]
     return grant
 
 
@@ -439,8 +462,8 @@ def write_grant(root, grant):
     write_json(grant_path(root, grant["grant_id"]), grant)
 
 
-def write_json(path, document):
-    """Write `document` to `path` atomically: tmp + fsync + rename, then fsync of the directory."""
+def write_json(path, document, *, durable=True):
+    """Replace JSON atomically, syncing the file and directory unless the caller can lose the write."""
     path = Path(path)
     make_private_dirs(path.parent)
     temporary = path.with_name("%s.tmp-%s" % (path.name, secrets.token_hex(6)))
@@ -449,14 +472,16 @@ def write_json(path, document):
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
+            if durable:
+                handle.flush()
+                os.fsync(handle.fileno())
         os.replace(temporary, path)
     except BaseException:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(temporary)
         raise
-    sync_directory(path.parent)
+    if durable:
+        sync_directory(path.parent)
 
 
 def sync_directory(path):

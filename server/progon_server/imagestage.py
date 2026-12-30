@@ -127,6 +127,10 @@ def read_record(root, gid):
     document = imagestore.read_json(record_path(root, gid))
     if not isinstance(document, dict) or document.get("grant_id") != gid or document.get("format") != FORMAT:
         return None
+    if document.get("state") == RUNNING:
+        beat = store.read_image_heartbeat(root, gid)
+        if beat is not None:
+            document["heartbeat"] = max(document["heartbeat"], beat[0])
     return document
 
 
@@ -366,7 +370,7 @@ def stage_grant_ids(root):
         return []
     found = set()
     for name in names:
-        for suffix in (".json", ".run", ".context", ""):
+        for suffix in (".json", ".run", ".context", ".heartbeat", ""):
             if name.endswith(suffix) and store.valid_grant_id(name[:len(name) - len(suffix)]):
                 found.add(name[:len(name) - len(suffix)])
     return sorted(found)
@@ -406,21 +410,22 @@ def forget(ctx, gid):
         for item in logs.iterdir():
             item.unlink()
         logs.rmdir()
-    for item in (record_path(ctx.root, gid), _run_lock_path(ctx.root, gid), _context_lock_path(ctx.root, gid)):
+    for item in (store.image_heartbeat_path(ctx.root, gid), record_path(ctx.root, gid),
+                 _run_lock_path(ctx.root, gid), _context_lock_path(ctx.root, gid)):
         with contextlib.suppress(FileNotFoundError):
             os.unlink(item)
 
 
 def _touch(ctx, gid):
     """The stage after a heartbeat, or a refusal of an expired grant without waiting for its Docker cleanup."""
-    with grants.locked_grant(ctx, gid) as grant:
+    with grants.locked_grant(ctx, gid, persist=False) as grant:
         if grants.is_terminal(grant):
             raise grants.terminal_error(grant)
         reason = grants.deadline_passed(ctx, grant)
         if reason is None:
             record = _require_record(ctx, gid)
             if record["state"] == RUNNING and not store.is_closing(ctx.root, grant):
-                _renew_session(ctx, grant, record, restart=True)
+                _renew_session(ctx, grant, record, restart=True, poll=True)
             return record
     from . import release  # release waits for image-stage executors
     (ctx.spawn_gc or release.spawn_gc)(ctx)
@@ -432,7 +437,7 @@ def _session_expired(ctx, record):
     return ctx.now() - record["heartbeat"] >= SESSION_SECONDS
 
 
-def _renew_session(ctx, grant, record, restart=False):
+def _renew_session(ctx, grant, record, restart=False, *, poll=False):
     """Under the grant lock, renew a live session or publish an expired session whose executor has already gone."""
     gid = record["grant_id"]
     if _session_expired(ctx, record):
@@ -446,11 +451,20 @@ def _renew_session(ctx, grant, record, restart=False):
                     record.update(state=FAILED, need=[], outcome=outcome)
                     _outcome_event(ctx, grant, record, "image_stage_failed", SESSION_LOST_MESSAGE, "image_grant_closed")
                     store.write_json(record_path(ctx.root, gid), record)
+                    if poll:
+                        store.write_grant(ctx.root, grant)
         return False
     _beat(ctx, grant, record)
+    if poll and _alive(ctx, record):
+        # A crash can lose this update and shorten the lease. The durable records still hold the grant and stage.
+        store.write_json(store.image_heartbeat_path(ctx.root, gid),
+                         [record["heartbeat"], grant["activation_deadline"]], durable=False)
+        return True
     if restart:
         _ensure_executor(ctx, grant, record)
     store.write_json(record_path(ctx.root, gid), record)
+    if poll:
+        store.write_grant(ctx.root, grant)
     return True
 
 

@@ -702,6 +702,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: routine image-stage polls no longer wait for their heartbeat to reach disk, avoiding client timeouts during slow journal commits. (progon-901)
 - Fixed: image stages and classic builds report progress during long waits for image locks, and image-stage polls read the grant and image store without querying Docker. (progon-900)
 - Fixed: a bare runner image ID missing from the selected VM fails preparation with the VM name and instructions for using a registry reference. (progon-897)
 - Fixed: repeated slow Docker inventory cannot consume the archive upload's entire deadline before it reads stdin. (progon-898)

@@ -5099,6 +5099,7 @@ class ImageStageCleanupTest(Case):
             raise imagestore.Stopped(self.seen["stop"])
         self.builder.during = during
         self.begin(self.stage_grant, CHAIN, "app")
+        self.assertEqual(self.poll(self.stage_grant)["state"], "running")
         try:
             self.execute(self.stage_grant)
         finally:

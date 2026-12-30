@@ -867,9 +867,11 @@ client polls immediately and retries transport failures every 5 s. This recovery
 build deadline and 50 s from the failed transfer, with each poll bounded to 20 s or the time left. A reply
 lets the client follow the outcome or send any folders the stage still needs.
 While the last heartbeat is less than 60 s old the stage runs, and each one moves the grant's activation
-deadline to at least `max(now + activation_seconds, now + 65 s)`. The executor stops at once on `--cancel`, when the
-grant closes, when 60 s pass without a heartbeat and when `timeout_seconds` pass from `--begin`, also while it waits
-for a lock or a folder (it asks every second). Late heartbeats do not renew an expired session or restart its executor.
+deadline to at least `max(now + activation_seconds, now + 65 s)`. Routine polls publish both times together without
+waiting for a disk sync. If the update is lost in a VM crash, the last surviving times apply. The executor stops at
+once on `--cancel`, when the grant closes, when 60 s pass without a heartbeat and when `timeout_seconds` pass from
+`--begin`, also while it waits for a lock or a folder (it asks every second). Late heartbeats do not renew an expired
+session or restart its executor.
 An active executor finishes stopping. If the executor has already gone, the next call records `session_lost` as the
 terminal outcome. During a live session an executor that died is started again by the next call (`--begin`,
 `--poll`), from its pid and the pid's start ticks; after 3 starts the stage fails with `docker_error`.

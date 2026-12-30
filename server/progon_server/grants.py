@@ -99,14 +99,15 @@ def record(ctx, grant, kind, message="", code=None, http_status=None):
 
 
 @contextlib.contextmanager
-def locked_grant(ctx, gid):
-    """Hold the grant lock, yield the fresh grant, store it when the block succeeds."""
+def locked_grant(ctx, gid, *, persist=True):
+    """Hold the grant lock, yield the fresh grant, and optionally store it when the block succeeds."""
     with store.grant_lock(ctx.root, gid):
         grant = store.read_grant(ctx.root, gid)
         if grant is None:
             raise ProgonError("unknown_grant", "no such grant", {"grant_id": gid})
         yield grant
-        store.write_grant(ctx.root, grant)
+        if persist:
+            store.write_grant(ctx.root, grant)
 
 
 def reload(ctx, grant):
