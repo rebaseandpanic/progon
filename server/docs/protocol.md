@@ -1546,6 +1546,7 @@ is its graph's time (every stage that uses the folder sets it), an external imag
   broker pull alike: a `docker pull` under the flock (it compares the manifest digest with the
   registry's and downloads only what changed). A reference pinned by digest (`name@sha256:<64>`,
   a bare image ID `sha256:<64>`) is never checked. A bare image ID is local to the selected VM.
+  The broker also recognizes Docker's normalized spelling `docker.io/library/sha256:<64>` as an ID.
   When neither that ID nor the matching config digest can be resolved in the VM's daemon,
   preparation fails without a registry pull with `image_pull_failed` (exit 12),
   `details.reason = "local_image_missing"`. The message names the VM and recommends

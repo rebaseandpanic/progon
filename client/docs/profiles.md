@@ -252,8 +252,9 @@ declares that room.
 A bare image ID can only resolve to an image already in the selected VM's daemon. Use
 `name:tag` or `name@sha256:<manifest digest>` to let any VM with registry access pull it.
 For a service or test image without a registry, ship an OCI image tar in the snapshot.
-Use a runner that can start on the VM, set `broker = true`, and load the archive with
-`prepare = ["docker load -i test-image.tar"]` before starting the service or tests.
+Set `broker = true` and load the archive with `prepare = ["docker load -i test-image.tar"]`.
+Start the service from a later `prepare` command or from the tests, since fixtures start
+before `prepare`. Set `broker_cpu` and `broker_memory_mib` for the service.
 
 ### Building the runner image
 

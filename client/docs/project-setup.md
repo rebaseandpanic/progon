@@ -66,6 +66,8 @@ A bare `sha256:<64 hex>` image ID only works on a VM that already has the image.
 Use `name:tag` or `name@sha256:<manifest digest>` for a pullable runner image.
 For a service image without a registry, include an OCI image tar in the snapshot, set
 `broker = true`, and load it with `prepare = ["docker load -i test-image.tar"]` from the runner.
+Give the service `broker_cpu` and `broker_memory_mib` and start it in a later `prepare` command
+or from the tests. Fixtures start before `prepare`.
 
 A runner image no registry has: `image_build = "<name>"` in place of `image` builds the folder
 `.progon/images/<name>/` (a Dockerfile, its last stage, linux/amd64) on the VM before the run
