@@ -701,6 +701,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: periodic garbage collection waits up to two minutes for a pass on the same root to finish and identifies the root if the lock is still busy. Scheduled recovery of finished grants' dangling image steps gives active classic builds time to finish while new classic builds wait to enter the shared cache. (progon-895)
 - Fixed: deferred cleanup can untag a shared image within its time budget after a previous pass saved the same ancestry. (progon-867)
 - Fixed: deferred image cleanup continues with independent tags if the daemon's shared image ancestry cannot be saved. (progon-866)
 - Fixed: forced release and release of legacy grants signal in-flight source transfers before waiting for the grant lock. (progon-871)

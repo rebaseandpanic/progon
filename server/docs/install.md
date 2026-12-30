@@ -11,7 +11,7 @@ progon-server is a one-shot command, not a daemon: every call is `ssh <host> pyt
 one at a time; `status` starts it too while the image store's snapshot of evictable space is
 missing or stale, or when a live grant of the root is past its deadline), and by any credentialed command that finds its grant past a deadline ([protocol.md §3](protocol.md#3-protocol)). A run with
 `broker = true` starts a per-grant broker process, which ends with the grant. The installer also enables a systemd user timer
-for each root, running the same detached GC entry point every ten minutes even when the VM receives no requests.
+for each root, running `gc --scheduled` every ten minutes even when the VM receives no requests.
 
 ## 1. Host requirements
 
@@ -513,8 +513,11 @@ or a live grant is past its deadline, with `status`.
 
 ### Periodic image collection
 
-Each root's timer runs `gc --detached` under the same SSH user and uses the existing GC lock. For an existing
-host, enable lingering for the SSH user as in §2 and re-run the installer if the user manager was unavailable.
+Each root's timer runs `gc --scheduled` under the same SSH user. It waits up to two minutes for the root's
+`state/gc.lock`, also used by background passes from `acquire` and `status`. If it stays busy, the journal's
+GC result shows `skipped: gc_running` and the path of the root in `holder_root`. The installer updates the
+existing service and timer for the root on upgrade. Enable lingering for the SSH user as in §2 and re-run the
+installer if the user manager was unavailable.
 `systemctl --user list-timers 'progon-gc-*'` shows the timers. To move a root to another scheduler or retire the root,
 identify its timer from the service's command and run `systemctl --user disable --now <unit>.timer`. Set
 `PROGON_INSTALL_GC_TIMER=0` on future installs to skip setting it up again.
@@ -533,6 +536,14 @@ pass also removes proven dangling grant build steps using retained history and t
 It can reclaim a finished grant's steps while other grants are active. It checks recorded peer ownership and
 the classic build fence independently of image store housekeeping. The timer logs the `legacy_recovery` result,
 including a skip or error when it cannot proceed. `gc --dry-run` includes the latest recorded result when available.
+When scheduled legacy recovery has candidates to remove, it gives current classic builds up to two minutes to
+finish while new classic builds wait to enter the shared cache. Background GC passes still try these locks
+without waiting. Older roots keep the original build fence. Their builds can still enter during the wait and
+defer recovery until a later turn.
+During that wait, the scheduled pass keeps this root's GC lock. It also keeps this root's preparation lock once
+taken, so a newly requested pull, build, commit or load may wait for it.
+While the GC lock is held, a grant that expires after the initial grant scan may continue to occupy quota until
+the next pass. Space shown by `status` may also stay lower until GC refreshes the image-store snapshot.
 If a grant's deferred image ancestry checks exhaust the cleanup turn, `gc` reports the affected grant and
 ancestor image IDs under `build_cache.ancestry_budget_deferred`.
 The classic Docker image store can omit the tag timestamp. A named pull with an absent or changed timestamp stays
@@ -548,6 +559,10 @@ to report candidates only can set `image_gc_mode = "dry-run"`. Run `gc --dry-run
 for a read-only observation. Its legacy inventory count is a set of candidates for further verification.
 
 ### Rollback
+
+Keep timer setup enabled during a rollback. The installer uses `gc --detached` if the server it installs
+predates `gc --scheduled`. If timer setup is skipped, update or disable the existing timer before restoring an
+older server.
 
 A server older than project images (its `acquire` names no `image_build` feature) builds none:
 clients with an `image_build` profile take the VMs that do. Two things the newer server kept stay on

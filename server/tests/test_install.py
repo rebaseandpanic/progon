@@ -44,13 +44,22 @@ exit 0
 '''
 
 
-def build_server_pyz(target, stage, *, precompile=False):
+def build_server_pyz(target, stage, *, precompile=False, scheduled_gc=True):
     package = stage / "progon_server"
     shutil.copytree(Path(progon_server.__file__).resolve().parent, package,
                     ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     if precompile and not compileall.compile_dir(package, legacy=True, quiet=1):
         raise RuntimeError("could not compile the server zipapp fixture")
-    zipapp.create_archive(stage, target, main="progon_server.cli:run")
+    if not scheduled_gc:
+        (stage / "__main__.py").write_text(
+            "import sys\n"
+            "from progon_server import cli\n"
+            "if sys.argv[1:] == ['gc', '--help']:\n"
+            "    print('usage: progon-server gc [--detached] [--dry-run]')\n"
+            "else:\n"
+            "    cli.run()\n"
+        )
+    zipapp.create_archive(stage, target, main="progon_server.cli:run" if scheduled_gc else None)
 
 
 def build_client_pyz(target, main=True):
@@ -106,13 +115,28 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(self.leftovers(), [])
 
     def test_install_enables_one_gc_timer_per_root(self):
-        for _ in range(2):
-            completed = self.install()
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-        [timer] = (self.config_home / "systemd" / "user").glob("*.timer")
-        service = timer.with_suffix(".service").read_text()
-        self.assertIn(f"{self.root}/bin/progon-server.pyz gc --protocol 1 --root {self.root} --detached", service)
+        completed = self.install()
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        units = self.config_home / "systemd" / "user"
+        [timer] = units.glob("*.timer")
+        service = timer.with_suffix(".service")
+        command = f"/usr/bin/env python3 {self.root}/bin/progon-server.pyz gc --protocol 1 --root {self.root}"
+        service.write_text(f"[Service]\nType=oneshot\nExecStart={command} --detached\n")
+        completed = self.install()
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(list(units.glob("*.timer")), [timer])
+        self.assertIn(f"ExecStart={command} --scheduled\n", service.read_text())
         self.assertEqual(self.systemctl_log.read_text().splitlines().count(f"--user enable --now {timer.name}"), 2)
+
+    def test_install_downgrade_keeps_the_timer_compatible_with_the_server_it_installs(self):
+        first = self.install()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        [service] = (self.config_home / "systemd" / "user").glob("*.service")
+        self.assertIn(" --scheduled\n", service.read_text())
+        build_server_pyz(self.server_pyz, Path(tempfile.mkdtemp(dir=self.base)), scheduled_gc=False)
+        downgrade = self.install()
+        self.assertEqual(downgrade.returncode, 0, downgrade.stderr)
+        self.assertIn(" --detached\n", service.read_text())
 
     def test_the_closing_status_enables_the_history_once_on_a_new_and_on_an_updated_root(self):
         meta = self.root / "state" / "history" / "meta.json"

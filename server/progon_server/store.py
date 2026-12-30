@@ -230,15 +230,21 @@ def global_lock(root):
 
 
 @contextlib.contextmanager
-def gc_lock(root, fd=None):
-    """Hold the VM's gc flock without waiting: yields True when held, False when another gc pass holds it (one
-    detached gc at a time, `release.spawn_gc`). `fd`: the lock file already open (and locked) by the process that
-    started this one; it is closed at the end like an own one. An OSError of the file (a full disk, a link in its
-    place) is the caller's."""
+def gc_lock(root, fd=None, *, wait_seconds=0, monotonic=time.monotonic, sleep=time.sleep):
+    """Hold the root's GC flock, optionally waiting. Yield False if it stays busy through the wait.
+    Close the descriptor even when it came from the process that started this pass."""
     if fd is None:
         fd = open_gc_lock(root)
     try:
-        yield try_flock(fd)
+        deadline = monotonic() + wait_seconds if wait_seconds else None
+        while not (held := try_flock(fd)):
+            if deadline is None:
+                break
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                break
+            sleep(min(0.25, remaining))
+        yield held
     finally:
         os.close(fd)
 

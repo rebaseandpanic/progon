@@ -1266,6 +1266,35 @@ class BuildTest(unittest.TestCase):
         self.native = FakeNative()
         self.context = tar_bytes([("Dockerfile", b"FROM scratch\n"), ("app", None), ("app/main.py", b"print(1)\n")])
 
+    def test_classic_build_shares_one_wait_budget_between_preparation_and_recovery(self):
+        from progon_server import config
+        from tests.support import Site
+
+        peer = Site(self, toml=(self.root / "server.toml").read_text())
+        bound = imagestore.bind(config.load(self.root), peer.docker)
+        self.native.eviction_docker = peer.docker
+        elapsed = 0.0
+        status = []
+        with imagestore.hold(bound.path / "builds-admission.lock", shared=False), contextlib.ExitStack() as holder:
+            holder.enter_context(preparation.preparation_lock(self.root, None, 0))
+
+            def advance(seconds):
+                nonlocal elapsed
+                elapsed += seconds
+                if elapsed >= 3:
+                    holder.close()
+
+            with self.assertRaises(BrokerError) as caught:
+                preparation.build(self.root, self.grant, self.context, preparation.parse_build_query({}),
+                                  native=self.native, caps=lambda: (1.0, GIB), network="pg-net",
+                                  on_output=lambda line: status.append(json.loads(line)), wait_seconds=5,
+                                  monotonic=lambda: elapsed, sleep=advance)
+
+        self.assertEqual(caught.exception.code, "preparation_busy")
+        self.assertAlmostEqual(elapsed, 5)
+        self.assertEqual(len([line for line in status if "status" in line]), 2)
+        self.assertEqual(self.native.builds, [])
+
     def test_the_last_of_two_builds_of_a_tag_within_a_second_is_its_alias(self):
         options = preparation.parse_build_query({"t": ["myapp:1"]})
         with SameSecond():

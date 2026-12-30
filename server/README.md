@@ -13,7 +13,8 @@ the pyz; site data comes only from `<root>/server.toml` (keys: [docs/install.md]
 section 3, and [docs/protocol.md](docs/protocol.md) §2). `gc` and
 `drain --status` run the cleanup of expired grants (and move the facts of finished grants into the run history,
 `state/history/`, before their records are deleted; protocol §2) and clean the shared image store's cache (protocol §4 "Lifecycle").
-A user timer runs `gc --detached` every ten minutes. `acquire` and `status` can start the same pass in the background.
+A user timer runs `gc --scheduled` every ten minutes and waits up to two minutes if the root's GC lock is busy.
+`acquire` and `status` can start the same pass in the background without waiting for the lock.
 A command on a grant past its deadline ends that grant, and a grant's broker process lives as long as the grant.
 The operator can also release a grant by its id: `release --grant ID --force --reason TEXT`
 (no token; the grant's events keep the reason, `operator_release`).
