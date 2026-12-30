@@ -50,6 +50,15 @@ broker_memory_mib = 512
 [kind.image-ref.selection]
 default = ["broker/image-ref.sh"]
 
+# The `name` filter of the volume, network and container lists finds objects by the names the run gave them.
+[kind.name-filter]
+broker = true
+broker_refusal = "fail"
+broker_cpu = 1
+broker_memory_mib = 512
+[kind.name-filter.selection]
+default = ["broker/name-filter.sh"]
+
 # A burst of 320 TCP connects to one mapped port is held open and answered. The script reports connect delays and
 # measures each first echo from that connection's TCP connect completion. The relay can drain its queue during the burst.
 # A relay refusal (`relay_busy`) stops the run.

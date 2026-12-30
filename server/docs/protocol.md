@@ -2276,6 +2276,10 @@ daemon cleans it (`/data/` and `/data` are one target); a list entry whose conta
 inspects it is left out. Named volumes keep the
 daemon's `Source`.
 
+The `name` filter of the container, network and volume lists matches the names the caller knows, as Docker matches it:
+a regular expression found anywhere in the name (a container's also as `/name`), so `^name$` finds exactly `name` and no
+text of the prefix is found. A pattern that contains the grant's whole prefix is matched against the daemon's names.
+
 Container names: the daemon knows a container as `pg-<12>-<name>`, but Docker makes a container's name a
 DNS name in every user-defined network it is on, so `docker run --name core --network n` answers as `core` there. The
 broker therefore adds the caller's name as an alias of the container's endpoint in every network the caller named:

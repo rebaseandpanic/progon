@@ -502,10 +502,14 @@ class _Session:
         self._default_network = self.lookup("networks", name)
         return self._default_network
 
-    def scoped_query(self):
-        """The caller's query with the grant's label filters added to `filters`."""
+    def scoped_query(self, listed=None):
+        """The caller's query with the grant's label filters added to `filters`. With `listed`, the kind of a list
+        (containers, networks, volumes), its `name` filter matches the names the caller knows."""
         query = {k: list(v) for k, v in self.request.query.items()}
         filters = _parse_filters(query)
+        if listed and "name" in filters:
+            filters["name"] = [daemon for pattern in filters["name"]
+                               for daemon in _daemon_name_patterns(pattern, self.prefix, listed == "containers")]
         labels = filters.setdefault("label", [])
         for label in (f"{GRANT_LABEL}={self.grant.gid}", f"{OWNER_LABEL}={self.grant.owner}"):
             if label not in labels:
@@ -894,7 +898,7 @@ class _Session:
     # -------------------------------------------------------- containers
 
     def containers_list(self):
-        items = self.docker.json("GET", self.upstream("/containers/json", self.scoped_query()))
+        items = self.docker.json("GET", self.upstream("/containers/json", self.scoped_query("containers")))
         shown = []
         for item in items:
             if not self.grant.owns(item.get("Labels")):
@@ -1400,7 +1404,7 @@ class _Session:
     # -------------------------------------------------------- networks
 
     def networks_list(self):
-        items = self.docker.json("GET", self.upstream("/networks", self.scoped_query()))
+        items = self.docker.json("GET", self.upstream("/networks", self.scoped_query("networks")))
         return Reply(200, [self.present_network(item) for item in items if self.grant.owns(item.get("Labels"))])
 
     def network_create(self):
@@ -1466,7 +1470,7 @@ class _Session:
     # -------------------------------------------------------- volumes
 
     def volumes_list(self):
-        value = self.docker.json("GET", self.upstream("/volumes", self.scoped_query()))
+        value = self.docker.json("GET", self.upstream("/volumes", self.scoped_query("volumes")))
         volumes = [self.present_volume(item) for item in (value or {}).get("Volumes") or []
                    if self.grant.owns(item.get("Labels"))]
         return Reply(200, {"Volumes": volumes, "Warnings": []})
@@ -1835,6 +1839,32 @@ def _parse_filters(query):
         else:
             raise _refuse("invalid_filters", "filters must hold string lists or boolean maps")
     return filters
+
+
+# The parts of a Go regular expression that matter to a start anchor: quoted text, an escape, a character class (closed
+# or not, so that a scan never goes back) and any other character.
+_PATTERN_TOKEN = re.compile(r"\\Q.*?(?:\\E|\Z)|\\.|\[\^?\]?(?:\[:\^?\w+:\]|\\.|[^\]\\])*(?:\]|\Z)|.", re.DOTALL)
+_EMPTY, _NEVER = "(?:)", r"[^\s\S]"
+
+
+def _daemon_name_patterns(pattern, prefix, slashed):
+    """The patterns that find under the daemon's names (`prefix` + name) what `pattern` finds under the caller's.
+
+    Docker takes a `name` filter as a Go regular expression that may match anywhere in the name, and an object is
+    listed when any of the patterns matches. The first pattern returned matches from the start of the caller's name,
+    where a start anchor holds; the second one further on, where it never does. So neither an anchor nor plain text
+    meets the prefix. The daemon matches a container as `/name` too (`slashed`): a slash is in no name, so there it
+    stands for the start. A pattern that has the prefix is of a daemon's name, which the broker takes too, and stays.
+    """
+    if prefix in pattern:
+        return [pattern]
+    anchors = {"^", r"\A"} | ({"/", r"\/"} if slashed else set())
+    tokens = _PATTERN_TOKEN.findall(pattern)
+    if tokens and tokens[-1].startswith(r"\Q") and not tokens[-1].endswith(r"\E"):
+        tokens[-1] += r"\E"  # quoted to the end of the pattern: what is put after it is not
+    at_start, further = ("".join(anchor if token in anchors else token for token in tokens)
+                         for anchor in (_EMPTY, _NEVER))
+    return [f"^{prefix}(?:{at_start})", f"^{prefix}.+(?:{further})"]
 
 
 def _with_matching_references(image, patterns):
