@@ -253,6 +253,20 @@ class FakeDocker(DockerClient):
             (labels or {}).get(s.partition("=")[0]) == s.partition("=")[2] if "=" in s else s in (labels or {})
             for s in selectors)
 
+    @staticmethod
+    def _name_filter(query):
+        """Docker's `name` filter: any pattern found anywhere in any of the object's names; a malformed one finds
+        nothing."""
+        patterns = json.loads(query.get("filters", ["{}"])[0] or "{}").get("name")
+
+        def found(pattern, name):
+            try:
+                return re.search(pattern, name) is not None
+            except re.error:
+                return False
+
+        return lambda *names: not patterns or any(found(p, name) for p in patterns for name in names)
+
     def summary(self, container):
         return {"Id": container["Id"], "Names": [container["Name"]], "Labels": container["Config"]["Labels"],
                 "Image": container["Config"]["Image"],
@@ -280,9 +294,11 @@ class FakeDocker(DockerClient):
             return 200, {"Version": self.info["ServerVersion"], "ApiVersion": self.api_version}
         if method == "GET" and route == "/containers/json":
             selected = self._label_filter(query)
+            named = self._name_filter(query)
             include_all = query.get("all", ["0"])[0] in ("1", "true")
             return 200, [self.summary(c) for c in self.containers.values()
-                         if selected(c["Config"]["Labels"]) and (include_all or c["State"]["Running"])]
+                         if selected(c["Config"]["Labels"]) and named(c["Name"], c["Name"].removeprefix("/"))
+                         and (include_all or c["State"]["Running"])]
         if method == "POST" and route == "/containers/create":
             if self._image(body.get("Image", "")) is None:
                 return 404, {"message": "No such image"}
@@ -342,7 +358,8 @@ class FakeDocker(DockerClient):
             return self._delete_image(match.group(1))
         if method == "GET" and route == "/networks":
             selected = self._label_filter(query)
-            return 200, [dict(n) for n in self.networks.values() if selected(n["Labels"])]
+            named = self._name_filter(query)
+            return 200, [dict(n) for n in self.networks.values() if selected(n["Labels"]) and named(n["Name"])]
         if method == "POST" and route == "/networks/create":
             if self._network(body["Name"]):
                 return 409, {"message": "network exists"}
@@ -366,7 +383,9 @@ class FakeDocker(DockerClient):
                 return 200, None
         if method == "GET" and route == "/volumes":
             selected = self._label_filter(query)
-            return 200, {"Volumes": [dict(v) for v in self.volumes.values() if selected(v["Labels"])], "Warnings": []}
+            named = self._name_filter(query)
+            return 200, {"Volumes": [dict(v) for v in self.volumes.values()
+                                     if selected(v["Labels"]) and named(v["Name"])], "Warnings": []}
         if method == "POST" and route == "/volumes/create":
             if body["Name"] in self.volumes:  # like the daemon: a create of an existing name answers that volume
                 return 201, dict(self.volumes[body["Name"]])

@@ -895,6 +895,88 @@ class ServerDaemonTest(PolicyCase):
         self.assertEqual(self.create({"HostConfig": {"NanoCpus": 1_000_000_000, "Memory": 1536 * MIB}}).status, 201)
 
 
+class NameFilterTest(PolicyCase):
+    """A list's `name` filter matches the names the caller knows, as Docker's does: a regular expression, anywhere."""
+
+    NAMES = ("cache", "cache-old", "my-cache")
+
+    def setUp(self):
+        super().setUp()
+        for name in self.NAMES:
+            self.docker.add_container(PREFIX + name, own_labels())
+            self.docker.add_network(PREFIX + name, own_labels())
+            self.docker.volumes[PREFIX + name] = {"Name": PREFIX + name, "Driver": "local", "Labels": own_labels()}
+
+    def listed(self, kind, patterns):
+        target = {"containers": "/containers/json?all=1&", "networks": "/networks?", "volumes": "/volumes?"}[kind]
+        body = self.handle("GET", "/v1.43" + target + "filters="
+                           + urllib.parse.quote(json.dumps({"name": patterns}))).body
+        if kind == "containers":
+            return sorted(item["Names"][0].removeprefix("/") for item in body)
+        return sorted(item["Name"] for item in (body["Volumes"] if kind == "volumes" else body))
+
+    def check(self, cases, kinds=("containers", "networks", "volumes")):
+        for kind in kinds:
+            for patterns, expected in cases:
+                with self.subTest(kind=kind, patterns=patterns):
+                    self.assertEqual(self.listed(kind, patterns), expected)
+
+    def test_anchors_hold_at_the_ends_of_the_callers_name(self):
+        self.check([
+            (["^cache$"], ["cache"]),
+            ({"^cache$": True}, ["cache"]),
+            (["^cache"], ["cache", "cache-old"]),
+            (["cache$"], ["cache", "my-cache"]),
+            (["cache"], ["cache", "cache-old", "my-cache"]),
+            (["^old"], []),
+            (["^my-", "old$"], ["cache-old", "my-cache"]),
+            (["(^|-)cache$"], ["cache", "my-cache"]),
+            (["^my|^cache$"], ["cache", "my-cache"]),
+            ([r"\Acache$"], ["cache"]),
+            (["^absent$"], []),
+            (["cac^he"], []),
+            ([r"cac\Ahe"], []),
+            (["cac^he|^my"], ["my-cache"]),
+        ])
+
+    def test_text_of_the_prefix_is_not_found_in_a_name(self):
+        self.check([([PREFIX[:-1]], []), (["^pg-"], []), (["pg"], []), (["0"], [])])
+
+    def test_a_caret_that_is_no_anchor_stays(self):
+        self.check([
+            (["^[^m]"], ["cache", "cache-old"]),
+            (["[^e]$"], ["cache-old"]),
+            (["^[]^m]y"], ["my-cache"]),
+            ([r"[\]^c]ache$"], ["cache", "my-cache"]),
+            ([r"\^cache"], []),
+        ], kinds=("volumes",))
+
+    def test_a_name_with_the_grants_prefix_is_found_as_before(self):
+        self.check([([PREFIX + "cache"], ["cache", "cache-old"]), ([f"^{PREFIX}cache$"], ["cache"])])
+
+    def test_a_containers_name_is_matched_with_its_slash_too(self):
+        self.check([(["^/cache$"], ["cache"]), (["/cache"], ["cache", "cache-old"]), (["^/?cache$"], ["cache"]),
+                    ([r"^\/my"], ["my-cache"]), (["/old"], []), (["cac/he"], []),
+                    ([r"cac\/he"], [])], kinds=("containers",))
+        self.check([(["/cache"], []), (["^/cache$"], [])], kinds=("networks", "volumes"))
+
+    def test_a_malformed_pattern_finds_nothing(self):
+        self.check([(["cache["], []), (["(cache"], []), (["cache\\"], []), (["[", "^cache$"], ["cache"])])
+
+    def test_quoted_text_is_sent_as_it_is_and_closed(self):
+        # Go has quoted text, which the fake daemon's regular expressions do not have.
+        for pattern, sent in ((r"^\Qa^b\E$", r"(?:\b)\Qa^b\E$"), (r"^\Qa^b", r"(?:\b)\Qa^b\E"),
+                              (r"^a\Qb", r"(?:\b)a\Qb\E"), (r"^a\Qb\E", r"(?:\b)a\Qb\E")):
+            with self.subTest(pattern):
+                self.listed("volumes", [pattern])
+                query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.docker.requests[-1][1]).query)
+                self.assertEqual(json.loads(query["filters"][0])["name"][0], f"^{PREFIX}(?:{sent})")
+
+    def test_another_grants_objects_stay_out(self):
+        self.docker.volumes["cache"] = {"Name": "cache", "Driver": "local", "Labels": foreign_labels()}
+        self.check([(["^cache$"], ["cache"])], kinds=("volumes",))
+
+
 class AllowListTest(PolicyCase):
     def test_endpoints_outside_the_allow_list_are_denied(self):
         cid = self.docker.add_container(PREFIX + "web", own_labels())

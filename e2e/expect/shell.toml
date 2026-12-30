@@ -23,6 +23,9 @@
 #   `alpine:latest@<its digest>` shows that reference as `Config.Image` (inspect) and `Image` (`docker ps --no-trunc`),
 #   one by the image's id shows the id, as Docker 29 shows them; `docker compose up -d` twice, both succeeding, keeps the
 #   container the first started. Four points pass.
+# name-filter: broker/name-filter.sh creates volumes, containers and a network and lists them by `--filter name=`: `^` and
+#   `$`, alone and in a group, hold at the ends of the names the run gave, a substring finds all, text of the hidden
+#   prefix none, `$PROGON_NETWORK` the run's network, `^/name$` a container, as Docker 29 lists them. Twelve points pass.
 # relay: relay/parallel.sh starts a container of python:latest that publishes port 8000 and, with port_relay, opens
 #   a burst of 320 TCP connections to `<gateway>:<mapped port>` from the runner. The two points check that the
 #   published port and its gateway are known and all 320 connections are answered. A broker refusal stops the run.
@@ -147,6 +150,15 @@ kind = "image-ref"
 verdict = "GREEN"
 exit = 0
 passed = 4
+failed = 0
+skipped = 0
+versions = ["dash"]
+
+[[row]]
+kind = "name-filter"
+verdict = "GREEN"
+exit = 0
+passed = 12
 failed = 0
 skipped = 0
 versions = ["dash"]

@@ -702,6 +702,7 @@ Initial public release. Tag `client-v0.6.24`; speaks protocol 1.
 
 ### Unreleased
 
+- Fixed: the `name` filter of `docker volume ls`, `docker network ls` and `docker ps` inside a run matches the names the run gave: `^name` and `^name$` find the object, and text of the grant's hidden prefix no longer matches. (progon-904)
 - Fixed: an image step is no longer refused for disk on the reserves of grants that ended while the server measured images or removed build cache, and a refusal names what limited eviction (`eviction_limit`). (progon-902)
 - Fixed: routine image-stage polls no longer wait for their heartbeat to reach disk, avoiding client timeouts during slow journal commits. (progon-901)
 

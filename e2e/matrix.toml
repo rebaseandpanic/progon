@@ -206,6 +206,7 @@ rows = [
     "shell rmi",
     "shell relay",
     "shell image-ref",
+    "shell name-filter",
     "source-store unit #cold",
     "source-store unit #warm",
     "source-store unit #edit",
